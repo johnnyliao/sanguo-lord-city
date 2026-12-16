@@ -4,7 +4,7 @@ import { addGeneral, placeInSlot } from "shared/city";
 import { RAW_CHARACTERS, COUNTRY_INFO } from "shared/combat/data";
 import { chooseClassGear } from "shared/loadout";
 import type { Country, LordWeapon } from "shared/net";
-import { STARTERS } from "shared/story";
+import { START_GENERAL } from "shared/generals";
 import { getTutorialRemotes, isCountry, isLordWeapon, type TutorialPhase, type TutorialState } from "shared/tutorialNet";
 import { EnemyDefeated, spawnBandit } from "./enemies";
 import { sendWeapon } from "./fieldCombatService";
@@ -28,9 +28,9 @@ interface Session {
 }
 const sessions = new Map<Player, Session>();
 
-/** The first general of a country: the first of its story starters (關羽 / 張遼 / 周瑜). */
+/** The first general of a country: START_GENERAL (魏 張遼 / 蜀 趙雲 / 吳 孫策). */
 export function firstGeneralOf(country: Country): string {
-	return STARTERS[country][0];
+	return START_GENERAL[country];
 }
 
 function nameOf(charId: string): string {

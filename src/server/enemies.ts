@@ -46,34 +46,79 @@ const enemies = new Map<Model, Enemy>();
 let nextId = 1;
 let loop: RBXScriptConnection | undefined;
 
-function bodyColors(d: HumanoidDescription): void {
-	const skin = Color3.fromRGB(214, 170, 120);
-	const cloth = Color3.fromRGB(226, 184, 40);
-	const trousers = Color3.fromRGB(110, 74, 40);
-	d.HeadColor = skin;
-	d.TorsoColor = cloth;
-	d.LeftArmColor = cloth;
-	d.RightArmColor = cloth;
-	d.LeftLegColor = trousers;
-	d.RightLegColor = trousers;
+// The 黃巾兵 look of the old game: ServerStorage.Avatars.xiaobing_huangjin (a stored R15 mesh model, copied with the place) holding the
+// generic soldier weapon ServerStorage.Weapons.zhaoyun (the old weaponNameFor gives every xiaobing_* the zhaoyun spear).
+const IDLE_ID = "rbxassetid://507766388";
+const RUN_ID = "rbxassetid://913376220";
+
+function attachSpear(model: Model): void {
+	const tpl = ServerStorage.FindFirstChild("Weapons")?.FindFirstChild("zhaoyun");
+	if (tpl === undefined || !tpl.IsA("Model")) return;
+	const weapon = tpl.Clone();
+	weapon.Name = "Weapon";
+	for (const d of weapon.GetDescendants()) {
+		if (!d.IsA("Attachment") || (d.Name !== "RightGrip" && d.Name !== "LeftGrip")) continue;
+		const part = d.Parent;
+		const right = d.Name === "RightGrip";
+		const hand = model.FindFirstChild(right ? "RightHand" : "LeftHand");
+		const grip = hand?.FindFirstChild(right ? "RightGripAttachment" : "LeftGripAttachment");
+		if (part === undefined || !part.IsA("BasePart") || hand === undefined || !hand.IsA("BasePart") || grip === undefined || !grip.IsA("Attachment")) continue;
+		const weld = new Instance("Weld");
+		weld.Name = "WeaponGrip";
+		weld.Part0 = hand;
+		weld.Part1 = part;
+		weld.C0 = grip.CFrame;
+		weld.C1 = d.CFrame;
+		weld.Parent = part;
+	}
+	for (const d of weapon.GetDescendants()) {
+		if (d.IsA("BasePart")) {
+			d.Anchored = false;
+			d.CanCollide = false;
+			d.CanQuery = false;
+			d.CanTouch = false;
+			d.Massless = true;
+		}
+	}
+	weapon.Parent = model;
 }
 
-function addHeadband(model: Model, head: BasePart): void {
-	const band = new Instance("Part");
-	band.Name = "YellowTurban";
-	band.Size = new Vector3(head.Size.X + 0.12, 0.38, head.Size.Z + 0.12);
-	band.Color = Color3.fromRGB(255, 214, 20);
-	band.Material = Enum.Material.Fabric;
-	band.CanCollide = false;
-	band.CanQuery = false;
-	band.CanTouch = false;
-	band.Massless = true;
-	band.CFrame = head.CFrame.mul(new CFrame(0, head.Size.Y * 0.28, 0));
-	band.Parent = model;
-	const weld = new Instance("WeldConstraint");
-	weld.Part0 = head;
-	weld.Part1 = band;
-	weld.Parent = band;
+/** Clones the stored 黃巾兵 model and makes it a walking NPC. */
+function buildBanditModel(): Model {
+	const tpl = ServerStorage.FindFirstChild("Avatars")?.FindFirstChild("xiaobing_huangjin");
+	if (tpl === undefined || !tpl.IsA("Model")) error("ServerStorage.Avatars.xiaobing_huangjin is missing (the old 黃巾兵 model)");
+	const model = tpl.Clone();
+	for (const d of model.GetDescendants()) {
+		if (d.IsA("BasePart")) {
+			d.Anchored = false;
+			d.CanCollide = d.Name === "HumanoidRootPart";
+			d.CanQuery = true;
+			d.CanTouch = true;
+		}
+	}
+	attachSpear(model);
+	return model;
+}
+
+function playMoveAnims(humanoid: Humanoid): { run: AnimationTrack | undefined; idle: AnimationTrack | undefined } {
+	let animator = humanoid.FindFirstChildOfClass("Animator");
+	if (animator === undefined) {
+		animator = new Instance("Animator");
+		animator.Parent = humanoid;
+	}
+	const load = (id: string): AnimationTrack | undefined => {
+		const a = new Instance("Animation");
+		a.AnimationId = id;
+		const [ok, track] = pcall(() => (animator as Animator).LoadAnimation(a));
+		if (!ok) return undefined;
+		const t = track as AnimationTrack;
+		t.Looped = true;
+		return t;
+	};
+	const idle = load(IDLE_ID);
+	const run = load(RUN_ID);
+	idle?.Play();
+	return { run, idle };
 }
 
 function nearestLord(from: Vector3): BasePart | undefined {
@@ -138,9 +183,7 @@ function step(): void {
 
 /** Builds an R15 yellow-brown bandit with a yellow headband at `position` and returns its model. Yields once (rig build). */
 export function spawnBandit(position: Vector3): Model {
-	const desc = new Instance("HumanoidDescription");
-	bodyColors(desc);
-	const model = Players.CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R15);
+	const model = buildBanditModel();
 	model.Name = "黃巾賊";
 	const humanoid = model.FindFirstChildOfClass("Humanoid") as Humanoid;
 	const root = model.FindFirstChild("HumanoidRootPart") as BasePart;
@@ -148,8 +191,16 @@ export function spawnBandit(position: Vector3): Model {
 	humanoid.MaxHealth = BANDIT_HP;
 	humanoid.Health = BANDIT_HP;
 	humanoid.WalkSpeed = BANDIT_SPEED;
-	const head = model.FindFirstChild("Head");
-	if (head !== undefined && head.IsA("BasePart")) addHeadband(model, head);
+	const anims = playMoveAnims(humanoid);
+	humanoid.Running.Connect((speed) => {
+		if (speed > 1) {
+			anims.idle?.Stop(0.15);
+			if (anims.run?.IsPlaying === false) anims.run.Play(0.15);
+		} else {
+			anims.run?.Stop(0.15);
+			if (anims.idle?.IsPlaying === false) anims.idle.Play(0.15);
+		}
+	});
 	model.PivotTo(new CFrame(position));
 	model.Parent = Workspace;
 	root.SetNetworkOwner(undefined);
