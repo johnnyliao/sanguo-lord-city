@@ -2138,13 +2138,12 @@ interface Proto {
 	limb: string;
 	ref: string;
 	name: string;
-	tris: number;
 }
 const CREASE = cos(rad(40));
 const keyOf = (p: Vector3) => `${math.round(p.X * 2000)},${math.round(p.Y * 2000)},${math.round(p.Z * 2000)}`;
 
-/** Turns a soup into a MeshPart with crease-aware smooth normals. Yields. */
-function bake(s: Soup): { part: MeshPart; centre: Vector3; size: Vector3; mesh: EditableMesh; tris: number } {
+/** Turns a soup into a fixed-size EditableMesh with crease-aware smooth normals (dev bake only). Yields. */
+function bake(s: Soup): { centre: Vector3; size: Vector3; mesh: EditableMesh; tris: number } {
 	let mn = s.p[0];
 	let mx = s.p[0];
 	for (const p of s.p) {
@@ -2155,7 +2154,7 @@ function bake(s: Soup): { part: MeshPart; centre: Vector3; size: Vector3; mesh: 
 	const em = AssetService.CreateEditableMesh() as EditableMesh | undefined;
 	if (em === undefined) error("mesh budget");
 	let tris = 0;
-	// Normals and UVs are shared between corners that agree: per-corner copies tripled the mesh memory against the budget.
+	// Normals and UVs are shared between corners that agree.
 	const normIds = new Map<string, number>();
 	const uvIds = new Map<string, number>();
 	const normalId = (n: Vector3) => {
@@ -2213,126 +2212,88 @@ function bake(s: Soup): { part: MeshPart; centre: Vector3; size: Vector3; mesh: 
 		}
 		em.SetFaceNormals(face, norms);
 		em.SetFaceUVs(face, uvs);
-		if (f % 1500 === 1499) task.wait(); // spread the work over frames
+		if (f % 1500 === 1499) task.wait();
 	}
-	// A growable EditableMesh books the worst case against the client's small mesh budget; a fixed-size copy only what it holds.
 	const [okCopy, fixed] = pcall(() => AssetService.CreateEditableMeshAsync(Content.fromObject(em), { FixedSize: true }));
 	em.Destroy();
-	// Out of budget shows either as an error or as a nil mesh.
 	if (!okCopy || (fixed as EditableMesh | undefined) === undefined) error(okCopy ? "mesh budget" : fixed);
-	const [okPart, part] = pcall(() => AssetService.CreateMeshPartAsync(Content.fromObject(fixed)));
-	if (!okPart || (part as MeshPart | undefined) === undefined) {
-		fixed.Destroy();
-		error(okPart ? "mesh budget" : part);
-	}
-	part.Anchored = false;
-	part.CanCollide = false;
-	part.CanTouch = false;
-	part.CanQuery = false;
-	part.Massless = true;
-	return { part, centre, size: mx.sub(mn), mesh: fixed, tris };
+	return { centre, size: mx.sub(mn), mesh: fixed, tris };
 }
 
 /**
- * Built designs. Each holds fixed-size EditableMeshes, which count against the client's small EditableMesh memory budget for as
- * long as they live, so a design nobody wears any more is freed before another is built (the fitting room previews many sets
- * in a row; without this the budget ran out and later sets fell back to the stored meshes).
+ * DEV ONLY (Studio Edit, re-baking): builds every piece of a design with the authored builders, uploads each as a Mesh asset
+ * through `upload(mesh, name)` (returns the asset id) and puts a MeshPart in GearMeshes.<designId>_baked/<pieces|weapon>.
+ * Wearing never calls this; it only clones the baked parts (see loadBaked). Returns piece name -> asset id.
  */
-interface Built {
-	protos: Proto[];
-	meshes: EditableMesh[];
-	tris: number;
-	/** The clones welded onto wearers; the design is in use while any of them is still in the game. */
-	users: BasePart[];
-}
-const cache = new Map<string, Built | "building">();
-
-function inUse(b: Built): boolean {
-	const live = b.users.filter((u) => u.IsDescendantOf(game));
-	b.users = live;
-	return live.size() > 0;
-}
-
-function free(id: string, b: Built): void {
-	for (const p of b.protos) p.part.Destroy();
-	for (const m of b.meshes) m.Destroy();
-	cache.delete(id);
-}
-
-/** Frees every built design (other than `keep`) that no one wears. Returns how many it freed. */
-function freeUnused(keep: string): number {
-	let n = 0;
-	const ids: string[] = [];
-	cache.forEach((_, k) => ids.push(k));
-	for (const k of ids) {
-		const b = cache.get(k);
-		if (k === keep || b === undefined || b === "building" || inUse(b)) continue;
-		free(k, b);
-		n++;
-	}
-	return n;
-}
-
-function build(designId: string, kind: "pieces" | "weapon"): Built {
+export function devBakeDesign(designId: string, upload: (mesh: EditableMesh, name: string) => string, only?: string[]): Record<string, string> {
 	const design = DESIGNS[designId];
-	const out: Built = { protos: [], meshes: [], tris: 0, users: [] };
-	const [ok, err] = pcall(() => {
+	const gm = game.GetService("ReplicatedStorage").FindFirstChild("GearMeshes");
+	if (design === undefined || gm === undefined) error("no design or GearMeshes");
+	let root = gm.FindFirstChild(`${designId}_baked`);
+	if (root === undefined) {
+		root = new Instance("Folder");
+		root.Name = `${designId}_baked`;
+		root.Parent = gm;
+	}
+	const ids: Record<string, string> = {};
+	for (const kind of ["pieces", "weapon"] as const) {
+		let folder = root.FindFirstChild(kind);
+		if (folder === undefined) {
+			folder = new Instance("Folder");
+			folder.Name = kind;
+			folder.Parent = root;
+		}
 		for (const d of design[kind]) {
+			if (only !== undefined && !only.includes(`${kind}/${d.name}`)) continue;
 			const m = new Soup();
 			layout = design.strips ?? STRIPS;
-			d.build(m);
+			const [ok, err] = pcall(() => d.build(m));
 			layout = STRIPS;
+			if (!ok) error(err, 0);
 			if (d.mirror) m.mirror(0, false);
 			const b = bake(m);
-			out.meshes.push(b.mesh);
-			out.tris += b.tris;
-			b.part.Name = `GearMesh_${d.name}`;
-			out.protos.push({ part: b.part, centre: b.centre, size: b.size, limb: d.limb, ref: d.ref, name: d.name, tris: b.tris });
+			const id = upload(b.mesh, `${designId}_${kind}_${d.name}`);
+			b.mesh.Destroy();
+			const part = AssetService.CreateMeshPartAsync(Content.fromUri(`rbxassetid://${id}`));
+			part.Name = `GearMesh_${d.name}`;
+			part.Anchored = false;
+			part.CanCollide = false;
+			part.CanTouch = false;
+			part.CanQuery = false;
+			part.Massless = true;
+			part.Size = b.size;
+			part.SetAttribute("Limb", d.limb);
+			part.SetAttribute("Ref", d.ref);
+			part.SetAttribute("Centre", b.centre);
+			part.SetAttribute("PieceSize", b.size);
+			part.SetAttribute("Tris", b.tris);
+			folder.FindFirstChild(part.Name)?.Destroy();
+			part.Parent = folder;
+			ids[`${kind}/${d.name}`] = id;
 			task.wait();
 		}
-	});
-	layout = STRIPS;
-	if (!ok) {
-		for (const p of out.protos) p.part.Destroy();
-		for (const m of out.meshes) m.Destroy();
-		error(err, 0);
 	}
-	return out;
+	return ids;
 }
 
-/** The design's meshes, built on first use. Yields. Undefined when the engine refuses even after freeing unused designs. */
-function builtOf(designId: string, kind: "pieces" | "weapon"): Built | undefined {
-	const id = `${designId}/${kind}`;
-	while (cache.get(id) === "building") task.wait();
-	const hit = cache.get(id);
-	if (hit !== undefined && hit !== "building") return hit;
-	cache.set(id, "building");
-	freeUnused(id);
-	let [ok, result] = pcall(build, designId, kind);
-	if (!ok) {
-		// Out of budget: drop everything nobody wears (a design just taken off may only now be unparented) and try once more.
-		task.wait();
-		freeUnused(id);
-		[ok, result] = pcall(build, designId, kind);
+/** The baked parts of a design (GearMeshes.<designId>_baked/<kind>), read from their attributes. Undefined when not baked. */
+const bakedCache = new Map<string, Proto[]>();
+function loadBaked(designId: string, kind: "pieces" | "weapon"): Proto[] | undefined {
+	const key = `${designId}/${kind}`;
+	const hit = bakedCache.get(key);
+	if (hit !== undefined) return hit;
+	const folder = game.GetService("ReplicatedStorage").FindFirstChild("GearMeshes")?.FindFirstChild(`${designId}_baked`)?.FindFirstChild(kind);
+	if (folder === undefined) return undefined;
+	const out: Proto[] = [];
+	for (const c of folder.GetChildren()) {
+		if (!c.IsA("MeshPart")) continue;
+		const centre = c.GetAttribute("Centre");
+		const size = c.GetAttribute("PieceSize");
+		if (!typeIs(centre, "Vector3") || !typeIs(size, "Vector3")) continue;
+		out.push({ part: c, centre, size, limb: tostring(c.GetAttribute("Limb")), ref: tostring(c.GetAttribute("Ref")), name: c.Name.sub(10) });
 	}
-	if (!ok) {
-		warn(`[ornate] ${id} build failed: ${result}`);
-		cache.delete(id); // not sticky: a later equip tries again
-		return undefined;
-	}
-	const b = result as Built;
-	cache.set(id, b);
-	return b;
-}
-
-/** Triangles held by each built design, for budget checks. */
-export function ornateBudget(): Record<string, number> {
-	const out: Record<string, number> = {};
-	cache.forEach((b, k) => {
-		if (b === "building") return;
-		out[k] = b.tris;
-		for (const p of b.protos) out[`${k}:${p.name}`] = p.tris;
-	});
+	if (out.size() === 0 && kind === "pieces") return undefined;
+	bakedCache.set(key, out);
 	return out;
 }
 
@@ -2361,10 +2322,9 @@ export function ornatePieceSlots(id: string): GearPieceSlot[] {
 	return out;
 }
 
-function attach(p: Proto, limb: BasePart, parent: Instance, surface: SurfaceAppearance, users: BasePart[], inlay = Color3.fromRGB(130, 205, 255)): void {
+function attach(p: Proto, limb: BasePart, parent: Instance, surface: SurfaceAppearance, inlay = Color3.fromRGB(130, 205, 255)): void {
 	const k = limb.Size.div(REF[p.ref]);
 	const part = p.part.Clone();
-	users.push(part);
 	part.Size = p.size.mul(k);
 	const rel = new CFrame(p.centre.mul(k));
 	part.CFrame = limb.CFrame.mul(rel);
@@ -2391,24 +2351,23 @@ function attach(p: Proto, limb: BasePart, parent: Instance, surface: SurfaceAppe
  * (nothing attached) when they cannot be built or the gear is gone.
  */
 export function equipOrnate(avatar: Model, gear: Folder, id: string, surface: SurfaceAppearance, keep?: (pieceName: string) => boolean): boolean {
-	const built = builtOf(id, "pieces");
-	if (built === undefined || gear.Parent === undefined) return false;
-	const protos = built.protos;
+	const protos = loadBaked(id, "pieces");
+	if (protos === undefined || gear.Parent === undefined) return false;
 	gear.SetAttribute("OrnateDesign", id); // read by the legendary fx for their theme
 	for (const p of protos) {
 		if (keep !== undefined && !keep(p.name)) continue;
 		const limb = avatar.FindFirstChild(p.limb);
 		if (limb === undefined || !limb.IsA("BasePart")) continue;
-		attach(p, limb, gear, surface, built.users, id.sub(1, 9) === "tortoise_" ? Color3.fromRGB(70, 235, 170) : undefined);
+		attach(p, limb, gear, surface, id.sub(1, 9) === "tortoise_" ? Color3.fromRGB(70, 235, 170) : undefined);
 	}
 	return true;
 }
 
 /** Shows the design's weapon on the (then invisible) stored weapon part. Yields on first use; keeps the stored look on failure. */
 export function equipOrnateWeapon(weapon: BasePart, id: string, surface: SurfaceAppearance): void {
-	const built = builtOf(id, "weapon");
-	if (built === undefined || built.protos.size() === 0 || weapon.Parent === undefined) return;
-	for (const p of built.protos) attach(p, weapon, weapon, surface, built.users);
+	const protos = loadBaked(id, "weapon");
+	if (protos === undefined || protos.size() === 0 || weapon.Parent === undefined) return;
+	for (const p of protos) attach(p, weapon, weapon, surface);
 	weapon.Transparency = 1;
 	weapon.CastShadow = false;
 }
