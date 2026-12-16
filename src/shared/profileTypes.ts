@@ -4,14 +4,17 @@ import type { LordWeapon } from "shared/net";
 import type { CosmeticsSave } from "shared/cosmetics";
 import { emptyGear, type GearSave } from "shared/equipment";
 import { defaultOutfitsSave, type OutfitsSave } from "shared/outfits";
+import type { CitySave, OwnedGeneral, RaidEntry, RevengeToken } from "shared/city";
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
 const RunService = game.GetService("RunService");
 
 export type Country = "shu" | "wei" | "wu";
 
 /** Version 2: lord classes, owned items and loadout (version 1 saves are migrated on load, see loadout.ts settleLoadout).
- *  Version 3: outfits (套裝) ownership, wearing and progress. Older saves read the field as the default. */
-export const PROFILE_VERSION = 3;
+ *  Version 3: outfits (套裝) ownership, wearing and progress. Older saves read the field as the default.
+ *  Version 4: lord city (城池): owned generals, city slots, revenge tokens and raid log. A v3 save with no generals gets
+ *  its recruited charIds converted to unbound generals (see profile.ts sanitizeProfile). */
+export const PROFILE_VERSION = 4;
 
 /** Items the lord owns: weapon ids (lord_* or a general charId) and special ids (whirl / dragonspear / featherfan or a general charId). */
 export interface OwnedItems {
@@ -44,6 +47,14 @@ export interface Profile {
 	outfits: OutfitsSave;
 	/** Collectible gear (裝備): owned item ids and the worn one. */
 	gear: GearSave;
+	/** Owned generals (城池): each one may be bound (本命, never stolen). */
+	generals: OwnedGeneral[];
+	/** The lord city: up to 3 general slots that produce gold. */
+	city: CitySave;
+	/** Revenge tokens against thieves (latest 5). */
+	revenge: RevengeToken[];
+	/** Raid log (latest 10). */
+	raids: RaidEntry[];
 	/** Old save field (version 1). Read only by the migration; nothing writes it any more. */
 	lordWeapon?: LordWeapon;
 }
@@ -67,6 +78,10 @@ export function defaultProfile(): Profile {
 		cosmetics: { auto: true, picks: {} },
 		outfits: defaultOutfitsSave(),
 		gear: emptyGear(),
+		generals: [],
+		city: { slots: [], lastCollect: 0 },
+		revenge: [],
+		raids: [],
 	};
 }
 

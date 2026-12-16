@@ -9,6 +9,7 @@ import { GEAR, sanitizeGear } from "shared/equipment";
 import { OUTFIT_IDS, sanitizeOutfits, type OutfitsSave } from "shared/outfits";
 import { chooseClassGear, LORD_CLASSES } from "shared/loadout";
 import { clearedKey, isStarterFor, LAST_STAGE_ID, STARTERS, TUTORIAL_STAGE_ID } from "shared/story";
+import { CITY_SLOTS, isCharId, MAX_GENERALS, MAX_RAIDS, MAX_REVENGE, type CitySave, type OwnedGeneral, type RaidEntry, type RaidKind, type RevengeToken } from "shared/city";
 
 const DataStoreService = game.GetService("DataStoreService");
 const Players = game.GetService("Players");
@@ -76,6 +77,10 @@ function copyProfile(p: Profile): Profile {
 		loadout: { ...p.loadout },
 		cosmetics: p.cosmetics === undefined ? undefined : { auto: p.cosmetics.auto, picks: { ...p.cosmetics.picks } },
 		gear: { owned: [...p.gear.owned], pieces: p.gear.pieces === undefined ? undefined : { ...p.gear.pieces } },
+		generals: p.generals.map((g) => ({ ...g })),
+		city: { slots: [...p.city.slots], lastCollect: p.city.lastCollect },
+		revenge: p.revenge.map((t) => ({ ...t })),
+		raids: p.raids.map((e) => ({ ...e })),
 		outfits: {
 			owned: [...p.outfits.owned],
 			wear: p.outfits.wear,
@@ -83,6 +88,21 @@ function copyProfile(p: Profile): Profile {
 			tokens: { ...p.outfits.tokens },
 		},
 	};
+}
+
+function parseRaidKind(v: unknown): RaidKind | undefined {
+	if (v === "stolen" || v === "stole" || v === "defended" || v === "revenged") return v;
+	return undefined;
+}
+
+/** A whole number >= 0, or undefined. */
+function wholeNumber(v: unknown): number | undefined {
+	return typeIs(v, "number") && v === v && v >= 0 && v < math.huge && math.floor(v) === v ? v : undefined;
+}
+
+/** Keeps the newest cap entries of a chronological list. */
+function keepLatest<T extends defined>(list: T[], cap: number): T[] {
+	return list.size() > cap ? list.filter((_, i) => i >= list.size() - cap) : list;
 }
 
 function parseCountry(v: unknown): Country | undefined {
@@ -131,6 +151,85 @@ function sanitizeCosmetics(raw: unknown): CosmeticsSave {
 	return out;
 }
 
+/**
+ * Owned generals: a valid charId and a unique non-empty uid per entry, at most one bound (a second bound entry is kept
+ * as unbound), at most MAX_GENERALS. A save with no generals list (v3 or older) gets each recruited charId as an
+ * unbound general.
+ */
+function sanitizeGenerals(raw: unknown, recruited: string[]): OwnedGeneral[] {
+	const entries: unknown[] = typeIs(raw, "table")
+		? (raw as unknown[])
+		: recruited.map((charId) => ({ uid: "legacy_" + charId, charId, bound: false, gotAt: 0 }));
+	const out: OwnedGeneral[] = [];
+	let hasBound = false;
+	for (const x of entries) {
+		if (out.size() >= MAX_GENERALS) break;
+		if (!typeIs(x, "table")) continue;
+		const e = x as { [key: string]: unknown };
+		const uid = e.uid;
+		const charId = e.charId;
+		if (!typeIs(uid, "string") || uid === "" || !typeIs(charId, "string") || !isCharId(charId)) continue;
+		if (out.some((g) => g.uid === uid)) continue;
+		const bound = e.bound === true && !hasBound;
+		if (bound) hasBound = true;
+		out.push({ uid, charId, bound, gotAt: wholeNumber(e.gotAt) ?? 0 });
+	}
+	return out;
+}
+
+/** City: up to CITY_SLOTS slots holding uids of owned generals (no duplicates). lastCollect is a whole number, 0 = not started. */
+function sanitizeCity(raw: unknown, generals: OwnedGeneral[]): CitySave {
+	const out: CitySave = { slots: [], lastCollect: 0 };
+	if (!typeIs(raw, "table")) return out;
+	const r = raw as { [key: string]: unknown };
+	out.lastCollect = wholeNumber(r.lastCollect) ?? 0;
+	for (const uid of asStringArray(r.slots)) {
+		if (out.slots.size() >= CITY_SLOTS) break;
+		if (generals.some((g) => g.uid === uid) && !out.slots.includes(uid)) out.slots.push(uid);
+	}
+	return out;
+}
+
+/** Revenge tokens: entries with every field valid, latest MAX_REVENGE kept. */
+function sanitizeRevenge(raw: unknown): RevengeToken[] {
+	const out: RevengeToken[] = [];
+	if (typeIs(raw, "table")) {
+		for (const x of raw as unknown[]) {
+			if (!typeIs(x, "table")) continue;
+			const e = x as { [key: string]: unknown };
+			const thiefId = wholeNumber(e.thiefId);
+			const thiefName = e.thiefName;
+			const generalUid = e.generalUid;
+			const charId = e.charId;
+			const at = wholeNumber(e.at);
+			if (thiefId === undefined || at === undefined || !typeIs(thiefName, "string") || !typeIs(generalUid, "string")) continue;
+			if (!typeIs(charId, "string") || !isCharId(charId)) continue;
+			out.push({ thiefId, thiefName, generalUid, charId, at });
+		}
+	}
+	return keepLatest(out, MAX_REVENGE);
+}
+
+/** Raid log: entries with every field valid, latest MAX_RAIDS kept. */
+function sanitizeRaids(raw: unknown): RaidEntry[] {
+	const out: RaidEntry[] = [];
+	if (typeIs(raw, "table")) {
+		for (const x of raw as unknown[]) {
+			if (!typeIs(x, "table")) continue;
+			const e = x as { [key: string]: unknown };
+			const kind = parseRaidKind(e.kind);
+			const otherId = wholeNumber(e.otherId);
+			const otherName = e.otherName;
+			const charId = e.charId;
+			const at = wholeNumber(e.at);
+			if (kind === undefined || otherId === undefined || at === undefined || !typeIs(otherName, "string")) continue;
+			if (!typeIs(charId, "string") || !isCharId(charId)) continue;
+			out.push({ kind, otherId, otherName, charId, at });
+		}
+	}
+	return keepLatest(out, MAX_RAIDS);
+}
+
 /** Fills missing fields from defaults and replaces invalid ones, then settles the lord's class and loadout (old saves
  *  are migrated here). Never throws. */
 function sanitizeProfile(raw: unknown): Profile {
@@ -140,6 +239,8 @@ function sanitizeProfile(raw: unknown): Profile {
 	const starter = r.starter;
 	const owned = typeIs(r.owned, "table") ? (r.owned as { [key: string]: unknown }) : {};
 	const loadout = typeIs(r.loadout, "table") ? (r.loadout as { [key: string]: unknown }) : {};
+	const recruited = asStringArray(r.recruited);
+	const generals = sanitizeGenerals(r.generals, recruited);
 	const p: Profile = {
 		version: PROFILE_VERSION,
 		country: parseCountry(r.country),
@@ -147,7 +248,7 @@ function sanitizeProfile(raw: unknown): Profile {
 		lordLevel: asNumber(r.lordLevel, d.lordLevel, 1),
 		lordXp: asNumber(r.lordXp, d.lordXp, 0),
 		coins: asNumber(r.coins, d.coins, 0),
-		recruited: asStringArray(r.recruited),
+		recruited,
 		cleared: asStringArray(r.cleared),
 		lordClass: parseLordClass(r.lordClass),
 		owned: {
@@ -162,6 +263,10 @@ function sanitizeProfile(raw: unknown): Profile {
 		cosmetics: sanitizeCosmetics(r.cosmetics),
 		outfits: sanitizeOutfits(r.outfits),
 		gear: sanitizeGear(r.gear),
+		generals,
+		city: sanitizeCity(r.city, generals),
+		revenge: sanitizeRevenge(r.revenge),
+		raids: sanitizeRaids(r.raids),
 	};
 	settleLoadout(p);
 	return p;
