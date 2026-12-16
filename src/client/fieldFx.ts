@@ -8,6 +8,7 @@ import * as fx from "./fx";
 import { createLordAttackFx } from "./lordAttackFx";
 import { createLordBodyPose } from "./lordBodyPose";
 import { LordFx } from "./lordFx";
+import { createWeaponSwing, equipFieldWeapon } from "./fieldWeapon";
 import type { MatchCtx } from "./fxUtil";
 
 const Players = game.GetService("Players");
@@ -33,6 +34,14 @@ function rootOf(model: Model | undefined): BasePart | undefined {
 export interface FieldFx {
 	/** Plays a swing / ultimate of `userId`'s character (origin and aim come from the server for other players). */
 	play(userId: number, kind: FieldFxKind, weapon: LordWeapon, origin: Vector3, aim: Vector3): void;
+}
+
+let shared: FieldFx | undefined;
+
+/** The one FieldFx of this client (combat input and tutorial share it). */
+export function getFieldFx(): FieldFx {
+	if (shared === undefined) shared = createFieldFx();
+	return shared;
 }
 
 export function createFieldFx(): FieldFx {
@@ -131,10 +140,13 @@ export function createFieldFx(): FieldFx {
 		if (old !== undefined && old.kind === weapon) return old;
 		const strokes = createLordAttackFx(model, weapon);
 		const body = createLordBodyPose(model);
+		equipFieldWeapon(model, weapon);
+		const swing = createWeaponSwing(model, weapon);
 		const entry = {
 			kind: weapon,
 			play: () => {
 				strokes.play();
+				swing.play();
 				if (weapon !== "sword" && body.canPlay(weapon)) {
 					const t0 = os.clock();
 					pcall(() => body.play(weapon, () => os.clock() - t0));

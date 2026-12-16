@@ -2,5 +2,6 @@
 // start by themselves; outfitService and the field combat are modules, so they are loaded here.
 import "./outfitService";
 import "./fieldCombatService";
+import "./tutorial";
 
 print("[lord-city] server ready");

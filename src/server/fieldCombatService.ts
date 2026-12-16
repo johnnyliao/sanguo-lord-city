@@ -1,6 +1,6 @@
 // Server side of the field combat: validates Attack / Ultimate requests, computes hits from server positions, applies damage and knockback.
 // The client only sends an aim direction; it never claims a hit. Plain server validation (no Server Authority).
-import { attackHits, ATTACKS, COOLDOWN_SLACK, flatDir, isFinite, knockbackVelocity, segmentHits, BODY_RADIUS, ULTIMATES, ultimateHits, type Target } from "shared/fieldCombat";
+import { attackHits, ATTACKS, COOLDOWN_SLACK, flatDir, isFinite, knockbackVelocity, segmentHits, BODY_RADIUS, ULTIMATES, ultimateDelay, ultimateHits, type Target } from "shared/fieldCombat";
 import { getFieldRemotes } from "shared/fieldNet";
 import type { LordWeapon } from "shared/net";
 import { attackFor, effectiveWeapon } from "shared/loadout";
@@ -111,9 +111,15 @@ remotes.Ultimate.OnServerEvent.Connect((player, aim) => {
 	nextUltimate.set(player, os.clock() + def.cooldown);
 	const origin = root.Position;
 	const t = targets();
+	// Who is hit is decided now (server positions); the damage lands when the effect reaches each target.
 	for (const id of ultimateHits(weapon, origin, dir, t.list)) {
 		const m = t.byId.get(id);
-		if (m !== undefined) hit(player, m, def.damage, def.knockback, origin, dir);
+		const root = m?.FindFirstChild("HumanoidRootPart");
+		if (m === undefined || root === undefined || !root.IsA("BasePart")) continue;
+		task.delay(ultimateDelay(weapon, origin, dir, root.Position), () => {
+			const hum = m.FindFirstChildOfClass("Humanoid");
+			if (m.Parent !== undefined && hum !== undefined && hum.Health > 0) hit(player, m, def.damage, def.knockback, origin, dir);
+		});
 	}
 	broadcast(player, "ultimate", weapon, origin, dir);
 });
@@ -140,7 +146,7 @@ RunService.Heartbeat.Connect((dt) => {
 });
 
 // Tell each client which weapon the server uses (for its local visuals and cooldown ring).
-function sendWeapon(player: Player): void {
+export function sendWeapon(player: Player): void {
 	remotes.Weapon.FireClient(player, weaponOf(player));
 }
 Players.PlayerAdded.Connect((p) => {

@@ -128,6 +128,21 @@ export function ultimateHits(weapon: LordWeapon, origin: Vector3, look: Vector3,
 	return out;
 }
 
+/** Ultimate hit timing: damage lands when the existing visual reaches the target, not at the cast (LORD_* timings of the effects). */
+export const ULT_SWORD_DELAY = 0.25; // 旋風斬: the blades are out and spinning after about a quarter second
+export const ULT_SPEAR_WINDUP = 12 / 60; // LORD_DRAGON_WINDUP_TICKS: the dragon is released after the windup
+export const ULT_SPEAR_SPEED = 192; // studs/s: LORD_DRAGON_STEP 16 px/tick x 60 x 0.2 studs/px
+export const ULT_FAN_BURST = 0.1; // the wind blades start fanning out
+export const ULT_FAN_WAVE = 0.5; // ... and reach the full radius after about this long (ARC_LIFE 0.55)
+
+/** Seconds after the cast at which the ultimate's damage reaches a target at `pos`. */
+export function ultimateDelay(weapon: LordWeapon, origin: Vector3, look: Vector3, pos: Vector3): number {
+	if (weapon === "sword") return ULT_SWORD_DELAY;
+	const d = flatDelta(origin, pos);
+	if (weapon === "spear") return ULT_SPEAR_WINDUP + math.max(0, d.Dot(look)) / ULT_SPEAR_SPEED;
+	return ULT_FAN_BURST + ULT_FAN_WAVE * math.min(1, d.Magnitude / ULTIMATES.fan.radius);
+}
+
 /** Knockback velocity (studs/s): away from `from` along the ground, with a small lift so ground friction does not eat it. */
 export function knockbackVelocity(from: Vector3, target: Vector3, look: Vector3, strength: number): Vector3 {
 	const away = flatDelta(from, target);
@@ -167,6 +182,8 @@ export function selfTestFieldCombat(): string[] {
 	check("flatDir rejects zero", flatDir(new Vector3(0, 5, 0)) === undefined);
 	check("flatDir rejects NaN", flatDir(new Vector3(0 / 0, 0, 1)) === undefined);
 	check("flatDir normalises", math.abs((flatDir(new Vector3(3, 9, 4)) as Vector3).Magnitude - 1) < 1e-6);
+	check("spear ultimate hits later the farther the target", ultimateDelay("spear", o, fwd, at(1, 0, -20).pos) > ultimateDelay("spear", o, fwd, at(1, 0, -2).pos) && ultimateDelay("spear", o, fwd, at(1, 0, -2).pos) >= ULT_SPEAR_WINDUP);
+	check("ultimate damage is never instant", ultimateDelay("sword", o, fwd, o) > 0 && ultimateDelay("fan", o, fwd, o) > 0);
 	check("knockback points away", knockbackVelocity(o, new Vector3(5, 3, 0), fwd, 20).X > 19);
 	return fails;
 }

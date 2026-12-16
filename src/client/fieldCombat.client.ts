@@ -4,7 +4,8 @@
 import { ATTACKS, ULTIMATES } from "shared/fieldCombat";
 import { getFieldRemotes } from "shared/fieldNet";
 import type { LordWeapon } from "shared/net";
-import { createFieldFx } from "./fieldFx";
+import { equipFieldWeapon } from "./fieldWeapon";
+import { getFieldFx } from "./fieldFx";
 
 const Players = game.GetService("Players");
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
@@ -13,15 +14,25 @@ const Workspace = game.GetService("Workspace");
 
 const player = Players.LocalPlayer;
 const remotes = getFieldRemotes();
-const fieldFx = createFieldFx();
+const fieldFx = getFieldFx();
 let weapon: LordWeapon = "sword";
 let attackReady = 0;
 let ultReady = 0;
 let ultTotal = ULTIMATES.sword.cooldown;
 let attackHeld = false;
 
+function equipSelf(): void {
+	const ch = player.Character;
+	if (ch !== undefined && ch.FindFirstChild("RightHand") !== undefined) equipFieldWeapon(ch, weapon);
+}
 remotes.Weapon.OnClientEvent.Connect((w: LordWeapon) => {
 	weapon = w;
+	equipSelf();
+});
+player.CharacterAdded.Connect((ch) => {
+	ch.WaitForChild("RightHand");
+	task.wait(0.5);
+	equipSelf();
 });
 remotes.Fx.OnClientEvent.Connect((userId: number, kind: "attack" | "ultimate", w: LordWeapon, origin: Vector3, aim: Vector3) => {
 	fieldFx.play(userId, kind, w, origin, aim);
@@ -183,8 +194,10 @@ ultAction.Pressed.Connect(doUltimate);
 
 // The fitting room owns the mouse while it is open.
 const syncContext = (): void => {
-	context.Enabled = Workspace.GetAttribute("LookPreviewActive") !== true;
+	context.Enabled = Workspace.GetAttribute("LookPreviewActive") !== true && player.GetAttribute("FieldInputLocked") !== true;
+	gui.Enabled = player.GetAttribute("FieldInputLocked") !== true;
 	if (!context.Enabled) attackHeld = false;
 };
+player.GetAttributeChangedSignal("FieldInputLocked").Connect(syncContext);
 Workspace.GetAttributeChangedSignal("LookPreviewActive").Connect(syncContext);
 syncContext();
