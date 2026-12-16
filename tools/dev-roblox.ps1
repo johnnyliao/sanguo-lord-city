@@ -1,4 +1,4 @@
-# 一鍵啟動 Roblox 開發：rojo serve（埠 34873）＋ rbxtsc watch，已在跑的就不重開。
+﻿# 一鍵啟動 Roblox 開發：rojo serve（埠 34873）＋ rbxtsc watch，已在跑的就不重開。
 $ErrorActionPreference = 'Stop'
 $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 $root = Join-Path $PSScriptRoot '..' | Resolve-Path
