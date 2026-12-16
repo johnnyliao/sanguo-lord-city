@@ -1,0 +1,44 @@
+{
+  "t1": {
+    "UpperTorso": "rbxassetid://116881853493924",
+    "LowerTorso": "rbxassetid://125275328527727",
+    "LeftUpperArm": "rbxassetid://98593862429905",
+    "LeftLowerArm": "rbxassetid://99486912350773",
+    "RightUpperArm": "rbxassetid://93849689495634",
+    "RightLowerArm": "rbxassetid://133959810978619",
+    "LeftUpperLeg": "rbxassetid://89360243207515",
+    "LeftLowerLeg": "rbxassetid://124236490630840",
+    "RightUpperLeg": "rbxassetid://113870780586751",
+    "RightLowerLeg": "rbxassetid://135759910362894",
+    "LeftFoot": "rbxassetid://113971238069052",
+    "RightFoot": "rbxassetid://108443899234629"
+  },
+  "t2": {
+    "UpperTorso": "rbxassetid://86458345591576",
+    "LowerTorso": "rbxassetid://129998474031355",
+    "LeftUpperArm": "rbxassetid://115390147057931",
+    "LeftLowerArm": "rbxassetid://103141578801766",
+    "RightUpperArm": "rbxassetid://133728758554328",
+    "RightLowerArm": "rbxassetid://105099974667837",
+    "LeftUpperLeg": "rbxassetid://113832100565874",
+    "LeftLowerLeg": "rbxassetid://107630426477629",
+    "RightUpperLeg": "rbxassetid://83770488383351",
+    "RightLowerLeg": "rbxassetid://98899399873659",
+    "LeftFoot": "rbxassetid://91484881470313",
+    "RightFoot": "rbxassetid://127358401929102"
+  },
+  "t4": {
+    "UpperTorso": "rbxassetid://102529479956901",
+    "LowerTorso": "rbxassetid://92516976680953",
+    "LeftUpperArm": "rbxassetid://136142840696592",
+    "LeftLowerArm": "rbxassetid://139073596400128",
+    "RightUpperArm": "rbxassetid://104444896620311",
+    "RightLowerArm": "rbxassetid://72879284632044",
+    "LeftUpperLeg": "rbxassetid://79579388209761",
+    "LeftLowerLeg": "rbxassetid://74351714195742",
+    "RightUpperLeg": "rbxassetid://74103609587225",
+    "RightLowerLeg": "rbxassetid://112379184695042",
+    "LeftFoot": "rbxassetid://80318110345566",
+    "RightFoot": "rbxassetid://86002010361281"
+  }
+}

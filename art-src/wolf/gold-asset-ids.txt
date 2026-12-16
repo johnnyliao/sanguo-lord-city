@@ -1,0 +1,54 @@
+wolf_3 (2026-12-15), tools: make-ornate-textures.mjs --palette wolf_gold ; make-tortoise-cloth.mjs --tier 6 --color-only
+OrnateSurface: Color 79739144433620 (round 5b, lighter fur; was 121403190021546), Normal 73223812271167, Metal 133614368791279, Rough 88643054203701 (normal/metal same as wolf_4); cape texture 76442885882639 (unused: wolf_3 has no cape)
+Cloth colour (round 4 steel-grey, FINAL): UpperTorso 139101296960451 LowerTorso 97828417692471 LeftUpperArm 73351263969087 LeftLowerArm 105992551746159 RightUpperArm 106947272039065 RightLowerArm 101110798566324 LeftUpperLeg 72002737887820 LeftLowerLeg 132066468192579 RightUpperLeg 98066259923415 RightLowerLeg 123336135296069 LeftFoot 82362723168699 RightFoot 129517405715705
+(older round 3, dark bronze, superseded): UpperTorso 122009914791776 LowerTorso 135183324159635 LeftUpperArm 119287402713261 LeftLowerArm 107958159408740 RightUpperArm 72668147664655 RightLowerArm 131118619784248 LeftUpperLeg 92872840769037 LeftLowerLeg 126325322164187 RightUpperLeg 134428836241697 RightLowerLeg 126558325808588 LeftFoot 77724710012043 RightFoot 120085777922710
+wolf_3_cloth metalness maps are cleared (the metal map turns bright cloth red under the match lighting); wolf_3_set has no cape.
+
+Round 3 (gunmetal plate + gold inlay): OrnateSurface Color 109631138427397, Metal 115781884034924, Rough 109190859747698 (Normal unchanged 73223812271167).
+Round 3 cloth color (blue quilt, brighter seams): UpperTorso 120662402999424, LowerTorso 123022852770833, LeftUpperArm 85026154907903, LeftLowerArm 91603987057122, RightUpperArm 112803979737099, RightLowerArm 119491105853839, LeftUpperLeg 73613982472980, LeftLowerLeg 139168650182453, RightUpperLeg 93286071453796, RightLowerLeg 71227082855729, LeftFoot 104897966088014, RightFoot 114891559239646.
+
+Round 4 (navy cape, CapeLen 0.68, set on wolf_3_set.cape clone of wolf_4's): cape texture 74472742933419, CapeLen 0.68 (earlier 83401658513550 /  74886882016239 / 76442885882639 unused).
+Round 5: cape texture 100562024819094, CapeLen 0.92 (mid-calf).
+
+=== 2026-12-16 Grey Wolf redesign: ONE set palette for wolf_2 / wolf_3 / wolf_4 (slate steel, wolf-grey fur, bone fangs, charcoal cloth, slate cape) ===
+Generated into art-src/wolf/w2 (wolf_blue), w3 (wolf_gold), w4 (wolf_red) by tools/make-ornate-textures.mjs --palette wolf_blue|wolf_gold|wolf_red and tools/make-tortoise-cloth.mjs --tier 7|6|5 --color-only (out dir wNcloth/cloth). All earlier wolf ids above and in blue-asset-ids.txt / round2-asset-ids.txt are SUPERSEDED.
+wolf_2 OrnateSurface: Color 119583223661579 Normal 85959575035193 Metal 122819605538166 Rough 92755346787470; cape 90228489950911
+wolf_3 OrnateSurface: Color 114768015226633 Normal 86364258696535 Metal 116802590378504 Rough 81629214495075; cape 127529981947022
+wolf_4 OrnateSurface: Color 93504027990906 Normal 91065318929959 Metal 106199698146452 Rough 92755346787470; cape 135698960445366
+Cloth colour maps (normal/rough unchanged, MetalnessMap cleared, SurfaceAppearance.Color white on all three):
+ wolf_2_cloth: UpperTorso 136019830460027 LowerTorso 96686474923410 LeftUpperArm 139171821165769 LeftLowerArm 115658628102050 RightUpperArm 95450127799757 RightLowerArm 112930095797896 LeftUpperLeg 80935339238045 LeftLowerLeg 81806338937468 RightUpperLeg 130978214237076 RightLowerLeg 103057713469213 LeftFoot 103637142636598 RightFoot 99423456606501
+ wolf_3_cloth: UpperTorso 80630336171285 LowerTorso 118159536681124 LeftUpperArm 115980677935645 LeftLowerArm 111701636739537 RightUpperArm 129121493535862 RightLowerArm 83832315189980 LeftUpperLeg 111240786856301 LeftLowerLeg 97223245137212 RightUpperLeg 116756762460210 RightLowerLeg 120952791968938 LeftFoot 119841635254250 RightFoot 92918287616562
+ wolf_4_cloth: UpperTorso 86883312787443 LowerTorso 103393586410037 LeftUpperArm 137524234619067 LeftLowerArm 111701636739537 RightUpperArm 108459217312998 RightLowerArm 83832315189980 LeftUpperLeg 121577562617381 LeftLowerLeg 97223245137212 RightUpperLeg 99793220238561 RightLowerLeg 120952791968938 LeftFoot 119841635254250 RightFoot 92918287616562
+Legend fx (wolf theme in gearLegendFx.ts, regenerated with make-legend-fx-textures.mjs --wolf, no red left; out art-src/wolf/fx2): ring 93268516099752 gua 85645141626528 shell 88770733809374 slash_0..3 106941269195843 103999040288859 79520993432632 83582677946727 (bed, edge, glow, spark, glint ids unchanged)
+CapeLen attribute removed from the three wolf capes (gearWear fixes the cape length at 0.92).
+
+=== 2026-12-16 round 2 (darker, cooler slate; FINAL; supersedes the 12-16 section above for Color maps and capes; normal/metal/rough unchanged) ===
+OrnateSurface Color: wolf_2 100600071002499  wolf_3 108575880519556  wolf_4 92481193027425
+Cape: wolf_2 83690348862673  wolf_3 85459396012734  wolf_4 115718517893876
+wolf_2_cloth: UpperTorso 117848181487364 LowerTorso 83546760506652 LeftUpperArm 119362059048897 LeftLowerArm 131336092040962 RightUpperArm 114771539178896 RightLowerArm 118309747569808 LeftUpperLeg 77804968088950 LeftLowerLeg 76224291725560 RightUpperLeg 80124824074537 RightLowerLeg 84292299019093 LeftFoot 103637142636598 RightFoot 99423456606501
+wolf_3_cloth: UpperTorso 70439481113854 LowerTorso 113171174654031 LeftUpperArm 112579369782378 LeftLowerArm 131533232707712 RightUpperArm 137290859519593 RightLowerArm 124018047505192 LeftUpperLeg 138627144572069 LeftLowerLeg 110769273623004 RightUpperLeg 81505542916304 RightLowerLeg 124915595857746 LeftFoot 119841635254250 RightFoot 92918287616562
+wolf_4_cloth: UpperTorso 140643516125811 LowerTorso 105212316964173 LeftUpperArm 110163510389916 LeftLowerArm 91527215657525 RightUpperArm 122179682419558 RightLowerArm 125057161638435 LeftUpperLeg 104282355720874 LeftLowerLeg 82575181503907 RightUpperLeg 98838852202790 RightLowerLeg 85638615839705 LeftFoot 119841635254250 RightFoot 92918287616562
+
+=== 2026-12-16 round 3 (FINAL; supersedes round 2 for these; wolf_2 blackened-iron trim, darker fur, steel blades) ===
+OrnateSurface Color: wolf_2 107293829549547  wolf_3 95362220328480  wolf_4 88026862938504
+Cape: wolf_2 71221401106613  wolf_3 115718517893876  wolf_4 115718517893876
+wolf_2_cloth: UpperTorso 84763416806892 LowerTorso 86068800562198 LeftUpperArm 120144099912719 LeftLowerArm 72090596919878 RightUpperArm 71516940058025 RightLowerArm 88864962815643 LeftUpperLeg 136333460315320 LeftLowerLeg 134587751146621 RightUpperLeg 115373609532351 RightLowerLeg 83812964528367 LeftFoot 92148420572556 RightFoot 75594007042093
+(wolf_3_cloth / wolf_4_cloth unchanged from round 2)
+
+=== 2026-12-16 round 4 (FINAL; wolf-head medallion engraving on wolf_3/4, wolf_head hem on capes, brighter bone/gold/fur) ===
+OrnateSurface Color: wolf_2 103325967053146  wolf_3 117535128656945  wolf_4 125388195819128
+Cape: wolf_2 71221401106613  wolf_3 105277772176255  wolf_4 85876533515800
+(cloth maps and normal/metal/rough unchanged from round 3 / round 2)
+
+=== 2026-12-16 round 5 (FINAL; supersedes round 4 OrnateSurface maps; capes and cloth unchanged) ===
+Textures: art-src/wolf/r5/w2|w3|w4 (make-ornate-textures.mjs --palette wolf_blue|wolf_gold|wolf_red). wolf_2 plate = clean dark slate, 2 silver trim lines, bone claw marks, low metalness; wolf_3/4 gold filigree embossed (raised gold, dark recessed halo, bevel light); lighter fur on all three.
+wolf_2 OrnateSurface: Color 103316801110611 Normal 108777353061951 Metal 124945930307155 Rough 121844616291873
+wolf_3 OrnateSurface: Color 81778072813438 Normal 73558548806320 Metal 90882903041379 Rough 77146501388842
+wolf_4 OrnateSurface: Color 96274318743391 Normal 105303550531244 Metal 93654461795190 Rough 101104837435625
+(first round-5 colour maps before the lighter fur, unused: wolf_2 126985195022906, wolf_3 75916697243570, wolf_4 125220943294562)
+
+=== 2026-12-16 round 6 (silhouette ladder) ===
+Wolf spirit sprite 121821888757004: UNUSED (spirit and howl removed at the user's request; generator deleted)
+
+=== 2026-12-16 round 7 (wolf_3 restrained: clean slate plate, gold trim lines only; textures art-src/wolf/r7/w3) ===
+wolf_3 OrnateSurface: Color 126504515898731 Normal 108777353061951 Metal 124945930307155 Rough 121844616291873 (normal/metal/rough dedupe to wolf_2's ids)

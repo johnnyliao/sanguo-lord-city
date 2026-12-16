@@ -1,0 +1,9 @@
+out/
+include/
+node_modules/
+*.rbxl.lock
+
+# Screenshots from tools/snap-studio.ps1
+scratch-shots/
+anim-check-out/
+PLAN.md

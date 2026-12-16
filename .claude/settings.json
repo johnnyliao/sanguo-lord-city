@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__Roblox_Studio__(screen_capture|video_capture)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node .claude/hooks/block-main-screenshot.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

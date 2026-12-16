@@ -1,0 +1,16 @@
+{
+  "name": "sanguo-lord-city",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "rbxtsc && node scripts/check-locals.mjs",
+    "watch": "rbxtsc -w",
+    "serve": "rojo serve --port 34873"
+  },
+  "devDependencies": {
+    "@rbxts/compiler-types": "^3.0.0-types.0",
+    "@rbxts/types": "^1.0.963",
+    "roblox-ts": "^3.0.0",
+    "typescript": "^7.0.2"
+  }
+}

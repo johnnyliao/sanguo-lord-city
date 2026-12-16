@@ -1,0 +1,17 @@
+{
+  "_note": "2026-12-16: one 玄武 set palette on all tiers (black lacquer, dark jade, bone-white scale lines, jade gems); trim iron / silver / gold. make-ornate-textures.mjs --palette tortoise_white|tortoise_blue|tortoise_red, make-tortoise-cloth.mjs --tier 1|2|4 --color-only (cloth/t*v3), make-legend-fx-textures.mjs --jade (fx-jade).",
+  "ornate": {
+    "t1": { "Color": "rbxassetid://73498321016808", "Normal": "rbxassetid://102953823547661", "Metal": "rbxassetid://86070636292798", "Rough": "rbxassetid://122365116308981" },
+    "t2": { "Color": "rbxassetid://95775380777799", "Normal": "rbxassetid://121315200109199", "Metal": "rbxassetid://72650765145760", "Rough": "rbxassetid://96377435446816" },
+    "t4": { "Color": "rbxassetid://138507450775250", "Normal": "rbxassetid://80575891035660", "Metal": "rbxassetid://72650765145760", "Rough": "rbxassetid://96377435446816" }
+  },
+  "cape": { "t2": "rbxassetid://118846530857941", "t4": "rbxassetid://75734446060759" },
+  "fxJade": { "bed": "rbxassetid://81110135853816", "ring": "rbxassetid://72682043062937", "gua": "rbxassetid://136507454351427", "shell": "rbxassetid://85753943748854",
+    "slash_0": "rbxassetid://108046208938112", "slash_1": "rbxassetid://135864464548873", "slash_2": "rbxassetid://75954918485794", "slash_3": "rbxassetid://111493339765551",
+    "edge": "rbxassetid://94338328387851", "glow": "rbxassetid://71655199827232", "spark": "rbxassetid://93158071419905", "glint": "rbxassetid://104116837907912" },
+  "cloth": {
+    "t1": { "UpperTorso": "rbxassetid://121573845108886", "LowerTorso": "rbxassetid://106969111657559", "LeftUpperArm": "rbxassetid://117579618618183", "LeftLowerArm": "rbxassetid://94632725865843", "RightUpperArm": "rbxassetid://71318820485184", "RightLowerArm": "rbxassetid://104522192035060", "LeftUpperLeg": "rbxassetid://73096134036636", "LeftLowerLeg": "rbxassetid://91269480912398", "RightUpperLeg": "rbxassetid://114364952254671", "RightLowerLeg": "rbxassetid://79882224420293", "LeftFoot": "rbxassetid://79585715774723", "RightFoot": "rbxassetid://90158808642728" },
+    "t2": { "UpperTorso": "rbxassetid://126213324994357", "LowerTorso": "rbxassetid://89235737015120", "LeftUpperArm": "rbxassetid://89136556099768", "LeftLowerArm": "rbxassetid://136647070040028", "RightUpperArm": "rbxassetid://72473592410929", "RightLowerArm": "rbxassetid://89238035263171", "LeftUpperLeg": "rbxassetid://87032655555051", "LeftLowerLeg": "rbxassetid://83910168202111", "RightUpperLeg": "rbxassetid://117428182720379", "RightLowerLeg": "rbxassetid://77455580085462", "LeftFoot": "rbxassetid://86578643532141", "RightFoot": "rbxassetid://116792333708240" },
+    "t4": { "UpperTorso": "rbxassetid://123485090610315", "LowerTorso": "rbxassetid://100693806255579", "LeftUpperArm": "rbxassetid://115119478589478", "LeftLowerArm": "rbxassetid://91977241825915", "RightUpperArm": "rbxassetid://81363006813145", "RightLowerArm": "rbxassetid://102800181984835", "LeftUpperLeg": "rbxassetid://86239838312382", "LeftLowerLeg": "rbxassetid://128333468555067", "RightUpperLeg": "rbxassetid://128354808560656", "RightLowerLeg": "rbxassetid://138251192957919", "LeftFoot": "rbxassetid://99786744352310", "RightFoot": "rbxassetid://99049082791692" }
+  }
+}
