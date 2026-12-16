@@ -1,5 +1,6 @@
 // Server entry. profileService.server.ts (save) and outfitShop.server.ts (Game Pass grants) are scripts of their own and
-// start by themselves; outfitService is a module, so it is loaded here. The world is empty for now.
+// start by themselves; outfitService and the field combat are modules, so they are loaded here.
 import "./outfitService";
+import "./fieldCombatService";
 
 print("[lord-city] server ready");

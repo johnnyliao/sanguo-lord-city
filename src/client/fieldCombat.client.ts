@@ -1,0 +1,190 @@
+// Field combat input + HUD. InputContext / InputAction (not ContextActionService): Attack = left mouse / J / gamepad R2 / touch button,
+// Ultimate = L / gamepad Y / touch button. Aim = the character's look direction. Visuals play locally at once, then the remote is fired;
+// the server validates and decides hits.
+import { ATTACKS, ULTIMATES } from "shared/fieldCombat";
+import { getFieldRemotes } from "shared/fieldNet";
+import type { LordWeapon } from "shared/net";
+import { createFieldFx } from "./fieldFx";
+
+const Players = game.GetService("Players");
+const ReplicatedStorage = game.GetService("ReplicatedStorage");
+const RunService = game.GetService("RunService");
+const Workspace = game.GetService("Workspace");
+
+const player = Players.LocalPlayer;
+const remotes = getFieldRemotes();
+const fieldFx = createFieldFx();
+let weapon: LordWeapon = "sword";
+let attackReady = 0;
+let ultReady = 0;
+let ultTotal = ULTIMATES.sword.cooldown;
+let attackHeld = false;
+
+remotes.Weapon.OnClientEvent.Connect((w: LordWeapon) => {
+	weapon = w;
+});
+remotes.Fx.OnClientEvent.Connect((userId: number, kind: "attack" | "ultimate", w: LordWeapon, origin: Vector3, aim: Vector3) => {
+	fieldFx.play(userId, kind, w, origin, aim);
+});
+
+function aimDir(): Vector3 | undefined {
+	const root = player.Character?.FindFirstChild("HumanoidRootPart");
+	const hum = player.Character?.FindFirstChildOfClass("Humanoid");
+	if (root === undefined || !root.IsA("BasePart") || hum === undefined || hum.Health <= 0) return undefined;
+	const l = root.CFrame.LookVector;
+	const flat = new Vector3(l.X, 0, l.Z);
+	return flat.Magnitude > 0.01 ? flat.Unit : undefined;
+}
+
+function doAttack(): void {
+	const now = os.clock();
+	const aim = aimDir();
+	if (aim === undefined || now < attackReady) return;
+	attackReady = now + ATTACKS[weapon].cooldown;
+	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
+	fieldFx.play(player.UserId, "attack", weapon, root.Position, aim);
+	remotes.Attack.FireServer(aim);
+}
+
+function doUltimate(): void {
+	const now = os.clock();
+	const aim = aimDir();
+	if (aim === undefined || now < ultReady) return;
+	ultTotal = ULTIMATES[weapon].cooldown;
+	ultReady = now + ultTotal;
+	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
+	fieldFx.play(player.UserId, "ultimate", weapon, root.Position, aim);
+	remotes.Ultimate.FireServer(aim);
+}
+
+// ---------- HUD (also the touch buttons: each is bound to its InputAction through InputBinding.UIButton) ----------
+
+const gui = new Instance("ScreenGui");
+gui.Name = "FieldCombatHud";
+gui.ResetOnSpawn = false;
+gui.Parent = player.WaitForChild("PlayerGui");
+
+function roundButton(name: string, label: string, size: number, pos: UDim2, color: Color3): TextButton {
+	const b = new Instance("TextButton");
+	b.Name = name;
+	b.Size = new UDim2(0, size, 0, size);
+	b.AnchorPoint = new Vector2(0.5, 0.5);
+	b.Position = pos;
+	b.BackgroundColor3 = color;
+	b.BackgroundTransparency = 0.25;
+	b.Text = label;
+	b.TextScaled = true;
+	b.TextColor3 = Color3.fromRGB(255, 244, 214);
+	b.AutoButtonColor = true;
+	const corner = new Instance("UICorner");
+	corner.CornerRadius = new UDim(0.5, 0);
+	corner.Parent = b;
+	b.Parent = gui;
+	return b;
+}
+
+const attackButton = roundButton("AttackButton", "攻擊", 84, new UDim2(1, -70, 1, -90), Color3.fromRGB(150, 50, 40));
+const ultButton = roundButton("UltimateButton", "必殺", 66, new UDim2(1, -160, 1, -60), Color3.fromRGB(40, 70, 130));
+
+// Cooldown ring: two clipped half-rings whose stroke gradient is rotated by the progress (0 = just cast, 1 = ready).
+const RING_STEP = new NumberSequence([
+	new NumberSequenceKeypoint(0, 1),
+	new NumberSequenceKeypoint(0.499, 1),
+	new NumberSequenceKeypoint(0.501, 0),
+	new NumberSequenceKeypoint(1, 0),
+]);
+function ringHalf(parent: GuiObject, right: boolean): UIGradient {
+	const clip = new Instance("Frame");
+	clip.Name = right ? "RingRight" : "RingLeft";
+	clip.BackgroundTransparency = 1;
+	clip.ClipsDescendants = true;
+	clip.Size = new UDim2(0.5, 0, 1, 0);
+	clip.Position = new UDim2(right ? 0.5 : 0, 0, 0, 0);
+	clip.ZIndex = 5;
+	clip.Parent = parent;
+	const circle = new Instance("Frame");
+	circle.BackgroundTransparency = 1;
+	circle.Size = new UDim2(2, 0, 1, 0);
+	circle.Position = new UDim2(right ? -1 : 0, 0, 0, 0);
+	circle.ZIndex = 5;
+	circle.Parent = clip;
+	const corner = new Instance("UICorner");
+	corner.CornerRadius = new UDim(0.5, 0);
+	corner.Parent = circle;
+	const stroke = new Instance("UIStroke");
+	stroke.Thickness = 5;
+	stroke.Color = Color3.fromRGB(255, 214, 90);
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
+	stroke.Parent = circle;
+	const grad = new Instance("UIGradient");
+	grad.Transparency = RING_STEP;
+	grad.Parent = stroke;
+	return grad;
+}
+const ringRight = ringHalf(ultButton, true);
+const ringLeft = ringHalf(ultButton, false);
+const cdText = new Instance("TextLabel");
+cdText.BackgroundTransparency = 1;
+cdText.Size = new UDim2(1, 0, 1, 0);
+cdText.TextScaled = true;
+cdText.TextColor3 = new Color3(1, 1, 1);
+cdText.TextStrokeTransparency = 0.4;
+cdText.ZIndex = 6;
+cdText.Text = "";
+cdText.Parent = ultButton;
+
+RunService.RenderStepped.Connect(() => {
+	const now = os.clock();
+	const left = math.max(0, ultReady - now);
+	const p = left <= 0 ? 1 : 1 - left / ultTotal;
+	const deg = p * 360;
+	ringRight.Rotation = 180 + math.clamp(deg, 0, 180);
+	ringLeft.Rotation = 180 + math.clamp(deg, 180, 360);
+	cdText.Text = left > 0 ? tostring(math.ceil(left)) : "";
+	ultButton.BackgroundTransparency = left > 0 ? 0.6 : 0.2;
+	// Hold the attack key: swing again as soon as the cooldown ends.
+	if (attackHeld) doAttack();
+});
+
+// ---------- Input Action System ----------
+
+const context = new Instance("InputContext");
+context.Name = "FieldCombat";
+context.Priority = 1000;
+context.Parent = ReplicatedStorage;
+
+function makeAction(name: string, codes: Enum.KeyCode[], button: GuiButton): InputAction {
+	const action = new Instance("InputAction");
+	action.Name = name;
+	action.Type = Enum.InputActionType.Bool;
+	action.Parent = context;
+	for (const code of codes) {
+		const b = new Instance("InputBinding");
+		b.KeyCode = code;
+		b.Parent = action;
+	}
+	const ui = new Instance("InputBinding");
+	ui.UIButton = button;
+	ui.Parent = action;
+	return action;
+}
+
+const attackAction = makeAction("Attack", [Enum.KeyCode.J, Enum.KeyCode.MouseLeftButton, Enum.KeyCode.ButtonR2], attackButton);
+const ultAction = makeAction("Ultimate", [Enum.KeyCode.L, Enum.KeyCode.ButtonY], ultButton);
+
+attackAction.Pressed.Connect(() => {
+	attackHeld = true;
+	doAttack();
+});
+attackAction.Released.Connect(() => {
+	attackHeld = false;
+});
+ultAction.Pressed.Connect(doUltimate);
+
+// The fitting room owns the mouse while it is open.
+const syncContext = (): void => {
+	context.Enabled = Workspace.GetAttribute("LookPreviewActive") !== true;
+	if (!context.Enabled) attackHeld = false;
+};
+Workspace.GetAttributeChangedSignal("LookPreviewActive").Connect(syncContext);
+syncContext();
