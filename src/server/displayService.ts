@@ -2,14 +2,14 @@
 // (ProfileSave city.slots) on Stand1..Stand3, with a name tag (name + gold per minute). The server owns the slots: a client
 // only sends intents (Assign / Recall / RequestRoster), every one is validated here and answered with the roster.
 // Plot owner: the Plot model attribute OwnerUserId, set by plotService.ts (its handout logic is not changed here).
-import { assignToSlot, CITY_SLOTS, GOLD_PER_GENERAL_PER_MIN, incomePerMin, recallFromSlot, type CitySave, type OwnedGeneral } from "shared/city";
+import { assignToSlot, CITY_SLOTS, GOLD_PER_GENERAL_PER_MIN, incomePerMin, recallFromSlot, SETTLE_INTERVAL_SEC, type CityChange, type OwnedGeneral } from "shared/city";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import { factionColor } from "shared/factionColor";
 import { getCityRemotes, type CityRoster } from "shared/cityNet";
 import { PLOT_COUNT } from "shared/mapLayout";
 import type { Profile } from "shared/profileTypes";
 import { generalModel } from "./generalModel";
-import { getProfile, loadProfile, updateProfile } from "./profile";
+import { getProfile, loadProfile, settleIncome, takeOfflineIncome, updateProfile } from "./profile";
 
 const Players = game.GetService("Players");
 const Workspace = game.GetService("Workspace");
@@ -44,7 +44,7 @@ function nameOf(charId: string): string {
 }
 
 function rosterOf(p: Profile): CityRoster {
-	return { generals: p.generals, slots: p.city.slots, incomePerMin: incomePerMin(p.city) };
+	return { generals: p.generals, slots: p.city.slots.map((s) => s.uid), incomePerMin: incomePerMin(p.city), gold: p.coins };
 }
 
 /** Name tag on the head: first line the general's name (with 本命 tag), second line the gold per minute. */
@@ -163,7 +163,7 @@ function redraw(index: number): void {
 		folder.Name = DISPLAY_FOLDER;
 		folder.Parent = plot;
 		for (let i = 0; i < profile.city.slots.size() && i < CITY_SLOTS; i++) {
-			const general = profile.generals.find((g) => g.uid === profile.city.slots[i]);
+			const general = profile.generals.find((g) => g.uid === profile.city.slots[i].uid);
 			const stand = plot.FindFirstChild(`Stand${i + 1}`) as BasePart | undefined;
 			if (general === undefined || stand === undefined) continue;
 			buildStanding(general, i, stand, folder);
@@ -187,15 +187,20 @@ function allowIntent(player: Player): boolean {
 	return true;
 }
 
-/** Saves a validated new city, repaints the stands and sends the roster back to the player. */
-function commitCity(player: Player, city: CitySave | undefined, why: string): void {
-	if (city === undefined) {
+/**
+ * Saves a validated city change, repaints the stands and sends the roster back to the player. The change's settled gold
+ * goes to the lord's gold. The change was computed from the cached profile with no yield in between, so its gold is
+ * not counted twice.
+ */
+function commitCity(player: Player, change: CityChange | undefined, why: string): void {
+	if (change === undefined) {
 		warn(`[display] ${player.Name} ${why} refused`);
 		return;
 	}
-	const saved: CitySave = city;
+	const saved = change;
 	const p = updateProfile(player, (prof) => {
-		prof.city = saved;
+		prof.city = saved.city;
+		prof.coins += saved.gold;
 	});
 	refreshCity(player.UserId);
 	remotes.Roster.FireClient(player, rosterOf(p));
@@ -208,7 +213,7 @@ remotes.Assign.OnServerEvent.Connect((player, uid, slot) => {
 	}
 	if (!allowIntent(player)) return;
 	const p = getProfile(player) ?? loadProfile(player);
-	commitCity(player, assignToSlot(p.city, p.generals, uid, slot), `assign ${uid} to slot ${slot}`);
+	commitCity(player, assignToSlot(p.city, p.generals, uid, slot, os.time()), `assign ${uid} to slot ${slot}`);
 });
 
 remotes.Recall.OnServerEvent.Connect((player, uid) => {
@@ -218,7 +223,7 @@ remotes.Recall.OnServerEvent.Connect((player, uid) => {
 	}
 	if (!allowIntent(player)) return;
 	const p = getProfile(player) ?? loadProfile(player);
-	commitCity(player, recallFromSlot(p.city, uid), `recall ${uid}`);
+	commitCity(player, recallFromSlot(p.city, uid, os.time()), `recall ${uid}`);
 });
 
 remotes.RequestRoster.OnServerEvent.Connect((player) => {
@@ -226,6 +231,20 @@ remotes.RequestRoster.OnServerEvent.Connect((player) => {
 	const p = getProfile(player) ?? loadProfile(player);
 	if (player.Parent !== Players) return;
 	remotes.Roster.FireClient(player, rosterOf(p));
+	const off = takeOfflineIncome(player);
+	if (off !== undefined) remotes.OfflineIncome.FireClient(player, off.gold, off.seconds);
+});
+
+// Online income: every SETTLE_INTERVAL_SEC the city of each online player is settled. When gold came in, the roster is pushed.
+task.spawn(() => {
+	while (true) {
+		task.wait(SETTLE_INTERVAL_SEC);
+		for (const player of Players.GetPlayers()) {
+			if (settleIncome(player).gold <= 0) continue;
+			const p = getProfile(player);
+			if (p !== undefined) remotes.Roster.FireClient(player, rosterOf(p));
+		}
+	}
 });
 
 for (let i = 1; i <= PLOT_COUNT; i++) {

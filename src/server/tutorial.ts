@@ -1,10 +1,11 @@
 // Server side of the first-minute tutorial: faction -> weapon -> one bandit -> recruit the first general (bound) -> city plaza.
 // A "new" player has no country or no generals. Every choice is validated here and saved through profile.ts.
-import { addGeneral, placeInSlot } from "shared/city";
+import { addGeneral, placeInSlot, TUTORIAL_GOLD, type CitySlot } from "shared/city";
 import { RAW_CHARACTERS, COUNTRY_INFO } from "shared/combat/data";
 import { chooseClassGear } from "shared/loadout";
 import type { Country, LordWeapon } from "shared/net";
 import { START_GENERAL } from "shared/generals";
+import { clearedKey, TUTORIAL_STAGE_ID } from "shared/story";
 import { getTutorialRemotes, isCountry, isLordWeapon, type TutorialPhase, type TutorialState } from "shared/tutorialNet";
 import { EnemyDefeated, spawnBandit } from "./enemies";
 import { generalModel } from "./generalModel";
@@ -161,8 +162,8 @@ function waitReady(player: Player): Session | undefined {
 
 function firstGeneralCharId(player: Player): string | undefined {
 	const p = loadProfile(player);
-	const slot0 = p.city.slots[0];
-	const g = p.generals.find((x) => x.uid === slot0) ?? p.generals.find((x) => x.bound) ?? p.generals[0];
+	const slot0 = p.city.slots[0] as CitySlot | undefined;
+	const g = p.generals.find((x) => x.uid === slot0?.uid) ?? p.generals.find((x) => x.bound) ?? p.generals[0];
 	return g?.charId;
 }
 
@@ -224,17 +225,30 @@ EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
 	const country = s.country;
 	const charId = firstGeneralOf(country);
 	updateProfile(killer, (p) => {
+		const now = os.time();
 		const uid = HttpService.GenerateGUID(false);
-		const list = addGeneral(p.generals, charId, uid, os.time(), true);
+		const list = addGeneral(p.generals, charId, uid, now, true);
 		if (list === undefined) return;
-		const city = placeInSlot(p.city, list, uid, 0);
-		if (city === undefined) return;
+		const change = placeInSlot(p.city, list, uid, 0, now);
+		if (change === undefined) return;
 		p.generals = list;
-		p.city = city;
+		p.city = change.city;
+		p.coins += change.gold;
 	});
 	refreshCity(killer.UserId);
 	send(killer, stateOf(killer, s));
 });
+
+/** Finishing the tutorial pays TUTORIAL_GOLD once. profile.tutorialGoldPaid marks it as paid; the tutorial stage is also marked cleared. */
+function grantTutorialGold(player: Player): void {
+	updateProfile(player, (p) => {
+		if (p.tutorialGoldPaid) return;
+		p.tutorialGoldPaid = true;
+		p.coins += TUTORIAL_GOLD;
+		const key = clearedKey(TUTORIAL_STAGE_ID);
+		if (!p.cleared.includes(key)) p.cleared.push(key);
+	});
+}
 
 remotes.CityGo.OnServerEvent.Connect((player) => {
 	const s = sessions.get(player);
@@ -243,6 +257,8 @@ remotes.CityGo.OnServerEvent.Connect((player) => {
 	const charId = firstGeneralCharId(player);
 	const country = s.country;
 	if (root === undefined || !root.IsA("BasePart") || charId === undefined || country === undefined) return;
+	// Only the recruit step completes the tutorial; a returning player (cityPrompt) gets no reward here.
+	if (s.phase === "recruit") grantTutorialGold(player);
 	const top = plazaTop();
 	s.phase = "city";
 	root.CFrame = new CFrame(top.add(new Vector3(-10, 4, 0)), top.add(new Vector3(0, 4, 0)));
@@ -271,7 +287,7 @@ function devReset(player: Player): void {
 		p.starter = undefined;
 		p.loadout = {};
 		p.generals = [];
-		p.city = { slots: [], lastCollect: 0 };
+		p.city = { slots: [] };
 	});
 	const s = sessions.get(player);
 	s?.npc?.Destroy();

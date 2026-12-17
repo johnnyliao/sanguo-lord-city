@@ -9,7 +9,22 @@ import { GEAR, sanitizeGear } from "shared/equipment";
 import { OUTFIT_IDS, sanitizeOutfits, type OutfitsSave } from "shared/outfits";
 import { chooseClassGear, LORD_CLASSES } from "shared/loadout";
 import { clearedKey, isStarterFor, LAST_STAGE_ID, STARTERS, TUTORIAL_STAGE_ID } from "shared/story";
-import { CITY_SLOTS, isCharId, MAX_GENERALS, MAX_RAIDS, MAX_REVENGE, type CitySave, type OwnedGeneral, type RaidEntry, type RaidKind, type RevengeToken } from "shared/city";
+import {
+	CITY_SLOTS,
+	isCharId,
+	MAX_GENERALS,
+	MAX_RAIDS,
+	MAX_REVENGE,
+	OFFLINE_CAP_SEC,
+	settleCity,
+	UNITS_PER_GOLD,
+	type CitySave,
+	type CitySlot,
+	type OwnedGeneral,
+	type RaidEntry,
+	type RaidKind,
+	type RevengeToken,
+} from "shared/city";
 
 const DataStoreService = game.GetService("DataStoreService");
 const Players = game.GetService("Players");
@@ -78,7 +93,7 @@ function copyProfile(p: Profile): Profile {
 		cosmetics: p.cosmetics === undefined ? undefined : { auto: p.cosmetics.auto, picks: { ...p.cosmetics.picks } },
 		gear: { owned: [...p.gear.owned], pieces: p.gear.pieces === undefined ? undefined : { ...p.gear.pieces } },
 		generals: p.generals.map((g) => ({ ...g })),
-		city: { slots: [...p.city.slots], lastCollect: p.city.lastCollect },
+		city: { slots: p.city.slots.map((s) => ({ ...s })) },
 		revenge: p.revenge.map((t) => ({ ...t })),
 		raids: p.raids.map((e) => ({ ...e })),
 		outfits: {
@@ -172,20 +187,31 @@ function sanitizeGenerals(raw: unknown, recruited: string[]): OwnedGeneral[] {
 		if (out.some((g) => g.uid === uid)) continue;
 		const bound = e.bound === true && !hasBound;
 		if (bound) hasBound = true;
-		out.push({ uid, charId, bound, gotAt: wholeNumber(e.gotAt) ?? 0 });
+		const mutationId = typeIs(e.mutationId, "string") && e.mutationId !== "" ? e.mutationId : "normal";
+		out.push({ uid, instanceId: uid, charId, mutationId, bound, isStarter: bound, gotAt: wholeNumber(e.gotAt) ?? 0 });
 	}
 	return out;
 }
 
-/** City: up to CITY_SLOTS slots holding uids of owned generals (no duplicates). lastCollect is a whole number, 0 = not started. */
+/**
+ * City: up to CITY_SLOTS slots, each a general the lord owns (no duplicates) with a whole settledAt and a remainder
+ * below UNITS_PER_GOLD. A slot that does not fit is dropped.
+ */
 function sanitizeCity(raw: unknown, generals: OwnedGeneral[]): CitySave {
-	const out: CitySave = { slots: [], lastCollect: 0 };
+	const out: CitySave = { slots: [] };
 	if (!typeIs(raw, "table")) return out;
-	const r = raw as { [key: string]: unknown };
-	out.lastCollect = wholeNumber(r.lastCollect) ?? 0;
-	for (const uid of asStringArray(r.slots)) {
+	const list = (raw as { [key: string]: unknown }).slots;
+	if (!typeIs(list, "table")) return out;
+	for (const x of list as unknown[]) {
 		if (out.slots.size() >= CITY_SLOTS) break;
-		if (generals.some((g) => g.uid === uid) && !out.slots.includes(uid)) out.slots.push(uid);
+		if (!typeIs(x, "table")) continue;
+		const e = x as { [key: string]: unknown };
+		const uid = e.uid;
+		const settledAt = wholeNumber(e.settledAt);
+		const remainder = wholeNumber(e.remainder);
+		if (!typeIs(uid, "string") || settledAt === undefined || remainder === undefined || remainder >= UNITS_PER_GOLD) continue;
+		if (!generals.some((g) => g.uid === uid) || out.slots.some((s) => s.uid === uid)) continue;
+		out.slots.push({ uid, settledAt, remainder });
 	}
 	return out;
 }
@@ -265,11 +291,87 @@ function sanitizeProfile(raw: unknown): Profile {
 		gear: sanitizeGear(r.gear),
 		generals,
 		city: sanitizeCity(r.city, generals),
+		playSeconds: asNumber(r.playSeconds, d.playSeconds, 0),
+		tutorialGoldPaid: r.tutorialGoldPaid === true,
 		revenge: sanitizeRevenge(r.revenge),
 		raids: sanitizeRaids(r.raids),
 	};
 	settleLoadout(p);
 	return p;
+}
+
+/**
+ * Save version 4 -> 5. Pure: now is passed in and nothing is read from DataStore, so running it again on a version 5 save
+ * gives the same result. Generals get instanceId (= uid), mutationId (kept, else "normal") and isStarter (= bound). City
+ * slots become { uid, settledAt, remainder }: a v4 slot starts at now with remainder 0, so the old lastCollect time is
+ * not paid out. Slots naming no owned general, repeated uids and anything past CITY_SLOTS are dropped. playSeconds
+ * starts at 0. A save that is not a table is returned as it is.
+ */
+export function migrateV4toV5(raw: unknown, now: number): unknown {
+	if (!typeIs(raw, "table")) return raw;
+	const r = raw as { [key: string]: unknown };
+	const out: { [key: string]: unknown } = { ...r };
+	out.version = 5;
+	out.playSeconds = asNumber(r.playSeconds, 0, 0);
+
+	const uids: string[] = [];
+	if (typeIs(r.generals, "table")) {
+		const list: defined[] = [];
+		for (const x of r.generals as unknown[]) {
+			if (typeIs(x, "table")) {
+				const e = x as { [key: string]: unknown };
+				const uid = e.uid;
+				if (typeIs(uid, "string")) {
+					uids.push(uid);
+					const mutationId = typeIs(e.mutationId, "string") && e.mutationId !== "" ? e.mutationId : "normal";
+					list.push({ ...e, instanceId: uid, mutationId, isStarter: e.bound === true });
+					continue;
+				}
+			}
+			list.push(x as defined);
+		}
+		out.generals = list;
+	}
+
+	const slots: CitySlot[] = [];
+	const rawCity = typeIs(r.city, "table") ? (r.city as { [key: string]: unknown }) : undefined;
+	const rawSlots = rawCity?.slots;
+	if (typeIs(rawSlots, "table")) {
+		for (const x of rawSlots as unknown[]) {
+			if (slots.size() >= CITY_SLOTS) break;
+			let uid: unknown = undefined;
+			let settledAt = now;
+			let remainder = 0;
+			if (typeIs(x, "string")) {
+				uid = x;
+			} else if (typeIs(x, "table")) {
+				const e = x as { [key: string]: unknown };
+				uid = e.uid;
+				settledAt = wholeNumber(e.settledAt) ?? now;
+				const rem = wholeNumber(e.remainder);
+				remainder = rem !== undefined && rem < UNITS_PER_GOLD ? rem : 0;
+			} else {
+				continue;
+			}
+			if (!typeIs(uid, "string") || !uids.includes(uid) || slots.some((s) => s.uid === uid)) continue;
+			slots.push({ uid, settledAt, remainder });
+		}
+	}
+	out.city = { slots };
+	return out;
+}
+
+/**
+ * Turns a loaded DataStore value into a profile: migrates it to the current version, then cleans it up. A failed
+ * migration leaves the DataStore save alone: the old data is used read-only for this session and the session lock taken
+ * for the load is cleared.
+ */
+function loadSave(key: string, raw: unknown): { profile: Profile; readOnly: boolean } {
+	const [ok, migrated] = pcall(() => migrateV4toV5(raw, os.time()));
+	if (ok) return { profile: sanitizeProfile(migrated), readOnly: false };
+	warn("[profile] migration failed, save kept unchanged (read-only this session): " + key + " " + tostring(migrated));
+	if (!memoryMode) unlockStore(key);
+	return { profile: sanitizeProfile(raw), readOnly: true };
 }
 
 /** Switches the session to in-memory profiles. Warns only on the first switch. */
@@ -402,7 +504,8 @@ function fetchProfile(key: string): { profile: Profile; readOnly: boolean } {
 		const result = claimSession(key);
 		if (result.kind === "ok") {
 			if (result.busy) warn("[profile] session locked by another server, profile is read-only this session: " + key);
-			return { profile: sanitizeProfile(result.value), readOnly: result.busy };
+			const loaded = loadSave(key, result.value);
+			return { profile: loaded.profile, readOnly: result.busy || loaded.readOnly };
 		}
 		if (result.kind === "failed") {
 			warn("[profile] load failed after retries, profile is read-only this session: " + key + " " + result.err);
@@ -514,6 +617,42 @@ function applyDebugQuickStart(player: Player, p: Profile): void {
 	print(`[profile] debug quick start ${player.Name} cleared=${last}`);
 }
 
+/** Online play time: when each player's playSeconds was last settled (os.time). No entry yet = the first settle of the session. */
+const playMark = new Map<Player, number>();
+/** Gold a city earned while the player was offline, kept until the client asks for the roster (see takeOfflineIncome). */
+const offlineGain = new Map<Player, { gold: number; seconds: number }>();
+
+/**
+ * Settles the cached profile's city up to now: the gold goes into coins, the slots keep their remainders, and playSeconds
+ * grows by the time since the last settle. The first settle of a session adds no play time, so offline time never counts.
+ * Returns the gold earned and the longest settle gap in seconds (capped at OFFLINE_CAP_SEC). A read-only profile earns
+ * nothing (it could not be saved). Does not yield.
+ */
+export function settleIncome(player: Player): { gold: number; seconds: number } {
+	if (!cache.has(player) || readOnly.has(player)) return { gold: 0, seconds: 0 };
+	const now = os.time();
+	const mark = playMark.get(player);
+	playMark.set(player, now);
+	let gold = 0;
+	let seconds = 0;
+	updateProfile(player, (p) => {
+		for (const s of p.city.slots) seconds = math.max(seconds, math.min(math.max(0, now - s.settledAt), OFFLINE_CAP_SEC));
+		const r = settleCity(p.city, now);
+		gold = r.gold;
+		p.city = r.city;
+		p.coins += gold;
+		if (mark !== undefined) p.playSeconds += math.max(0, now - mark);
+	});
+	return { gold, seconds };
+}
+
+/** The offline gold recorded when this player's profile loaded. Taken once; undefined when there was none. */
+export function takeOfflineIncome(player: Player): { gold: number; seconds: number } | undefined {
+	const off = offlineGain.get(player);
+	offlineGain.delete(player);
+	return off;
+}
+
 /** Loads (or returns the cached) profile for a player. Yields while loading. */
 export function loadProfile(player: Player): Profile {
 	const cached = cache.get(player);
@@ -542,6 +681,11 @@ export function loadProfile(player: Player): Profile {
 	applyCreatorGrant(player, fetched.profile);
 	applyDebugGrant(player, fetched.profile);
 	applyDebugLordLevel(player, fetched.profile);
+	// Offline income: the city earned gold since its last settle (capped). It is saved at once, so the settle time and
+	// the gold reach the save together and a relog cannot pay the same time twice.
+	const off = settleIncome(player);
+	if (off.gold > 0) offlineGain.set(player, off);
+	if (off.seconds > 0 && !fetched.readOnly) saveProfile(player);
 	return fetched.profile;
 }
 
@@ -605,10 +749,13 @@ export function saveProfile(player: Player): void {
 
 /** Saves, clears the session lock, then drops the player's cached profile. Call on PlayerRemoving. Yields. */
 export function releaseProfile(player: Player): void {
+	settleIncome(player);
 	persistProfile(player, true);
 	cache.delete(player);
 	dirty.delete(player);
 	readOnly.delete(player);
+	playMark.delete(player);
+	offlineGain.delete(player);
 }
 
 // Autosave every cached profile each AUTOSAVE_INTERVAL seconds (not only dirty ones: the save also refreshes
@@ -636,3 +783,107 @@ game.BindToClose(() => {
 	const start = os.clock();
 	while (pending > 0 && os.clock() - start < BIND_TO_CLOSE_TIMEOUT) task.wait(0.2);
 });
+
+/**
+ * Studio self-test for the v4 -> v5 migration and the save clean-up. Runs with require, needs no DataStore. Returns one
+ * message per failed check (an empty array means all passed).
+ */
+export function selfTestMigrate(): string[] {
+	const fails: string[] = [];
+	const expect = (ok: boolean, name: string): void => {
+		if (!ok) fails.push(name);
+	};
+	/** Deep equality of two saves (tables compared key by key). */
+	const same = (a: unknown, b: unknown): boolean => {
+		if (!typeIs(a, "table") || !typeIs(b, "table")) return a === b;
+		const x = a as Record<string, unknown>;
+		const y = b as Record<string, unknown>;
+		for (const [k, v] of pairs(x)) {
+			if (!same(v, y[k as string])) return false;
+		}
+		for (const [k] of pairs(y)) {
+			if (x[k as string] === undefined) return false;
+		}
+		return true;
+	};
+
+	const now = 5000;
+	const v4: Record<string, unknown> = {
+		version: 4,
+		country: "shu",
+		lordLevel: 3,
+		lordXp: 10,
+		coins: 77,
+		recruited: ["guanyu", "zhangfei"],
+		cleared: ["0"],
+		owned: { weapons: [], specials: [] },
+		loadout: {},
+		generals: [
+			{ uid: "g1", charId: "guanyu", bound: true, gotAt: 100 },
+			{ uid: "g2", charId: "zhangfei", bound: false, gotAt: 200 },
+			{ uid: "g3", charId: "zhaoyun", bound: false, gotAt: 300 },
+			{ uid: "g4", charId: "machao", bound: false, gotAt: 400 },
+		],
+		city: { slots: ["g2", "ghost", "g1", "g2", "g3", "g4"], lastCollect: 1234 },
+		revenge: [],
+		raids: [],
+	};
+
+	// Migrate once, twice, and again later: the same save every time.
+	const m1 = migrateV4toV5(v4, now);
+	expect(same(m1, migrateV4toV5(m1, now)), "migrate: running it a second time gives the same save");
+	expect(same(m1, migrateV4toV5(m1, now + 999)), "migrate: running it later keeps the same save (settle times are kept)");
+	expect(same(m1, migrateV4toV5(v4, now)), "migrate: the same input gives the same output");
+	expect(migrateV4toV5(undefined, now) === undefined, "migrate: a nil save stays nil");
+
+	const p1 = sanitizeProfile(m1);
+	expect(p1.version === 5 && p1.coins === 77 && p1.playSeconds === 0, "migrate: version 5, gold (coins) kept, playSeconds 0");
+	expect(
+		p1.city.slots.size() === 3 &&
+			p1.city.slots[0].uid === "g2" &&
+			p1.city.slots[1].uid === "g1" &&
+			p1.city.slots[2].uid === "g3",
+		"migrate: slot order kept; ghost, the repeated g2 and the 4th slot are dropped",
+	);
+	expect(
+		p1.city.slots.every((s) => s.settledAt === now && s.remainder === 0),
+		"migrate: slots start at now with remainder 0 (the old lastCollect time is not paid out)",
+	);
+	expect(
+		p1.generals.every((g) => g.instanceId === g.uid && g.mutationId === "normal" && g.isStarter === g.bound),
+		"migrate: every general gets instanceId = uid, mutationId normal and isStarter = bound",
+	);
+	expect(p1.generals[0].bound === true && p1.generals[0].isStarter === true, "migrate: the bound general stays bound");
+
+	// A version 5 save with broken slots is cleaned up and stays the same on a second run.
+	const v5bad: Record<string, unknown> = {
+		version: 5,
+		coins: 0,
+		generals: v4.generals,
+		city: {
+			slots: [
+				{ uid: "g1", settledAt: 100, remainder: 50 },
+				{ uid: "ghost", settledAt: 1, remainder: 0 },
+				{ uid: "g1", settledAt: 2, remainder: 0 },
+				{ uid: "g2", settledAt: 100, remainder: 5000 },
+				{ uid: "g3", settledAt: 100, remainder: 0 },
+				{ uid: "g4", settledAt: 100, remainder: 0 },
+			],
+		},
+		playSeconds: 42,
+	};
+	const b1 = migrateV4toV5(v5bad, now);
+	const bp = sanitizeProfile(b1);
+	expect(
+		bp.city.slots.size() === 3 && bp.city.slots[0].uid === "g1" && bp.city.slots[0].settledAt === 100 && bp.city.slots[0].remainder === 50,
+		"clean-up: a valid v5 slot keeps its settledAt and remainder",
+	);
+	expect(
+		bp.city.slots[1].uid === "g2" && bp.city.slots[1].remainder === 0 && bp.city.slots[2].uid === "g3",
+		"clean-up: ghost and repeated uids dropped, a remainder of 120 or more reset to 0, at most 3 slots",
+	);
+	expect(bp.playSeconds === 42, "clean-up: playSeconds kept");
+	expect(same(b1, migrateV4toV5(b1, now)), "migrate: a version 5 save gives the same result when migrated again");
+
+	return fails;
+}

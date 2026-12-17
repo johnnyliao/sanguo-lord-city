@@ -21,6 +21,8 @@ const STOCK_TOP = 270;
 const STOCK_HEIGHT = 118;
 const ROW_HEIGHT = 30;
 const TOGGLE_KEY = Enum.KeyCode.G;
+/** Seconds the offline-income notice stays on screen. */
+const TOAST_SECONDS = 4;
 
 const PANEL_COLOR = Color3.fromRGB(26, 24, 32);
 const CARD = Color3.fromRGB(34, 30, 40);
@@ -82,11 +84,16 @@ function setOpen(value: boolean): void {
 	render();
 }
 
+/** The city as the roster shows it. The client does not know the settle times: it only previews income, so they are 0. */
+function cityOf(r: CityRoster): CitySave {
+	return { slots: r.slots.map((uid) => ({ uid, settledAt: 0, remainder: 0 })) };
+}
+
 /** Income before and after a pending change; after is undefined when the change cannot be made. */
 function previewOf(r: CityRoster, action: Pending): { before: number; after: number | undefined } {
-	const city: CitySave = { slots: r.slots, lastCollect: 0 };
-	const after = action.kind === "assign" ? assignToSlot(city, r.generals, action.uid, action.slot) : recallFromSlot(city, action.uid);
-	return { before: incomePerMin(city), after: after !== undefined ? incomePerMin(after) : undefined };
+	const city = cityOf(r);
+	const after = action.kind === "assign" ? assignToSlot(city, r.generals, action.uid, action.slot, 0) : recallFromSlot(city, action.uid, 0);
+	return { before: incomePerMin(city), after: after !== undefined ? incomePerMin(after.city) : undefined };
 }
 
 function confirmText(r: CityRoster, action: Pending): string {
@@ -228,7 +235,10 @@ function render(): void {
 	if (selected !== undefined && generalOf(r, selected) === undefined) selected = undefined;
 	if (selected !== undefined && r.slots.includes(selected)) selected = undefined;
 
-	text(panel, `總收入：每分鐘 ${incomePerMin({ slots: r.slots, lastCollect: 0 })} 金`, UDim2.fromOffset(568, 26), UDim2.fromOffset(16, 46));
+	text(panel, `總收入：每分鐘 ${incomePerMin(cityOf(r))} 金`, UDim2.fromOffset(568, 26), UDim2.fromOffset(16, 46));
+	const goldLabel = text(panel, `金幣 ${r.gold}`, UDim2.fromOffset(200, 34), UDim2.fromOffset(332, 8));
+	goldLabel.TextColor3 = GOLD_TEXT;
+	goldLabel.TextXAlignment = Enum.TextXAlignment.Right;
 	for (let i = 0; i < CITY_SLOTS; i++) buildSlotCard(r, i);
 	text(panel, "庫存（先點一位武將，再點上方的格子放入）", UDim2.fromOffset(568, 22), UDim2.fromOffset(16, STOCK_TOP - 26));
 	if (pending !== undefined) buildConfirm(r, pending);
@@ -248,8 +258,34 @@ UserInputService.InputBegan.Connect((input, processed) => {
 	setOpen(!open);
 });
 
+// Roster pushes (the server also pushes one when online income lands) keep a pending confirmation: sendPending clears it.
 remotes.Roster.OnClientEvent.Connect((r: unknown) => {
 	roster = r as CityRoster;
-	pending = undefined;
 	render();
 });
+
+// Offline income notice: a short line at the top that goes away after TOAST_SECONDS.
+const toastGui = new Instance("ScreenGui");
+toastGui.Name = "CityToast";
+toastGui.ResetOnSpawn = false;
+toastGui.DisplayOrder = 26;
+toastGui.Parent = player.WaitForChild("PlayerGui");
+const toast = text(toastGui, "", UDim2.fromOffset(360, 40), UDim2.fromScale(0.5, 0.14), new Vector2(0.5, 0));
+toast.BackgroundColor3 = PANEL_COLOR;
+toast.BackgroundTransparency = 0.2;
+toast.TextColor3 = GOLD_TEXT;
+toast.Visible = false;
+let toastSeq = 0;
+remotes.OfflineIncome.OnClientEvent.Connect((gold: unknown) => {
+	const amount = typeIs(gold, "number") ? gold : 0;
+	toastSeq++;
+	const seq = toastSeq;
+	toast.Text = `離線期間收入 ${amount} 金`;
+	toast.Visible = true;
+	task.delay(TOAST_SECONDS, () => {
+		if (seq === toastSeq) toast.Visible = false;
+	});
+});
+
+// Asks for the roster once at start: the server answers with it and with any offline income it kept for this player.
+remotes.RequestRoster.FireServer();

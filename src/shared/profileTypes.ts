@@ -13,8 +13,10 @@ export type Country = "shu" | "wei" | "wu";
 /** Version 2: lord classes, owned items and loadout (version 1 saves are migrated on load, see loadout.ts settleLoadout).
  *  Version 3: outfits (套裝) ownership, wearing and progress. Older saves read the field as the default.
  *  Version 4: lord city (城池): owned generals, city slots, revenge tokens and raid log. A v3 save with no generals gets
- *  its recruited charIds converted to unbound generals (see profile.ts sanitizeProfile). */
-export const PROFILE_VERSION = 4;
+ *  its recruited charIds converted to unbound generals (see profile.ts sanitizeProfile).
+ *  Version 5: generals get instanceId, mutationId and isStarter; city slots are CitySlot (settledAt, remainder) and lastCollect
+ *  is gone; playSeconds (online time). Gold is the existing coins field. Converted by profile.ts migrateV4toV5. */
+export const PROFILE_VERSION = 5;
 
 /** Items the lord owns: weapon ids (lord_* or a general charId) and special ids (whirl / dragonspear / featherfan or a general charId). */
 export interface OwnedItems {
@@ -34,6 +36,7 @@ export interface Profile {
 	starter?: string;
 	lordLevel: number;
 	lordXp: number;
+	/** Gold (金幣). The field keeps its old name coins. */
 	coins: number;
 	recruited: string[];
 	cleared: string[];
@@ -51,6 +54,10 @@ export interface Profile {
 	generals: OwnedGeneral[];
 	/** The lord city: up to 3 general slots that produce gold. */
 	city: CitySave;
+	/** Online play time in seconds (counted at each settle; offline time is never counted). */
+	playSeconds: number;
+	/** The tutorial's one-time gold (TUTORIAL_GOLD) has been paid. Own flag, so debug quick start's cleared stages never block it. */
+	tutorialGoldPaid: boolean;
 	/** Revenge tokens against thieves (latest 5). */
 	revenge: RevengeToken[];
 	/** Raid log (latest 10). */
@@ -79,7 +86,9 @@ export function defaultProfile(): Profile {
 		outfits: defaultOutfitsSave(),
 		gear: emptyGear(),
 		generals: [],
-		city: { slots: [], lastCollect: 0 },
+		city: { slots: [] },
+		playSeconds: 0,
+		tutorialGoldPaid: false,
 		revenge: [],
 		raids: [],
 	};

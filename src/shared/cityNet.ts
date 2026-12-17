@@ -6,11 +6,12 @@ const RunService = game.GetService("RunService");
 
 export const CITY_NET_FOLDER = "CityNet";
 
-/** Server -> client: the lord's generals, the slot order (uids, 0 = first slot) and the total income per minute. */
+/** Server -> client: the lord's generals, the slot order (uids, 0 = first slot), the total income per minute and the gold. */
 export interface CityRoster {
 	generals: OwnedGeneral[];
 	slots: string[];
 	incomePerMin: number;
+	gold: number;
 }
 
 export interface CityRemotes {
@@ -18,9 +19,10 @@ export interface CityRemotes {
 	Recall: RemoteEvent; // client -> server: (uid: string)
 	RequestRoster: RemoteEvent; // client -> server: ()
 	Roster: RemoteEvent; // server -> client: (roster: CityRoster)
+	OfflineIncome: RemoteEvent; // server -> client: (gold: number, seconds: number) income earned while the player was away
 }
 
-const NAMES = ["Assign", "Recall", "RequestRoster", "Roster"] as const;
+const NAMES = ["Assign", "Recall", "RequestRoster", "Roster", "OfflineIncome"] as const;
 
 export function getCityRemotes(): CityRemotes {
 	const server = RunService.IsServer();
@@ -42,5 +44,11 @@ export function getCityRemotes(): CityRemotes {
 		folder = ReplicatedStorage.WaitForChild(CITY_NET_FOLDER) as Folder;
 	}
 	const get = (n: string): RemoteEvent => (server ? folder!.FindFirstChild(n) : folder!.WaitForChild(n)) as RemoteEvent;
-	return { Assign: get("Assign"), Recall: get("Recall"), RequestRoster: get("RequestRoster"), Roster: get("Roster") };
+	return {
+		Assign: get("Assign"),
+		Recall: get("Recall"),
+		RequestRoster: get("RequestRoster"),
+		Roster: get("Roster"),
+		OfflineIncome: get("OfflineIncome"),
+	};
 }
