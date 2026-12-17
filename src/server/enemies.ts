@@ -40,7 +40,12 @@ interface Enemy {
 	stunUntil: number;
 	target: BasePart | undefined;
 	dead: boolean;
+	/** Camp centre: when set, the bandit only chases lords within BANDIT_LEASH of it and walks back otherwise. */
+	home: Vector3 | undefined;
 }
+
+/** Camp bandits chase a lord only while that lord is within this many studs of the camp centre. */
+export const BANDIT_LEASH = 45;
 
 const enemies = new Map<Model, Enemy>();
 let nextId = 1;
@@ -121,7 +126,7 @@ function playMoveAnims(humanoid: Humanoid): { run: AnimationTrack | undefined; i
 	return { run, idle };
 }
 
-function nearestLord(from: Vector3): BasePart | undefined {
+function nearestLord(from: Vector3, home?: Vector3): BasePart | undefined {
 	let best: BasePart | undefined;
 	let bestDist = math.huge;
 	for (const p of Players.GetPlayers()) {
@@ -129,6 +134,7 @@ function nearestLord(from: Vector3): BasePart | undefined {
 		const hum = ch?.FindFirstChildOfClass("Humanoid");
 		const root = ch?.FindFirstChild("HumanoidRootPart");
 		if (hum === undefined || hum.Health <= 0 || root === undefined || !root.IsA("BasePart")) continue;
+		if (home !== undefined && root.Position.sub(home).Magnitude > BANDIT_LEASH) continue;
 		const d = root.Position.sub(from).Magnitude;
 		if (d < bestDist) {
 			bestDist = d;
@@ -164,9 +170,9 @@ function step(): void {
 		if (e.humanoid.PlatformStand) e.humanoid.PlatformStand = false;
 		if (now >= e.nextRetarget) {
 			e.nextRetarget = now + RETARGET_EVERY;
-			e.target = nearestLord(e.root.Position);
+			e.target = nearestLord(e.root.Position, e.home);
 			if (e.target !== undefined) e.humanoid.MoveTo(e.target.Position);
-			else e.humanoid.MoveTo(e.root.Position);
+			else e.humanoid.MoveTo(e.home ?? e.root.Position);
 		}
 		const t = e.target;
 		if (t === undefined || t.Parent === undefined) continue;
@@ -181,8 +187,8 @@ function step(): void {
 	}
 }
 
-/** Builds an R15 yellow-brown bandit with a yellow headband at `position` and returns its model. Yields once (rig build). */
-export function spawnBandit(position: Vector3): Model {
+/** Builds an R15 yellow-brown bandit with a yellow headband at `position` (camp bandits pass `home`, see BANDIT_LEASH) and returns its model. Yields once (rig build). */
+export function spawnBandit(position: Vector3, home?: Vector3): Model {
 	const model = buildBanditModel();
 	model.Name = "黃巾賊";
 	const humanoid = model.FindFirstChildOfClass("Humanoid") as Humanoid;
@@ -216,6 +222,7 @@ export function spawnBandit(position: Vector3): Model {
 		stunUntil: 0,
 		target: undefined,
 		dead: false,
+		home,
 	};
 	enemies.set(model, e);
 	humanoid.Died.Connect(() => onDied(e));

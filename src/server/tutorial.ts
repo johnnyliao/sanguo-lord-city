@@ -89,9 +89,16 @@ function plazaTop(): Vector3 {
 
 // ---------- the general standing in the city ----------
 
-function buildGeneral(charId: string, country: Country, at: Vector3, facing: Vector3): Model {
+/** The stored general model ServerStorage.Avatars.<charId> (copied with the place); a plain coloured R15 dummy if it is missing. */
+function generalModel(charId: string, cloth: Color3): Model {
+	const tpl = game.GetService("ServerStorage").FindFirstChild("Avatars")?.FindFirstChild(charId);
+	if (tpl !== undefined && tpl.IsA("Model") && tpl.FindFirstChildOfClass("Humanoid") !== undefined) {
+		const m = tpl.Clone();
+		for (const d of m.GetDescendants()) if (d.IsA("BasePart")) d.Anchored = false;
+		return m;
+	}
+	warn("[tutorial] ServerStorage.Avatars." + charId + " missing, using a dummy");
 	const desc = new Instance("HumanoidDescription");
-	const cloth = Color3.fromHex(string.format("%06x", COUNTRY_INFO[country].color));
 	const skin = Color3.fromRGB(226, 188, 150);
 	desc.HeadColor = skin;
 	desc.TorsoColor = cloth;
@@ -99,7 +106,12 @@ function buildGeneral(charId: string, country: Country, at: Vector3, facing: Vec
 	desc.RightArmColor = cloth;
 	desc.LeftLegColor = Color3.fromRGB(60, 50, 44);
 	desc.RightLegColor = Color3.fromRGB(60, 50, 44);
-	const model = Players.CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R15);
+	return Players.CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R15);
+}
+
+function buildGeneral(charId: string, country: Country, at: Vector3, facing: Vector3): Model {
+	const cloth = Color3.fromHex(string.format("%06x", COUNTRY_INFO[country].color));
+	const model = generalModel(charId, cloth);
 	model.Name = "General_" + charId;
 	const hum = model.FindFirstChildOfClass("Humanoid") as Humanoid;
 	hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None;
@@ -107,6 +119,10 @@ function buildGeneral(charId: string, country: Country, at: Vector3, facing: Vec
 	model.PivotTo(new CFrame(at.add(new Vector3(0, 3.2, 0)), at.add(new Vector3(facing.X, 3.2, facing.Z))));
 	model.Parent = Workspace;
 	root.Anchored = true;
+	// Stored avatars differ in height from the R15 dummy: drop the model so its lowest point sits on `at`.
+	const [boxCf, boxSize] = model.GetBoundingBox();
+	const lift = at.Y - (boxCf.Position.Y - boxSize.Y / 2);
+	model.PivotTo(model.GetPivot().add(new Vector3(0, lift, 0)));
 	const head = model.FindFirstChild("Head") as BasePart;
 	const tag = new Instance("BillboardGui");
 	tag.Size = new UDim2(0, 200, 0, 56);
