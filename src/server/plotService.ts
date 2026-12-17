@@ -18,10 +18,12 @@ const NEUTRAL_COLOR = Color3.fromRGB(150, 150, 150);
 /** Sign colour of an empty plot. */
 const EMPTY_COLOR = Color3.fromRGB(70, 70, 70);
 const EMPTY_TEXT = "空城地";
-const SIGN_SIZE = UDim2.fromOffset(340, 76);
+const SIGN_SIZE = UDim2.fromOffset(340, 100);
 /** Studs above the gate lintel. */
 const SIGN_OFFSET_Y = 7;
 const SIGN_TEXT_COLOR = Color3.fromRGB(255, 255, 255);
+/** Second line of a plot sign that has an owner (城等級; the city level is 1 for now). */
+const CITY_LEVEL_TEXT = "城等級 1";
 
 interface Lord {
 	plot: number;
@@ -67,14 +69,25 @@ function buildSign(anchor: BasePart): BillboardGui {
 
 	const text = new Instance("TextLabel");
 	text.Name = "Text";
-	text.Size = new UDim2(1, -16, 1, -12);
-	text.Position = new UDim2(0, 8, 0, 6);
+	text.Size = new UDim2(1, -16, 0.56, 0);
+	text.Position = new UDim2(0, 8, 0.04, 0);
 	text.BackgroundTransparency = 1;
 	text.TextScaled = true;
 	text.Font = Enum.Font.GothamBold;
 	text.TextColor3 = SIGN_TEXT_COLOR;
 	text.TextStrokeTransparency = 0;
 	text.Parent = board;
+
+	const level = new Instance("TextLabel");
+	level.Name = "Level";
+	level.Size = new UDim2(1, -16, 0.3, 0);
+	level.Position = new UDim2(0, 8, 0.64, 0);
+	level.BackgroundTransparency = 1;
+	level.TextScaled = true;
+	level.Font = Enum.Font.GothamBold;
+	level.TextColor3 = SIGN_TEXT_COLOR;
+	level.TextStrokeTransparency = 0;
+	level.Parent = board;
 	return sign;
 }
 
@@ -108,6 +121,8 @@ function paintPlot(index: number): void {
 	const text = board.FindFirstChild("Text") as TextLabel;
 	board.BackgroundColor3 = lord === undefined ? EMPTY_COLOR : color;
 	text.Text = lord === undefined ? EMPTY_TEXT : `${lord.name} 之城`;
+	const level = board.FindFirstChild("Level") as TextLabel;
+	level.Text = lord === undefined ? "" : CITY_LEVEL_TEXT;
 }
 
 /**

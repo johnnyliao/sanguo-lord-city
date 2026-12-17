@@ -4,6 +4,7 @@ import "./outfitService";
 import "./fieldCombatService";
 import "./worldMap";
 import "./plotService";
+import "./displayService";
 import "./tutorial";
 
 print("[lord-city] server ready");

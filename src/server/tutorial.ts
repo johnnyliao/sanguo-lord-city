@@ -7,8 +7,10 @@ import type { Country, LordWeapon } from "shared/net";
 import { START_GENERAL } from "shared/generals";
 import { getTutorialRemotes, isCountry, isLordWeapon, type TutorialPhase, type TutorialState } from "shared/tutorialNet";
 import { EnemyDefeated, spawnBandit } from "./enemies";
+import { generalModel } from "./generalModel";
 import { sendWeapon } from "./fieldCombatService";
 import { refreshPlotFaction } from "./plotService";
+import { refreshCity } from "./displayService";
 import { loadProfile, updateProfile } from "./profile";
 
 const Players = game.GetService("Players");
@@ -89,26 +91,6 @@ function plazaTop(): Vector3 {
 }
 
 // ---------- the general standing in the city ----------
-
-/** The stored general model ServerStorage.Avatars.<charId> (copied with the place); a plain coloured R15 dummy if it is missing. */
-function generalModel(charId: string, cloth: Color3): Model {
-	const tpl = game.GetService("ServerStorage").FindFirstChild("Avatars")?.FindFirstChild(charId);
-	if (tpl !== undefined && tpl.IsA("Model") && tpl.FindFirstChildOfClass("Humanoid") !== undefined) {
-		const m = tpl.Clone();
-		for (const d of m.GetDescendants()) if (d.IsA("BasePart")) d.Anchored = false;
-		return m;
-	}
-	warn("[tutorial] ServerStorage.Avatars." + charId + " missing, using a dummy");
-	const desc = new Instance("HumanoidDescription");
-	const skin = Color3.fromRGB(226, 188, 150);
-	desc.HeadColor = skin;
-	desc.TorsoColor = cloth;
-	desc.LeftArmColor = cloth;
-	desc.RightArmColor = cloth;
-	desc.LeftLegColor = Color3.fromRGB(60, 50, 44);
-	desc.RightLegColor = Color3.fromRGB(60, 50, 44);
-	return Players.CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R15);
-}
 
 function buildGeneral(charId: string, country: Country, at: Vector3, facing: Vector3): Model {
 	const cloth = Color3.fromHex(string.format("%06x", COUNTRY_INFO[country].color));
@@ -250,6 +232,7 @@ EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
 		p.generals = list;
 		p.city = city;
 	});
+	refreshCity(killer.UserId);
 	send(killer, stateOf(killer, s));
 });
 

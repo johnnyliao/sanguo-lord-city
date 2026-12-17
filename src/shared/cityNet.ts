@@ -1,0 +1,46 @@
+// Remotes of the lord city panel (武將庫). The client only sends intents (put a stock general into a slot, recall a slot
+// general, ask for the roster); the server checks every one and answers with the roster.
+import type { OwnedGeneral } from "shared/city";
+const ReplicatedStorage = game.GetService("ReplicatedStorage");
+const RunService = game.GetService("RunService");
+
+export const CITY_NET_FOLDER = "CityNet";
+
+/** Server -> client: the lord's generals, the slot order (uids, 0 = first slot) and the total income per minute. */
+export interface CityRoster {
+	generals: OwnedGeneral[];
+	slots: string[];
+	incomePerMin: number;
+}
+
+export interface CityRemotes {
+	Assign: RemoteEvent; // client -> server: (uid: string, slotIndex: number) 0-based
+	Recall: RemoteEvent; // client -> server: (uid: string)
+	RequestRoster: RemoteEvent; // client -> server: ()
+	Roster: RemoteEvent; // server -> client: (roster: CityRoster)
+}
+
+const NAMES = ["Assign", "Recall", "RequestRoster", "Roster"] as const;
+
+export function getCityRemotes(): CityRemotes {
+	const server = RunService.IsServer();
+	let folder = ReplicatedStorage.FindFirstChild(CITY_NET_FOLDER) as Folder | undefined;
+	if (server) {
+		if (!folder) {
+			folder = new Instance("Folder");
+			folder.Name = CITY_NET_FOLDER;
+			folder.Parent = ReplicatedStorage;
+		}
+		for (const name of NAMES) {
+			if (!folder.FindFirstChild(name)) {
+				const r = new Instance("RemoteEvent");
+				r.Name = name;
+				r.Parent = folder;
+			}
+		}
+	} else {
+		folder = ReplicatedStorage.WaitForChild(CITY_NET_FOLDER) as Folder;
+	}
+	const get = (n: string): RemoteEvent => (server ? folder!.FindFirstChild(n) : folder!.WaitForChild(n)) as RemoteEvent;
+	return { Assign: get("Assign"), Recall: get("Recall"), RequestRoster: get("RequestRoster"), Roster: get("Roster") };
+}

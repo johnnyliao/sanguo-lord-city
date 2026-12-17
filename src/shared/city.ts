@@ -116,6 +116,32 @@ export function placeInSlot(city: CitySave, list: OwnedGeneral[], uid: string, s
 	return { slots, lastCollect: city.lastCollect };
 }
 
+/** Gold per minute the city earns now: every general standing in a slot earns GOLD_PER_GENERAL_PER_MIN. */
+export function incomePerMin(city: CitySave): number {
+	return city.slots.size() * GOLD_PER_GENERAL_PER_MIN;
+}
+
+/** Takes a general out of the city slots (it stays owned: it goes back to the stock). undefined when uid is not in the slots. */
+export function recallFromSlot(city: CitySave, uid: string): CitySave | undefined {
+	if (!city.slots.includes(uid)) return undefined;
+	return { slots: city.slots.filter((s) => s !== uid), lastCollect: city.lastCollect };
+}
+
+/**
+ * Puts a general (must be in list) into slotIndex with replace semantics: when the city is full and uid is not in it
+ * yet, the general standing in slotIndex goes back to the stock first. Otherwise it is placeInSlot (insert, or move
+ * when uid is already in the city). undefined when the index is not a whole number in 0..CITY_SLOTS-1 or placeInSlot refuses.
+ */
+export function assignToSlot(city: CitySave, list: OwnedGeneral[], uid: string, slotIndex: number): CitySave | undefined {
+	if (slotIndex !== math.floor(slotIndex) || slotIndex < 0 || slotIndex >= CITY_SLOTS) return undefined;
+	let base = city;
+	const occupant = city.slots[slotIndex] as string | undefined;
+	if (city.slots.size() >= CITY_SLOTS && !city.slots.includes(uid) && occupant !== undefined) {
+		base = recallFromSlot(city, occupant) ?? city;
+	}
+	return placeInSlot(base, list, uid, slotIndex);
+}
+
 /** Returns a new array with item appended; when over cap, the oldest entries are dropped so the length is cap. */
 export function pushCapped<T extends defined>(arr: T[], item: T, cap: number): T[] {
 	const out = [...arr, item];
@@ -207,6 +233,32 @@ export function selfTestCity(): string[] {
 	const capd = pushCapped(base, 3, 2);
 	expect(capd.size() === 2 && capd[0] === 2 && capd[1] === 3, "pushCapped: drops the oldest entry over cap");
 	expect(base.size() === 2 && base[0] === 1, "pushCapped: must not mutate the input array");
+
+	// incomePerMin / recallFromSlot / assignToSlot
+	expect(incomePerMin({ slots: ["a", "b"], lastCollect: 0 }) === 2 * GOLD_PER_GENERAL_PER_MIN, "incomePerMin: 2 slots give 2 x GOLD_PER_GENERAL_PER_MIN");
+	expect(incomePerMin({ slots: [], lastCollect: 0 }) === 0, "incomePerMin: empty city gives 0");
+	const recalled = recallFromSlot({ slots: ["a", "b", "c"], lastCollect: 5 }, "b");
+	expect(
+		recalled !== undefined && recalled.slots.size() === 2 && recalled.slots[0] === "a" && recalled.slots[1] === "c" && recalled.lastCollect === 5,
+		"recallFromSlot: removes the uid and keeps the order and lastCollect",
+	);
+	expect(recallFromSlot({ slots: ["a"], lastCollect: 0 }, "zz") === undefined, "recallFromSlot: uid not in slots returns undefined");
+	const cityFull: CitySave = { slots: ["p1", "p2", "p3"], lastCollect: 0 };
+	const swapped = assignToSlot(cityFull, owned, "p4", 1);
+	expect(
+		swapped !== undefined && swapped.slots.size() === 3 && swapped.slots[0] === "p1" && swapped.slots[1] === "p4" && swapped.slots[2] === "p3",
+		"assignToSlot: full city replaces the general in that slot",
+	);
+	const movedIn = assignToSlot(cityFull, owned, "p3", 0);
+	expect(
+		movedIn !== undefined && movedIn.slots.size() === 3 && movedIn.slots[0] === "p3" && movedIn.slots[1] === "p1" && movedIn.slots[2] === "p2",
+		"assignToSlot: a general already in the city is moved, nobody is kicked out",
+	);
+	const roomy = assignToSlot({ slots: ["p1"], lastCollect: 0 }, owned, "p2", 0);
+	expect(roomy !== undefined && roomy.slots.size() === 2 && roomy.slots[0] === "p2" && roomy.slots[1] === "p1", "assignToSlot: a city with room inserts at the index");
+	expect(assignToSlot(cityFull, owned, "p4", 3) === undefined, "assignToSlot: index 3 returns undefined");
+	expect(assignToSlot(cityFull, owned, "p4", 1.5) === undefined, "assignToSlot: fractional index returns undefined");
+	expect(assignToSlot(cityFull, owned, "zz", 1) === undefined, "assignToSlot: uid not in list returns undefined");
 
 	return fails;
 }

@@ -1,0 +1,243 @@
+// Server: the city display stands (主公城池 展示台). Each owned plot shows the generals standing in the player's city slots
+// (ProfileSave city.slots) on Stand1..Stand3, with a name tag (name + gold per minute). The server owns the slots: a client
+// only sends intents (Assign / Recall / RequestRoster), every one is validated here and answered with the roster.
+// Plot owner: the Plot model attribute OwnerUserId, set by plotService.ts (its handout logic is not changed here).
+import { assignToSlot, CITY_SLOTS, GOLD_PER_GENERAL_PER_MIN, incomePerMin, recallFromSlot, type CitySave, type OwnedGeneral } from "shared/city";
+import { RAW_CHARACTERS } from "shared/combat/data";
+import { factionColor } from "shared/factionColor";
+import { getCityRemotes, type CityRoster } from "shared/cityNet";
+import { PLOT_COUNT } from "shared/mapLayout";
+import type { Profile } from "shared/profileTypes";
+import { generalModel } from "./generalModel";
+import { getProfile, loadProfile, updateProfile } from "./profile";
+
+const Players = game.GetService("Players");
+const Workspace = game.GetService("Workspace");
+
+/** Seconds between two city intents from one player; faster ones are dropped. */
+const INTENT_COOLDOWN = 0.3;
+/** Name tag: size in pixels, studs above the head, and the distance it stays readable. */
+/** In studs (scale), so tags on neighbouring stands never overlap at a distance. */
+const TAG_SIZE = UDim2.fromScale(12, 3.6);
+const TAG_OFFSET_Y = 2.4;
+const TAG_MAX_DISTANCE = 150;
+const TAG_BACKGROUND = Color3.fromRGB(18, 18, 24);
+const TAG_BACKGROUND_TRANSPARENCY = 0.2;
+const INCOME_COLOR = Color3.fromRGB(255, 215, 90);
+const BOUND_TAG = "【本命】";
+/** Folder under a Plot model that holds the standing generals. */
+const DISPLAY_FOLDER = "Displays";
+
+const remotes = getCityRemotes();
+/** Last accepted intent time (os.clock) per player. */
+const lastIntent = new Map<Player, number>();
+/** Per plot: counts redraws so a late async redraw does not paint over a newer one. */
+const generation = new Map<number, number>();
+
+function plotModel(index: number): Model | undefined {
+	const world = Workspace.FindFirstChild("World");
+	return world?.FindFirstChild(`Plot${string.format("%02d", index)}`) as Model | undefined;
+}
+
+function nameOf(charId: string): string {
+	return RAW_CHARACTERS.find((d) => d.id === charId)?.name ?? charId;
+}
+
+function rosterOf(p: Profile): CityRoster {
+	return { generals: p.generals, slots: p.city.slots, incomePerMin: incomePerMin(p.city) };
+}
+
+/** Name tag on the head: first line the general's name (with 本命 tag), second line the gold per minute. */
+function buildNameTag(head: BasePart, general: OwnedGeneral, color: Color3): void {
+	const tag = new Instance("BillboardGui");
+	tag.Name = "NameTag";
+	tag.Size = TAG_SIZE;
+	tag.StudsOffset = new Vector3(0, TAG_OFFSET_Y, 0);
+	tag.MaxDistance = TAG_MAX_DISTANCE;
+	tag.AlwaysOnTop = false;
+	tag.Adornee = head;
+	tag.Parent = head;
+
+	const board = new Instance("Frame");
+	board.Name = "Board";
+	board.Size = new UDim2(1, 0, 1, 0);
+	board.BackgroundColor3 = TAG_BACKGROUND;
+	board.BackgroundTransparency = TAG_BACKGROUND_TRANSPARENCY;
+	board.BorderSizePixel = 0;
+	board.Parent = tag;
+	const corner = new Instance("UICorner");
+	corner.CornerRadius = new UDim(0, 6);
+	corner.Parent = board;
+	const stroke = new Instance("UIStroke");
+	stroke.Color = color;
+	stroke.Thickness = 2;
+	stroke.Parent = board;
+
+	const name = new Instance("TextLabel");
+	name.Name = "Name";
+	name.Size = new UDim2(1, -10, 0.58, 0);
+	name.Position = new UDim2(0, 5, 0, 3);
+	name.BackgroundTransparency = 1;
+	name.TextScaled = true;
+	name.Font = Enum.Font.GothamBold;
+	name.Text = general.bound ? BOUND_TAG + nameOf(general.charId) : nameOf(general.charId);
+	name.TextColor3 = Color3.fromRGB(255, 255, 255);
+	name.TextStrokeTransparency = 0;
+	name.Parent = board;
+
+	const income = new Instance("TextLabel");
+	income.Name = "Income";
+	income.Size = new UDim2(1, -10, 0.36, 0);
+	income.Position = new UDim2(0, 5, 0.62, 0);
+	income.BackgroundTransparency = 1;
+	income.TextScaled = true;
+	income.Font = Enum.Font.GothamBold;
+	income.Text = `每分鐘 ${GOLD_PER_GENERAL_PER_MIN} 金`;
+	income.TextColor3 = INCOME_COLOR;
+	income.TextStrokeTransparency = 0;
+	income.Parent = board;
+}
+
+/**
+ * Builds one standing general on a stand. Faces the gate (the stand's LookVector points at the map centre, see mapLayout
+ * plotCFrame) and its lowest point sits on the stand top, centred on the stand. undefined when the charId is unknown.
+ */
+function buildStanding(general: OwnedGeneral, slot: number, stand: BasePart, folder: Folder): Model | undefined {
+	const def = RAW_CHARACTERS.find((d) => d.id === general.charId);
+	if (def === undefined) {
+		warn(`[display] unknown charId ${general.charId}, not shown`);
+		return undefined;
+	}
+	const model = generalModel(general.charId, factionColor(def.country));
+	model.Name = `Display${slot + 1}`;
+	model.SetAttribute("GeneralUid", general.uid);
+	model.SetAttribute("CharId", general.charId);
+	model.SetAttribute("Slot", slot + 1);
+	model.SetAttribute("GoldPerMin", GOLD_PER_GENERAL_PER_MIN);
+	model.SetAttribute("Bound", general.bound);
+	model.Parent = folder;
+
+	const hum = model.FindFirstChildOfClass("Humanoid");
+	if (hum !== undefined) hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None;
+	const root = model.FindFirstChild("HumanoidRootPart") as BasePart | undefined;
+	if (root === undefined) {
+		model.Destroy();
+		return undefined;
+	}
+
+	const look = stand.CFrame.LookVector;
+	const flat = new Vector3(look.X, 0, look.Z).Unit;
+	const top = stand.Position.Y + stand.Size.Y / 2;
+	const target = new Vector3(stand.Position.X, top, stand.Position.Z);
+	model.PivotTo(CFrame.lookAt(target, target.add(flat)));
+	const [boxCf, boxSize] = model.GetBoundingBox();
+	const lift = top - (boxCf.Position.Y - boxSize.Y / 2);
+	const dx = target.X - boxCf.Position.X;
+	const dz = target.Z - boxCf.Position.Z;
+	model.PivotTo(model.GetPivot().add(new Vector3(dx, lift, dz)));
+	root.Anchored = true;
+
+	const head = (model.FindFirstChild("Head") as BasePart | undefined) ?? root;
+	buildNameTag(head, general, factionColor(def.country));
+	return model;
+}
+
+/** Repaints one plot's stands from the owner's saved city. Empty plot or no owner: the stands are just cleared. */
+function redraw(index: number): void {
+	const plot = plotModel(index);
+	if (plot === undefined) return;
+	const gen = (generation.get(index) ?? 0) + 1;
+	generation.set(index, gen);
+	plot.FindFirstChild(DISPLAY_FOLDER)?.Destroy();
+
+	const userId = plot.GetAttribute("OwnerUserId");
+	if (!typeIs(userId, "number")) return;
+	task.spawn(() => {
+		const player = Players.GetPlayerByUserId(userId) as Player | undefined;
+		if (player === undefined) return;
+		const profile = getProfile(player) ?? loadProfile(player);
+		if (generation.get(index) !== gen) return;
+		if (plot.GetAttribute("OwnerUserId") !== userId) return;
+
+		const folder = new Instance("Folder");
+		folder.Name = DISPLAY_FOLDER;
+		folder.Parent = plot;
+		for (let i = 0; i < profile.city.slots.size() && i < CITY_SLOTS; i++) {
+			const general = profile.generals.find((g) => g.uid === profile.city.slots[i]);
+			const stand = plot.FindFirstChild(`Stand${i + 1}`) as BasePart | undefined;
+			if (general === undefined || stand === undefined) continue;
+			buildStanding(general, i, stand, folder);
+		}
+	});
+}
+
+/** Repaints the stands of userId's plot, if the player holds one. Call after the city changed. */
+export function refreshCity(userId: number): void {
+	for (let i = 1; i <= PLOT_COUNT; i++) {
+		if (plotModel(i)?.GetAttribute("OwnerUserId") === userId) redraw(i);
+	}
+}
+
+/** Per-player throttle: true when the intent may go through now. */
+function allowIntent(player: Player): boolean {
+	const now = os.clock();
+	const last = lastIntent.get(player);
+	if (last !== undefined && now - last < INTENT_COOLDOWN) return false;
+	lastIntent.set(player, now);
+	return true;
+}
+
+/** Saves a validated new city, repaints the stands and sends the roster back to the player. */
+function commitCity(player: Player, city: CitySave | undefined, why: string): void {
+	if (city === undefined) {
+		warn(`[display] ${player.Name} ${why} refused`);
+		return;
+	}
+	const saved: CitySave = city;
+	const p = updateProfile(player, (prof) => {
+		prof.city = saved;
+	});
+	refreshCity(player.UserId);
+	remotes.Roster.FireClient(player, rosterOf(p));
+}
+
+remotes.Assign.OnServerEvent.Connect((player, uid, slot) => {
+	if (!typeIs(uid, "string") || !typeIs(slot, "number")) {
+		warn(`[display] ${player.Name} sent a bad Assign, ignored`);
+		return;
+	}
+	if (!allowIntent(player)) return;
+	const p = getProfile(player) ?? loadProfile(player);
+	commitCity(player, assignToSlot(p.city, p.generals, uid, slot), `assign ${uid} to slot ${slot}`);
+});
+
+remotes.Recall.OnServerEvent.Connect((player, uid) => {
+	if (!typeIs(uid, "string")) {
+		warn(`[display] ${player.Name} sent a bad Recall, ignored`);
+		return;
+	}
+	if (!allowIntent(player)) return;
+	const p = getProfile(player) ?? loadProfile(player);
+	commitCity(player, recallFromSlot(p.city, uid), `recall ${uid}`);
+});
+
+remotes.RequestRoster.OnServerEvent.Connect((player) => {
+	if (!allowIntent(player)) return;
+	const p = getProfile(player) ?? loadProfile(player);
+	if (player.Parent !== Players) return;
+	remotes.Roster.FireClient(player, rosterOf(p));
+});
+
+for (let i = 1; i <= PLOT_COUNT; i++) {
+	const plot = plotModel(i);
+	if (plot === undefined) {
+		warn(`[display] Plot${string.format("%02d", i)} missing in Workspace.World`);
+		continue;
+	}
+	plot.GetAttributeChangedSignal("OwnerUserId").Connect(() => redraw(i));
+	redraw(i);
+}
+
+Players.PlayerRemoving.Connect((player) => {
+	lastIntent.delete(player);
+});

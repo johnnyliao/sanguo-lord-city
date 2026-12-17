@@ -1,6 +1,7 @@
 // Client entry: the 試衣間 button (or the P key) opens / closes the fitting room (previewUi). The world is empty for now.
 // Not F8: in Studio F8 is the "Run" shortcut, so the game never sees it.
 import { openLookPreview } from "./previewUi";
+import "./cityUi";
 
 const Players = game.GetService("Players");
 const UserInputService = game.GetService("UserInputService");
