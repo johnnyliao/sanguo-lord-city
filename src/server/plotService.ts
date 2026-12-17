@@ -1,0 +1,199 @@
+// Server: city plot handout (主公城池). Each online player gets one plot (the lowest free number) once their Presence and
+// profile are ready, and gives it back on leave. Plot models come from worldMap.ts (Workspace.World.PlotNN).
+// The faction colour only goes on the flag and the gate sign; a plot whose lord has no faction yet is neutral grey.
+import { factionColor } from "shared/factionColor";
+import { PLOT_COUNT } from "shared/mapLayout";
+import type { Country } from "shared/profileTypes";
+import { getProfile, loadProfile } from "./profile";
+
+const Players = game.GetService("Players");
+const Workspace = game.GetService("Workspace");
+
+/** Seconds a joining player may wait for Presence and the profile. After that the plot is given anyway (no faction if unknown). */
+const READY_TIMEOUT = 45;
+/** Seconds between readiness checks. */
+const READY_POLL = 0.2;
+/** Flag and sign colour of a plot whose lord has not picked a faction. */
+const NEUTRAL_COLOR = Color3.fromRGB(150, 150, 150);
+/** Sign colour of an empty plot. */
+const EMPTY_COLOR = Color3.fromRGB(70, 70, 70);
+const EMPTY_TEXT = "空城地";
+const SIGN_SIZE = UDim2.fromOffset(340, 76);
+/** Studs above the gate lintel. */
+const SIGN_OFFSET_Y = 7;
+const SIGN_TEXT_COLOR = Color3.fromRGB(255, 255, 255);
+
+interface Lord {
+	plot: number;
+	name: string;
+	faction: Country | undefined;
+}
+
+/** userId -> lord holding a plot. */
+const lords = new Map<number, Lord>();
+/** plot number (1..PLOT_COUNT) -> userId holding it. */
+const plotOwner = new Map<number, number>();
+/** Players whose join is already being handled (PlayerAdded and the initial player list can both see the same player). */
+const joining = new Set<Player>();
+
+function plotModel(index: number): Model | undefined {
+	const world = Workspace.FindFirstChild("World");
+	return world?.FindFirstChild(`Plot${string.format("%02d", index)}`) as Model | undefined;
+}
+
+/** The part the gate sign hangs on: the gate lintel, or the plot floor if the gate is missing. */
+function anchorOf(plot: Model): BasePart | undefined {
+	const lintel = plot.FindFirstChild("Gate")?.FindFirstChild("Lintel") as BasePart | undefined;
+	return lintel ?? (plot.FindFirstChild("Floor") as BasePart | undefined);
+}
+
+function buildSign(anchor: BasePart): BillboardGui {
+	const sign = new Instance("BillboardGui");
+	sign.Name = "PlotSign";
+	sign.Size = SIGN_SIZE;
+	sign.StudsOffset = new Vector3(0, SIGN_OFFSET_Y, 0);
+	sign.AlwaysOnTop = true;
+	sign.Adornee = anchor;
+	sign.Parent = anchor;
+
+	const board = new Instance("Frame");
+	board.Name = "Board";
+	board.Size = new UDim2(1, 0, 1, 0);
+	board.BorderSizePixel = 0;
+	board.Parent = sign;
+	const corner = new Instance("UICorner");
+	corner.CornerRadius = new UDim(0, 8);
+	corner.Parent = board;
+
+	const text = new Instance("TextLabel");
+	text.Name = "Text";
+	text.Size = new UDim2(1, -16, 1, -12);
+	text.Position = new UDim2(0, 8, 0, 6);
+	text.BackgroundTransparency = 1;
+	text.TextScaled = true;
+	text.Font = Enum.Font.GothamBold;
+	text.TextColor3 = SIGN_TEXT_COLOR;
+	text.TextStrokeTransparency = 0;
+	text.Parent = board;
+	return sign;
+}
+
+/** Repaints one plot from the current owner: flag colour, owner attributes and gate sign. */
+function paintPlot(index: number): void {
+	const plot = plotModel(index);
+	if (plot === undefined) {
+		warn(`[plot] Plot${string.format("%02d", index)} missing in Workspace.World`);
+		return;
+	}
+	const userId = plotOwner.get(index);
+	const lord = userId !== undefined ? lords.get(userId) : undefined;
+	const color = lord === undefined ? NEUTRAL_COLOR : lord.faction !== undefined ? factionColor(lord.faction) : NEUTRAL_COLOR;
+
+	const flag = plot.FindFirstChild("Flag") as BasePart | undefined;
+	if (flag !== undefined) flag.Color = color;
+
+	if (userId === undefined || lord === undefined) {
+		plot.SetAttribute("OwnerUserId", undefined);
+		plot.SetAttribute("OwnerName", undefined);
+	} else {
+		plot.SetAttribute("OwnerUserId", userId);
+		plot.SetAttribute("OwnerName", lord.name);
+	}
+
+	const anchor = anchorOf(plot);
+	if (anchor === undefined) return;
+	let sign = anchor.FindFirstChild("PlotSign") as BillboardGui | undefined;
+	if (sign === undefined) sign = buildSign(anchor);
+	const board = sign.FindFirstChild("Board") as Frame;
+	const text = board.FindFirstChild("Text") as TextLabel;
+	board.BackgroundColor3 = lord === undefined ? EMPTY_COLOR : color;
+	text.Text = lord === undefined ? EMPTY_TEXT : `${lord.name} 之城`;
+}
+
+/**
+ * Gives userId a plot: the existing one if they have one (name and faction are refreshed), else the lowest free number.
+ * Returns the plot number (1..PLOT_COUNT), or undefined when every plot is taken.
+ */
+export function assignPlot(userId: number, lordName: string, faction?: Country): number | undefined {
+	const existing = lords.get(userId);
+	if (existing !== undefined) {
+		existing.name = lordName;
+		if (faction !== undefined) existing.faction = faction;
+		paintPlot(existing.plot);
+		return existing.plot;
+	}
+	let free: number | undefined;
+	for (let i = 1; i <= PLOT_COUNT; i++) {
+		if (!plotOwner.has(i)) {
+			free = i;
+			break;
+		}
+	}
+	if (free === undefined) {
+		warn(`[plot] all ${PLOT_COUNT} plots are taken, userId ${userId} got none`);
+		return undefined;
+	}
+	lords.set(userId, { plot: free, name: lordName, faction });
+	plotOwner.set(free, userId);
+	paintPlot(free);
+	print(`[plot] userId ${userId} (${lordName}) -> Plot${string.format("%02d", free)}`);
+	return free;
+}
+
+/** Takes the player's plot back: the plot becomes empty (flag neutral, owner attributes and sign cleared). No-op without a plot. */
+export function releasePlot(userId: number): void {
+	const lord = lords.get(userId);
+	if (lord === undefined) return;
+	lords.delete(userId);
+	plotOwner.delete(lord.plot);
+	paintPlot(lord.plot);
+	print(`[plot] userId ${userId} released Plot${string.format("%02d", lord.plot)}`);
+}
+
+/** The plot number (1..PLOT_COUNT) of userId, or undefined. */
+export function getPlotOf(userId: number): number | undefined {
+	return lords.get(userId)?.plot;
+}
+
+/** Sets the faction of userId's plot (flag and sign repainted at once). No-op without a plot. Called when the faction is chosen. */
+export function refreshPlotFaction(userId: number, faction: Country): void {
+	const lord = lords.get(userId);
+	if (lord === undefined) return;
+	lord.faction = faction;
+	paintPlot(lord.plot);
+}
+
+function isConnected(player: Player): boolean {
+	return (player as unknown as { Presence: EnumItem }).Presence === (Enum as unknown as { PlayerPresence: { Connected: EnumItem } }).PlayerPresence.Connected;
+}
+
+/** Waits for Presence and the profile (with a timeout), then hands out a plot. Yields: call inside task.spawn. */
+function joinPlot(player: Player): void {
+	if (joining.has(player)) return;
+	joining.add(player);
+	const start = os.clock();
+	const gone = (): boolean => player.Parent !== Players;
+	while (!gone() && !isConnected(player) && os.clock() - start < READY_TIMEOUT) task.wait(READY_POLL);
+	if (gone()) return;
+	if (!isConnected(player)) warn(`[plot] ${player.Name} Presence not Connected after ${READY_TIMEOUT}s, assigning anyway`);
+
+	task.spawn(() => {
+		loadProfile(player);
+	});
+	while (!gone() && getProfile(player) === undefined && os.clock() - start < READY_TIMEOUT) task.wait(READY_POLL);
+	if (gone()) return;
+	const profile = getProfile(player);
+	if (profile === undefined) warn(`[plot] ${player.Name} profile not loaded after ${READY_TIMEOUT}s, plot given as neutral`);
+	assignPlot(player.UserId, player.DisplayName, profile?.country);
+}
+
+Players.PlayerAdded.Connect((player) => {
+	task.spawn(() => joinPlot(player));
+});
+for (const player of Players.GetPlayers()) {
+	task.spawn(() => joinPlot(player));
+}
+Players.PlayerRemoving.Connect((player) => {
+	joining.delete(player);
+	releasePlot(player.UserId);
+});

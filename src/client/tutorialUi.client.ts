@@ -1,6 +1,7 @@
 // First-minute tutorial screens (繁中). The server says which phase to show (TutorialNet.State); the client draws it and sends the choices.
 // faction cards -> weapon cards with a trial swing -> "打倒黃巾賊！" banner -> recruit moment -> 回城.
 import { COUNTRY_INFO, RAW_CHARACTERS } from "shared/combat/data";
+import { factionColor } from "shared/factionColor";
 import type { Country, LordWeapon } from "shared/net";
 import { RECRUIT_LINES } from "shared/story";
 import { getTutorialRemotes, type TutorialState } from "shared/tutorialNet";
@@ -35,11 +36,6 @@ const WEAPONS: { id: LordWeapon; name: string; sub: string }[] = [
 	{ id: "spear", name: "長兵", sub: "範圍大、擊飛強" },
 	{ id: "fan", name: "扇", sub: "遠程" },
 ];
-
-function factionColor(c: Country): Color3 {
-	const n = COUNTRY_INFO[c].color;
-	return Color3.fromRGB(math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256);
-}
 
 let layer: Frame | undefined;
 function clear(): void {

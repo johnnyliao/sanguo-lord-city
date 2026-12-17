@@ -8,6 +8,7 @@ import { START_GENERAL } from "shared/generals";
 import { getTutorialRemotes, isCountry, isLordWeapon, type TutorialPhase, type TutorialState } from "shared/tutorialNet";
 import { EnemyDefeated, spawnBandit } from "./enemies";
 import { sendWeapon } from "./fieldCombatService";
+import { refreshPlotFaction } from "./plotService";
 import { loadProfile, updateProfile } from "./profile";
 
 const Players = game.GetService("Players");
@@ -205,6 +206,7 @@ remotes.PickFaction.OnServerEvent.Connect((player, country) => {
 		p.country = country;
 		p.starter = firstGeneralOf(country);
 	});
+	refreshPlotFaction(player.UserId, country);
 	send(player, stateOf(player, s));
 });
 
