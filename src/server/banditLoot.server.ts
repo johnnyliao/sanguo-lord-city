@@ -1,0 +1,70 @@
+// Camp bandit loot: a 黃巾賊 defeated by a player pays BANDIT_GOLD to that player and shows a "+5 金" popup only to them.
+// Tutorial bandits (TutorialOwner attribute) pay nothing: the tutorial already grants TUTORIAL_GOLD.
+import { BANDIT_GOLD } from "shared/city";
+import { EnemyDefeated } from "./enemies";
+import { pushRoster } from "./displayService";
+import { getProfile, updateProfile } from "./profile";
+
+const Workspace = game.GetService("Workspace");
+const TweenService = game.GetService("TweenService");
+
+const POPUP_SECONDS = 1.2;
+const POPUP_RISE = 3;
+const POPUP_HEIGHT = 3;
+const POPUP_COLOR = Color3.fromRGB(255, 210, 60);
+
+/** Floating "+5 金" over the bandit's position, built in the killer's PlayerGui so no one else sees it. */
+function showGoldPopup(killer: Player, model: Model): void {
+	const playerGui = killer.FindFirstChildOfClass("PlayerGui");
+	if (playerGui === undefined) return;
+
+	const at = model.GetPivot().Position.add(new Vector3(0, POPUP_HEIGHT, 0));
+	const anchor = new Instance("Part");
+	anchor.Name = "GoldPopupAnchor";
+	anchor.Anchored = true;
+	anchor.CanCollide = false;
+	anchor.CanTouch = false;
+	anchor.CanQuery = false;
+	anchor.Transparency = 1;
+	anchor.Size = new Vector3(0.2, 0.2, 0.2);
+	anchor.Position = at;
+	anchor.Parent = Workspace;
+
+	const gui = new Instance("BillboardGui");
+	gui.Name = "GoldPopup";
+	gui.Size = UDim2.fromScale(3, 1.5);
+	gui.AlwaysOnTop = true;
+	gui.Adornee = anchor;
+	gui.Parent = playerGui;
+
+	const label = new Instance("TextLabel");
+	label.Size = UDim2.fromScale(1, 1);
+	label.BackgroundTransparency = 1;
+	label.Text = `+${BANDIT_GOLD} 金`;
+	label.Font = Enum.Font.GothamBold;
+	label.TextScaled = true;
+	label.TextColor3 = POPUP_COLOR;
+	label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0);
+	label.TextStrokeTransparency = 0;
+	label.Parent = gui;
+
+	const info = new TweenInfo(POPUP_SECONDS, Enum.EasingStyle.Quad, Enum.EasingDirection.Out);
+	TweenService.Create(anchor, info, { Position: at.add(new Vector3(0, POPUP_RISE, 0)) }).Play();
+	TweenService.Create(label, info, { TextTransparency: 1, TextStrokeTransparency: 1 }).Play();
+
+	task.delay(POPUP_SECONDS, () => {
+		gui.Destroy();
+		anchor.Destroy();
+	});
+}
+
+EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
+	if (killer === undefined) return;
+	if (model.GetAttribute("TutorialOwner") !== undefined) return;
+	if (getProfile(killer) === undefined) return;
+	updateProfile(killer, (p) => {
+		p.coins += BANDIT_GOLD;
+	});
+	pushRoster(killer);
+	showGoldPopup(killer, model);
+});

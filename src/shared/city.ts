@@ -62,6 +62,8 @@ export const OFFLINE_CAP_SEC = 8 * 3600;
 export const SETTLE_INTERVAL_SEC = 30;
 /** Gold paid once for finishing the tutorial (recruit, then back to the city). */
 export const TUTORIAL_GOLD = 150;
+/** Gold paid to the player who defeats a camp 黃巾賊 (tutorial bandits pay nothing). */
+export const BANDIT_GOLD = 5;
 /**
  * City gate: a manual lock lasts lockSecondsFor(city level) (gateRules.ts: LOCK_BASE_SECONDS, plus LOCK_PER_LEVEL_SECONDS per
  * level above 1, at most LOCK_MAX_SECONDS). A lord's gate is locked once for AUTO_LOCK_SECONDS when the plot is handed out.
