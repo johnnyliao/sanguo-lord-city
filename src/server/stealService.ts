@@ -15,12 +15,15 @@ import { PLOT_DEPTH, PLOT_WIDTH, plotCFrame } from "shared/mapLayout";
 import { canSteal, selfTestSteal, STEAL_PROMPT, struggleAfterHit, type StealStatus } from "shared/stealRules";
 import { getPlotOf } from "./plotService";
 import { ESCORT_GROUP } from "./collisionGroups";
-import { freezeCarried, getProfile, isHolding, releaseCarried, settleIncome, updateProfile } from "./profile";
+import { addIn, claimOut, type TransferInfo } from "shared/transferRules";
+import { freezeCarried, getProfile, isHolding, onBeforeRelease, releaseCarried, settleIncome, updateProfile } from "./profile";
+import { clearKept, update, writeDropPending, writeHold } from "./transferLedger";
 import { pushRoster, refreshCity } from "./displayService";
 
 const Players = game.GetService("Players");
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
 const Workspace = game.GetService("Workspace");
+const HttpService = game.GetService("HttpService");
 
 /**
  * Studio-only visual test: with Workspace attribute DebugSelfSteal=true (set during Play only, never saved), a player may
@@ -37,6 +40,8 @@ const remotes = getCityRemotes();
 const STEAL_TICK = 0.25;
 /** Studs the escorted general walks behind the thief. */
 const ESCORT_DISTANCE = 5;
+/** Seconds after the owner leaves that a carried general can still be delivered (the owner's hold on their save). */
+const HOLD_SECONDS = 60;
 /** Farther than this from the thief, the escorted general is put behind the thief at once (last resort: it normally walks). */
 const ESCORT_MAX_GAP = 20;
 /** Studs the general's root sits above the ground when there is no humanoid to measure its height from. */
@@ -113,6 +118,14 @@ interface Carry {
 	escort: Escort | undefined;
 	/** The walking clips while carried. */
 	pose: Pose | undefined;
+	/** Transfer id of this carry: the same on every ledger write about it, so a resend is recognised (transferRules.ts). */
+	tid: string;
+	/** The general's mutation, kept for the thief's copy. */
+	mutationId: string;
+	/** A delivery is in progress (it yields while the ledgers are written): nothing else may change or end the carry. */
+	delivering: boolean;
+	/** The owner left: the unix second their hold runs out. undefined while the owner is here (or the hold is not on record). */
+	holdUntil: number | undefined;
 }
 
 /** A thief's hit on the owner: the owner's stun, and the uid of the carry whose thief caused it. */
@@ -583,19 +596,25 @@ function escortStep(c: Carry, thiefRoot: BasePart): void {
 }
 
 /**
- * The thief stands in the delivery point of their own city: the general becomes the thief's. Both saves change here in one
- * go (every profile used is already cached, so nothing yields in between). Returns true when the carry ended.
+ * The thief stands in the delivery point of their own city: the general becomes the thief's. Three ledger writes, in this
+ * order, all with the carry's tid (transferRules.ts): the thief's pending receipt; the owner's claim (the owner's ledger
+ * decides, one winner; the same tid again is accepted); the thief's receipt done. Then the saves that are cached follow; a
+ * save that is not cached is settled by its ledger when it loads. Returns true when the carry ended. Yields while the ledgers
+ * are written; c.delivering blocks a second delivery of the same carry meanwhile.
  */
 function deliver(c: Carry, thief: Player, plot: number): boolean {
-	const thiefProfile = getProfile(thief);
+	if (c.delivering) return false;
+	if (getProfile(thief) === undefined) return false;
+	// The owner is gone: only a hold on their save (written when they left) keeps the general theirs until the delivery.
+	if (c.owner.Parent !== Players && c.holdUntil === undefined) return false;
 	const ownerProfile = getProfile(c.owner);
-	if (thiefProfile === undefined || ownerProfile === undefined) return false;
-	const owned = ownerProfile.generals.find((g) => g.uid === c.uid);
-	if (owned === undefined) {
+	if (ownerProfile !== undefined && !ownerProfile.generals.some((g) => g.uid === c.uid)) {
 		warn(`[steal] ${c.uid} is not in ${c.owner.Name}'s save, carry dropped`);
 		endCarry(c);
 		return true;
 	}
+	const thiefProfile = getProfile(thief);
+	if (thiefProfile === undefined) return false;
 	if (thiefProfile.generals.size() >= MAX_GENERALS) {
 		if (!c.fullWarned) {
 			c.fullWarned = true;
@@ -603,24 +622,73 @@ function deliver(c: Carry, thief: Player, plot: number): boolean {
 		}
 		return false;
 	}
+	// Set before the first yield: no second delivery and no struggle or give-back while the ledgers are written.
+	c.delivering = true;
 	const uid = c.uid;
 	const charId = c.charId;
-	const mutationId = owned.mutationId;
 	const now = os.time();
-	updateProfile(c.owner, (p) => {
-		p.generals = p.generals.filter((g) => g.uid !== uid);
-		p.city = { slots: p.city.slots.filter((s) => s.uid !== uid) };
+	const info: TransferInfo = { charId, from: c.owner.UserId, to: thief.UserId, mutationId: c.mutationId };
+
+	let refused = false;
+	const receipt = update(thief.UserId, (l) => {
+		const r = addIn(l, uid, c.tid, "pending", now, info);
+		refused = !r.ok;
+		return r.ok ? r.ledger : undefined;
 	});
-	updateProfile(thief, (p) => {
-		p.generals = [...p.generals, { uid, instanceId: uid, charId, mutationId, bound: false, isStarter: false, gotAt: now }];
+	if (receipt.kind !== "ok") {
+		c.delivering = false;
+		return false;
+	}
+	if (refused) {
+		c.delivering = false;
+		giveBack(c, "bad", `${nameOf(charId)} 交付失敗，已回到城池`, "交付失敗，武將已收回");
+		return true;
+	}
+
+	let won = false;
+	const claim = update(c.owner.UserId, (l) => {
+		const r = claimOut(l, uid, c.tid, now, info);
+		won = r.ok;
+		return r.ok ? r.ledger : undefined;
 	});
+	if (claim.kind !== "ok") {
+		c.delivering = false;
+		return false;
+	}
+	if (!won) {
+		writeDropPending(thief.UserId, uid, c.tid);
+		c.delivering = false;
+		giveBack(c, "info", `${nameOf(charId)} 已收回`, "原主已收回，武將交付不了");
+		return true;
+	}
+
+	const done = update(thief.UserId, (l) => addIn(l, uid, c.tid, "done", now, info).ledger);
+	if (done.kind !== "ok") warn(`[steal] receipt of ${uid} not marked done; the thief's next load settles it`);
+
+	// Both ledgers say the general moved. Now the saves that are in this server's memory follow.
+	if (getProfile(c.owner) !== undefined) {
+		updateProfile(c.owner, (p) => {
+			p.generals = p.generals.filter((g) => g.uid !== uid);
+			p.city = { slots: p.city.slots.filter((s) => s.uid !== uid) };
+		});
+	}
+	const thiefNow = getProfile(thief);
+	if (thiefNow !== undefined && !thiefNow.generals.some((g) => g.uid === uid)) {
+		updateProfile(thief, (p) => {
+			p.generals = [...p.generals, { uid, instanceId: uid, charId, mutationId: c.mutationId, bound: false, isStarter: false, gotAt: now }];
+		});
+	}
 	endCarry(c);
 	print(`[steal] ${thief.Name} delivered ${charId} (${uid}) from ${c.owner.Name} to plot ${plot}`);
-	refreshCity(c.owner.UserId);
-	pushRoster(c.owner);
-	pushRoster(thief);
-	alert(c.owner, "bad", `${nameOf(charId)} 被搶走了`, "");
-	alert(thief, "good", `得到 ${nameOf(charId)}！`, "");
+	if (c.owner.Parent === Players) {
+		refreshCity(c.owner.UserId);
+		pushRoster(c.owner);
+		alert(c.owner, "bad", `${nameOf(charId)} 被搶走了`, "");
+	}
+	if (thief.Parent === Players) {
+		pushRoster(thief);
+		alert(thief, "good", `得到 ${nameOf(charId)}！`, "");
+	}
 	return true;
 }
 
@@ -636,6 +704,7 @@ function knockVelocity(from: Vector3, victim: Vector3, look: Vector3, speed: num
  * the last one gives the general back to the owner's stand.
  */
 function struggleHit(c: Carry, thiefRoot: BasePart, from: Vector3, look: Vector3): void {
+	if (c.delivering) return;
 	remotes.StealHit.FireAllClients(c.holder.UserId, "thief", knockVelocity(from, thiefRoot.Position, look, THIEF_KNOCK_SPEED));
 	c.struggle = struggleAfterHit(c.struggle);
 	drawStruggle(c);
@@ -675,11 +744,12 @@ function tryPick(model: Model, thief: Player): void {
 		return;
 	}
 	const status: StealStatus = model.GetAttribute("StealState") === "carried" ? "carried" : "stand";
+	const general = ownerProfile.generals.find((g) => g.uid === uid);
 	const reason = canSteal({
 		thiefId: debugSelfSteal() ? -1 : thief.UserId,
 		victimId: ownerId,
 		victimOnline: owner.Parent === Players,
-		general: ownerProfile.generals.find((g) => g.uid === uid),
+		general,
 		inSlot: ownerProfile.city.slots.some((s) => s.uid === uid),
 		status,
 		thiefHasCity: getPlotOf(thief.UserId) !== undefined,
@@ -691,16 +761,34 @@ function tryPick(model: Model, thief: Player): void {
 	}
 	// Standing in the owner's city: settle the owner first (the gold up to now is theirs), then take the model off the stand.
 	settleIncome(owner);
-	const c: Carry = { uid, charId, owner, holder: thief, model, struggle: STRUGGLE_HITS, fullWarned: false, escort: undefined, pose: undefined };
+	const c: Carry = {
+		uid,
+		charId,
+		owner,
+		holder: thief,
+		model,
+		struggle: STRUGGLE_HITS,
+		fullWarned: false,
+		escort: undefined,
+		pose: undefined,
+		tid: HttpService.GenerateGUID(false),
+		mutationId: general?.mutationId ?? "normal",
+		delivering: false,
+		holdUntil: undefined,
+	};
 	carries.set(uid, c);
+	// An answer the owner got on an earlier carry of this general ("kept") does not apply to this one.
+	task.spawn(() => clearKept(ownerId, uid));
 	model.Parent = carryFolder();
 	pickUp(c, thiefRoot, root);
 }
 
-/** One check of every carry: lost owner, lost or dead thief, delivery, escort follow. */
+/** One check of every carry: lost owner (hold runs out), lost or dead thief, delivery, escort follow. */
 function step(): void {
 	for (const c of carriesList()) {
-		if (c.owner.Parent !== Players) {
+		if (c.delivering || carries.get(c.uid) !== c) continue;
+		if (c.owner.Parent !== Players && (c.holdUntil === undefined || os.time() >= c.holdUntil)) {
+			// No hold on the owner's save (or it ran out): nothing protects the carry any more, so it ends with no change.
 			cancelCarry(c);
 			continue;
 		}
@@ -736,6 +824,7 @@ export function stealTargets(attacker: Player): { list: Target[]; hits: Map<numb
 	const list: Target[] = [];
 	const hits = new Map<number, StealHit>();
 	for (const c of carriesList()) {
+		if (c.delivering) continue;
 		const thiefRoot = aliveRootOf(c.holder);
 		if (c.owner === attacker && thiefRoot !== undefined) {
 			const id = -2 * c.holder.UserId - 1;
@@ -753,6 +842,34 @@ export function stealTargets(attacker: Player): { list: Target[]; hits: Map<numb
 	return { list, hits };
 }
 
+/**
+ * Runs before a player's save is released (leaving, or server close; profile.ts releaseProfile). A carried general whose thief
+ * leaves goes back to its owner. A carried general whose owner leaves gets a hold on the owner's save first, and the release
+ * waits for that write: the owner's save cannot come back without the hold. The carry then goes on until delivery or until
+ * the hold runs out (step). If the hold cannot be written the carry ends with no change.
+ */
+function onRelease(player: Player): void {
+	for (const c of carriesList()) {
+		if (carries.get(c.uid) !== c) continue;
+		if (c.holder === player) {
+			if (!c.delivering) giveBack(c, "info", `${nameOf(c.charId)} 已收回`, "");
+		} else if (c.owner === player && c.holdUntil === undefined) {
+			const now = os.time();
+			const holdEnd = now + HOLD_SECONDS;
+			const info: TransferInfo = { charId: c.charId, from: player.UserId, to: c.holder.UserId, mutationId: c.mutationId };
+			if (writeHold(player.UserId, c.uid, c.tid, now, holdEnd, info)) {
+				c.holdUntil = holdEnd;
+			} else if (c.delivering) {
+				warn(`[steal] hold for ${c.uid} not written while delivering; the delivery's claim decides`);
+			} else {
+				cancelCarry(c);
+			}
+		}
+	}
+	stuns.delete(player);
+	plainMoves.delete(player);
+}
+
 ProximityPromptService.PromptTriggered.Connect((prompt, thief) => {
 	if (prompt.Name !== STEAL_PROMPT) return;
 	const model = prompt.Parent?.Parent;
@@ -760,14 +877,7 @@ ProximityPromptService.PromptTriggered.Connect((prompt, thief) => {
 	tryPick(model, thief);
 });
 
-Players.PlayerRemoving.Connect((player) => {
-	for (const c of carriesList()) {
-		if (c.holder === player) giveBack(c, "info", `${nameOf(c.charId)} 已收回`, "");
-		else if (c.owner === player) cancelCarry(c);
-	}
-	stuns.delete(player);
-	plainMoves.delete(player);
-});
+onBeforeRelease(onRelease);
 
 task.spawn(() => {
 	while (true) {

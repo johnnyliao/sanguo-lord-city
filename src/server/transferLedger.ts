@@ -1,0 +1,267 @@
+// Server: transfer ledgers (武將交易紀錄) in DataStore. One key per lord ("xf_<userId>", store XferLedger_v1) holds that lord's
+// Ledger from shared/transferRules.ts. In memory mode (profile.ts isMemoryMode) the ledgers live in memory. update() runs its
+// transform inside UpdateAsync: the transform must not yield, and it must not keep state between runs (it can run again on a
+// conflict).
+import type { Profile } from "shared/profileTypes";
+import type { OwnedGeneral } from "shared/city";
+import {
+	addIn,
+	applyLedger,
+	claimKept,
+	claimOut,
+	copyLedger,
+	dropKept,
+	dropPending,
+	type Ledger,
+	type LedgerEntry,
+	markHold,
+	parseLedger,
+	selfTestTransfer,
+	settleOnLoad,
+	type TransferInfo,
+} from "shared/transferRules";
+import { isMemoryMode, setLoadHook } from "./profile";
+
+const DataStoreService = game.GetService("DataStoreService");
+
+const STORE_NAME = "XferLedger_v1";
+const ATTEMPTS = 3;
+const RETRY_WAIT = 1;
+
+/** Memory-mode ledgers: userId -> ledger. */
+const memory = new Map<number, Ledger>();
+
+export type LedgerResult = { kind: "ok"; ledger: Ledger } | { kind: "failed"; err: string };
+
+function keyOf(userId: number): string {
+	return "xf_" + tostring(userId);
+}
+
+/**
+ * Reads, transforms and writes one lord's ledger. transform gets the current ledger and returns the new one, or undefined to
+ * write nothing. Returns the ledger as it now stands (the transform's result, or the current one when nothing was written).
+ */
+export function update(userId: number, transform: (old: Ledger) => Ledger | undefined): LedgerResult {
+	if (isMemoryMode()) {
+		const cur = memory.get(userId) ?? {};
+		const nxt = transform(cur);
+		if (nxt !== undefined) memory.set(userId, copyLedger(nxt));
+		return { kind: "ok", ledger: nxt ?? cur };
+	}
+	let latest: Ledger = {};
+	let lastErr = "";
+	for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+		const [ok, res] = pcall(() => {
+			DataStoreService.GetDataStore(STORE_NAME).UpdateAsync<unknown, Ledger>(keyOf(userId), (old: unknown) => {
+				const cur = parseLedger(old);
+				const nxt = transform(cur);
+				latest = nxt ?? cur;
+				return nxt as unknown as LuaTuple<[Ledger]>;
+			});
+		});
+		if (ok) return { kind: "ok", ledger: latest };
+		lastErr = tostring(res);
+		if (attempt < ATTEMPTS) task.wait(RETRY_WAIT);
+	}
+	return { kind: "failed", err: lastErr };
+}
+
+/** Reads one lord's ledger (with retries). */
+export function read(userId: number): LedgerResult {
+	if (isMemoryMode()) return { kind: "ok", ledger: copyLedger(memory.get(userId) ?? {}) };
+	let lastErr = "";
+	for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+		const [ok, res] = pcall(() => {
+			const [value] = DataStoreService.GetDataStore(STORE_NAME).GetAsync<unknown>(keyOf(userId));
+			return value;
+		});
+		if (ok) return { kind: "ok", ledger: parseLedger(res) };
+		lastErr = tostring(res);
+		if (attempt < ATTEMPTS) task.wait(RETRY_WAIT);
+	}
+	return { kind: "failed", err: lastErr };
+}
+
+/** The owner's general is being stolen again: an old "kept" answer for it is removed (no write when there is none). */
+export function clearKept(userId: number, instanceId: string): void {
+	update(userId, (l) => {
+		const nxt = dropKept(l, instanceId);
+		return nxt === l ? undefined : nxt;
+	});
+}
+
+/** Writes the owner's hold for a carry the owner has left. Returns true when the hold is on record. */
+export function writeHold(ownerId: number, instanceId: string, tid: string, now: number, holdEnd: number, info: TransferInfo): boolean {
+	const r = update(ownerId, (l) => markHold(l, instanceId, tid, now, holdEnd, info));
+	return r.kind === "ok";
+}
+
+/** Removes the thief's pending receipt of tid (the owner refused). Returns true when the write went through. */
+export function writeDropPending(thiefId: number, instanceId: string, tid: string): boolean {
+	const r = update(thiefId, (l) => {
+		const nxt = dropPending(l, instanceId, tid);
+		return nxt === l ? undefined : nxt;
+	});
+	return r.kind === "ok";
+}
+
+/**
+ * Settles a save as it loads (before it is cached): holds still unexpired become kept, pending receipts are confirmed against
+ * the givers' ledgers, the saves' general list follows the ledger. Returns false when a ledger could not be read or written
+ * (the caller makes the profile read-only).
+ */
+function settleOnJoin(player: Player, p: Profile): boolean {
+	const userId = player.UserId;
+	const now = os.time();
+	const mine = read(userId);
+	if (mine.kind !== "ok") return false;
+	const confirmed: Record<string, boolean> = {};
+	const givers = new Map<number, Ledger>();
+	for (const [id, v] of pairs(mine.ledger)) {
+		const e = v as LedgerEntry;
+		if (e.dir !== "in" || e.stage !== "pending") continue;
+		let giver = givers.get(e.from);
+		if (giver === undefined) {
+			const r = read(e.from);
+			if (r.kind !== "ok") return false;
+			giver = r.ledger;
+			givers.set(e.from, giver);
+		}
+		const g = giver[id as string];
+		if (g !== undefined && g.dir === "out" && g.tid === e.tid) confirmed[id as string] = true;
+	}
+	const settled = update(userId, (old) => settleOnLoad(old, now, confirmed));
+	if (settled.kind !== "ok") return false;
+	p.generals = applyLedger(p.generals, settled.ledger);
+	const kept = p.generals;
+	p.city = { slots: p.city.slots.filter((s) => kept.some((g) => g.uid === s.uid)) };
+	return true;
+}
+
+setLoadHook((player, p) => settleOnJoin(player, p));
+
+/**
+ * Studio check of the transfer protocol on plain in-memory saves (no DataStore). It mirrors the pure part of
+ * stealService.deliver: claims, the thief's receipt, the cache step (skipped when the save "crashed") and the load settle.
+ * Prints "[xfer] debug test passed" or the failures, and returns them.
+ */
+export function debugTransferTest(): string[] {
+	const fails: string[] = [];
+	const expect = (ok: boolean, name: string): void => {
+		if (!ok) fails.push(name);
+	};
+	const ID = "g1";
+	const OWNER = 1;
+	const THIEF = 2;
+	const OTHER = 3;
+	const info: TransferInfo = { charId: "zhaoyun", from: OWNER, to: THIEF, mutationId: "normal" };
+	const gen: OwnedGeneral = { uid: ID, instanceId: ID, charId: "zhaoyun", mutationId: "normal", bound: false, isStarter: false, gotAt: 0 };
+
+	interface Acct {
+		gens: OwnedGeneral[];
+		ledger: Ledger;
+	}
+	const newOwner = (): Acct => ({ gens: [gen], ledger: {} });
+	const newThief = (): Acct => ({ gens: [], ledger: {} });
+	const copies = (a: Acct[]): number => {
+		let n = 0;
+		for (const x of a) n += x.gens.filter((g) => g.instanceId === ID).size();
+		return n;
+	};
+	const dupes = (a: Acct[]): boolean => a.some((x) => x.gens.filter((g) => g.instanceId === ID).size() > 1);
+
+	/** The pure part of stealService.deliver. saveThief = false: the thief's save did not get the general (a crash). */
+	const deliverSim = (owner: Acct, thief: Acct, tid: string, now: number, saveThief: boolean): boolean => {
+		const pend = addIn(thief.ledger, ID, tid, "pending", now, info);
+		if (!pend.ok) return false;
+		thief.ledger = pend.ledger;
+		const claim = claimOut(owner.ledger, ID, tid, now, info);
+		if (!claim.ok) {
+			thief.ledger = dropPending(thief.ledger, ID, tid);
+			return false;
+		}
+		owner.ledger = claim.ledger;
+		thief.ledger = addIn(thief.ledger, ID, tid, "done", now, info).ledger;
+		owner.gens = applyLedger(owner.gens, owner.ledger);
+		if (saveThief) thief.gens = applyLedger(thief.gens, thief.ledger);
+		return true;
+	};
+	/** A load: the giver's ledger confirms pending receipts, then the save follows the ledger. */
+	const loadSim = (acct: Acct, giver: Acct | undefined, now: number): void => {
+		const confirmed: Record<string, boolean> = {};
+		for (const [id, v] of pairs(acct.ledger)) {
+			const e = v as LedgerEntry;
+			if (e.dir !== "in" || e.stage !== "pending" || giver === undefined) continue;
+			const g = giver.ledger[id as string];
+			if (g !== undefined && g.dir === "out" && g.tid === e.tid) confirmed[id as string] = true;
+		}
+		acct.ledger = settleOnLoad(acct.ledger, now, confirmed);
+		acct.gens = applyLedger(acct.gens, acct.ledger);
+	};
+
+	// 1. A resend of the same tid: the second delivery changes nothing.
+	{
+		const o = newOwner();
+		const t = newThief();
+		expect(deliverSim(o, t, "t1", 100, true), "debug: first delivery succeeds");
+		expect(deliverSim(o, t, "t1", 101, true), "debug: resend of the same tid is accepted");
+		expect(copies([o, t]) === 1 && !dupes([o, t]), "debug: resend: the general is in exactly one save, once");
+	}
+	// 2. Two thieves race for one general: one delivery wins, the other gets nothing.
+	{
+		const o = newOwner();
+		const t = newThief();
+		const u = newThief();
+		expect(deliverSim(o, t, "tA", 100, true), "debug: race: the first thief delivers");
+		expect(!deliverSim(o, u, "tB", 100, true), "debug: race: the second thief is refused");
+		expect(copies([o, t, u]) === 1 && !dupes([o, t, u]) && u.gens.size() === 0, "debug: race: exactly one save has the general");
+	}
+	// 3. Owner offline, delivery inside the hold, then the owner loads.
+	{
+		const o = newOwner();
+		const t = newThief();
+		o.ledger = markHold(o.ledger, ID, "t1", 100, 160, info);
+		expect(deliverSim(o, t, "t1", 130, true), "debug: offline owner: delivery inside the hold succeeds");
+		loadSim(o, undefined, 200);
+		loadSim(t, o, 200);
+		expect(copies([o, t]) === 1 && !dupes([o, t]) && t.gens.size() === 1, "debug: offline owner: the general moved once");
+	}
+	// 4. Owner comes back (kept), then a late delivery fails and the owner keeps the general.
+	{
+		const o = newOwner();
+		const t = newThief();
+		o.ledger = markHold(o.ledger, ID, "t1", 100, 160, info);
+		o.ledger = claimKept(o.ledger, ID, 120).ledger;
+		expect(!deliverSim(o, t, "t1", 130, true), "debug: kept: the late delivery is refused");
+		loadSim(o, undefined, 140);
+		loadSim(t, o, 140);
+		expect(copies([o, t]) === 1 && o.gens.size() === 1 && t.gens.size() === 0, "debug: kept: the owner keeps the only copy");
+	}
+	// 5. Delivery, then a crash before the thief's save: the reload adds the general once.
+	{
+		const o = newOwner();
+		const t = newThief();
+		expect(deliverSim(o, t, "t1", 100, false), "debug: crash: delivery writes the ledgers");
+		loadSim(t, o, 110);
+		loadSim(o, undefined, 110);
+		expect(copies([o, t]) === 1 && !dupes([o, t]) && t.gens.size() === 1, "debug: crash after delivery: reload gives one copy");
+	}
+	// 6. Crash between the thief's pending receipt and the owner's claim: the owner's out confirms the receipt on reload.
+	{
+		const o = newOwner();
+		const t = newThief();
+		const pend = addIn(t.ledger, ID, "t1", "pending", 100, info);
+		t.ledger = pend.ledger;
+		o.ledger = claimOut(o.ledger, ID, "t1", 100, info).ledger;
+		o.gens = applyLedger(o.gens, o.ledger);
+		loadSim(t, o, 110);
+		expect(copies([o, t]) === 1 && !dupes([o, t]), "debug: pending confirmed by the owner's out: one copy");
+	}
+
+	if (fails.size() === 0) print("[xfer] debug test passed");
+	else print("[xfer] debug test FAILED: " + fails.join(", "));
+	return fails;
+}
+
+const transferFails = selfTestTransfer();
+print(`[xfer] self-test ${transferFails.size() === 0 ? "passed" : "FAILED: " + transferFails.join(", ")}`);

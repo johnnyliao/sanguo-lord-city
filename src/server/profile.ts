@@ -583,6 +583,28 @@ function applyDebugLordLevel(player: Player, p: Profile): void {
 	print(`[profile] debug lord level ${player.Name} -> ${p.lordLevel}`);
 }
 
+/** Whether this session keeps profiles in memory (Studio / unpublished place, or a DataStore failure). */
+export function isMemoryMode(): boolean {
+	return memoryMode;
+}
+
+/**
+ * Runs on a freshly loaded save before it is cached (transferLedger.ts settles the general moves here). Returns false when
+ * the save could not be settled: the profile is then read-only this session. Set once by stealService.ts.
+ */
+let loadHook: ((player: Player, p: Profile) => boolean) | undefined;
+
+export function setLoadHook(fn: (player: Player, p: Profile) => boolean): void {
+	loadHook = fn;
+}
+
+/** Runs before a player's save is released (PlayerRemoving and server close). May yield. Set by stealService.ts. */
+const releaseHooks: ((player: Player) => void)[] = [];
+
+export function onBeforeRelease(fn: (player: Player) => void): void {
+	releaseHooks.push(fn);
+}
+
 /** Studio only: whether the first player of this session has already taken the DebugQuickStart value. */
 let debugQuickStartTaken = false;
 
@@ -705,6 +727,11 @@ export function loadProfile(player: Player): Profile {
 	const fetched = fetchProfile(keyFor(player));
 	loading.delete(player);
 	if (fetched.readOnly) readOnly.add(player);
+	// Generals moved to or from this save while it was away are settled before the save is cached (transferLedger.ts).
+	if (!fetched.readOnly && loadHook !== undefined && !loadHook(player, fetched.profile)) {
+		readOnly.add(player);
+		warn("[profile] transfer ledger could not be read, profile is read-only this session: " + player.Name);
+	}
 	// Player left while loading: hand back the data but do not cache it (nothing would release it).
 	// The lock taken by this load is given back here, otherwise other servers would wait for it to expire.
 	if (player.Parent === undefined) {
@@ -785,6 +812,7 @@ export function saveProfile(player: Player): void {
 
 /** Saves, clears the session lock, then drops the player's cached profile. Call on PlayerRemoving. Yields. */
 export function releaseProfile(player: Player): void {
+	for (const fn of releaseHooks) fn(player);
 	settleIncome(player);
 	persistProfile(player, true);
 	cache.delete(player);
