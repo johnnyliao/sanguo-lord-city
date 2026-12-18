@@ -29,7 +29,11 @@ export const CAMP_RING_RADIUS = 12;
 
 // ---------- bandit camps ----------
 export const CAMP_BANDITS = 3;
+/** Elite 黃巾精英賊 per bandit camp (on top of CAMP_BANDITS). */
+export const CAMP_ELITES = 1;
 export const CAMP_RESPAWN_SECONDS = 10;
+/** A boss camp's wild general comes back this many seconds after it was defeated. */
+export const WILD_GENERAL_RESPAWN = 180;
 
 export type ZoneId = "xuchang" | "taoyuan" | "chibi";
 

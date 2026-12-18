@@ -2,11 +2,12 @@
 // (ProfileSave city.slots) on Stand1..Stand3, with a name tag (name + gold per minute). The server owns the slots: a client
 // only sends intents (Assign / Recall / RequestRoster), every one is validated here and answered with the roster.
 // Plot owner: the Plot model attribute OwnerUserId, set by plotService.ts (its handout logic is not changed here).
-import { assignToSlot, CITY_SLOTS, GOLD_PER_GENERAL_PER_MIN, incomePerMin, recallFromSlot, SETTLE_INTERVAL_SEC, STEAL_HOLD_SECONDS, type CityChange, type CitySlot, type OwnedGeneral } from "shared/city";
+import { assignToSlot, CITY_SLOTS, goldPerMin, incomePerMin, recallFromSlot, SETTLE_INTERVAL_SEC, STEAL_HOLD_SECONDS, type CityChange, type CitySlot, type OwnedGeneral } from "shared/city";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import { factionColor } from "shared/factionColor";
 import { getCityRemotes, type CityRoster } from "shared/cityNet";
 import { PLOT_COUNT } from "shared/mapLayout";
+import { mutationDef } from "shared/mutationRules";
 import { STEAL_PROMPT } from "shared/stealRules";
 import type { Profile } from "shared/profileTypes";
 import { generalModel } from "./generalModel";
@@ -29,6 +30,9 @@ const INCOME_COLOR = Color3.fromRGB(255, 215, 90);
 const BOUND_TAG = "【本命】";
 /** Folder under a Plot model that holds the standing generals. */
 const DISPLAY_FOLDER = "Displays";
+/** Version badge (non-normal versions): above the name tag, which ends TAG_OFFSET_Y + 3.6 studs up. */
+const BADGE_SIZE = UDim2.fromScale(6, 1.4);
+const BADGE_OFFSET_Y = 6.8;
 
 const remotes = getCityRemotes();
 /** Last accepted intent time (os.clock) per player. */
@@ -48,7 +52,7 @@ function nameOf(charId: string): string {
 /** Income counts only the generals that are not being stolen (a carried general earns nothing). */
 function rosterOf(p: Profile): CityRoster {
 	const standing = p.city.slots.filter((s) => !isCarried(s.uid));
-	return { generals: p.generals, slots: p.city.slots.map((s) => s.uid), incomePerMin: incomePerMin({ slots: standing }), gold: p.coins };
+	return { generals: p.generals, slots: p.city.slots.map((s) => s.uid), incomePerMin: incomePerMin({ slots: standing }, p.generals), gold: p.coins };
 }
 
 /** Sends the roster to one player (for changes made by other services, e.g. a delivered general). */
@@ -111,10 +115,36 @@ function buildNameTag(head: BasePart, general: OwnedGeneral, color: Color3): voi
 	income.BackgroundTransparency = 1;
 	income.TextScaled = true;
 	income.Font = Enum.Font.GothamBold;
-	income.Text = `每分鐘 ${GOLD_PER_GENERAL_PER_MIN} 金`;
+	income.Text = `每分鐘 ${goldPerMin(general.mutationId)} 金`;
 	income.TextColor3 = INCOME_COLOR;
 	income.TextStrokeTransparency = 0;
 	income.Parent = board;
+}
+
+/** Version badge above the name tag: the version name in its colour. Only non-normal versions have one. */
+function buildBadgeTag(head: BasePart, mutationId: string): void {
+	const version = mutationDef(mutationId);
+	const badge = version.badge;
+	if (badge === undefined) return;
+	const tag = new Instance("BillboardGui");
+	tag.Name = "BadgeTag";
+	tag.Size = BADGE_SIZE;
+	tag.StudsOffset = new Vector3(0, BADGE_OFFSET_Y, 0);
+	tag.MaxDistance = TAG_MAX_DISTANCE;
+	tag.AlwaysOnTop = false;
+	tag.Adornee = head;
+	tag.Parent = head;
+
+	const label = new Instance("TextLabel");
+	label.Name = "Badge";
+	label.Size = UDim2.fromScale(1, 1);
+	label.BackgroundTransparency = 1;
+	label.TextScaled = true;
+	label.Font = Enum.Font.GothamBold;
+	label.Text = version.name;
+	label.TextColor3 = Color3.fromRGB(badge[0], badge[1], badge[2]);
+	label.TextStrokeTransparency = 0;
+	label.Parent = tag;
 }
 
 /**
@@ -144,11 +174,14 @@ function buildStanding(general: OwnedGeneral, slot: number, stand: BasePart, fol
 		return undefined;
 	}
 	const model = generalModel(general.charId, factionColor(def.country));
+	// The version size is set here, before the model is placed and before a thief's escort chain is wrapped around it.
+	const scale = mutationDef(general.mutationId).scale;
+	if (scale !== 1) model.ScaleTo(scale);
 	model.Name = `Display${slot + 1}`;
 	model.SetAttribute("GeneralUid", general.uid);
 	model.SetAttribute("CharId", general.charId);
 	model.SetAttribute("Slot", slot + 1);
-	model.SetAttribute("GoldPerMin", GOLD_PER_GENERAL_PER_MIN);
+	model.SetAttribute("GoldPerMin", goldPerMin(general.mutationId));
 	model.SetAttribute("Bound", general.bound);
 	model.SetAttribute("OwnerUserId", ownerId);
 	model.SetAttribute("StealState", "stand");
@@ -179,6 +212,7 @@ function buildStanding(general: OwnedGeneral, slot: number, stand: BasePart, fol
 
 	const head = (model.FindFirstChild("Head") as BasePart | undefined) ?? root;
 	buildNameTag(head, general, factionColor(def.country));
+	buildBadgeTag(head, general.mutationId);
 	return model;
 }
 
@@ -272,7 +306,7 @@ remotes.Recall.OnServerEvent.Connect((player, uid) => {
 		warn(`[display] ${player.Name} recall ${uid} refused: a general is being stolen`);
 		return;
 	}
-	commitCity(player, recallFromSlot(p.city, uid, os.time()), `recall ${uid}`);
+	commitCity(player, recallFromSlot(p.city, p.generals, uid, os.time()), `recall ${uid}`);
 });
 
 remotes.RequestRoster.OnServerEvent.Connect((player) => {

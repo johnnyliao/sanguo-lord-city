@@ -595,6 +595,12 @@ function escortStep(c: Carry, thiefRoot: BasePart): void {
 	modelHum.MoveTo(ground);
 }
 
+/** The version the owner's cached save has for the carried general now (it may have been upgraded since pickup); the carry's own when the owner is not cached. */
+function ownerVersion(c: Carry): string {
+	const g = getProfile(c.owner)?.generals.find((x) => x.uid === c.uid);
+	return g?.mutationId ?? c.mutationId;
+}
+
 /**
  * The thief stands in the delivery point of their own city: the general becomes the thief's. Three ledger writes, in this
  * order, all with the carry's tid (transferRules.ts): the thief's pending receipt; the owner's claim (the owner's ledger
@@ -627,6 +633,7 @@ function deliver(c: Carry, thief: Player, plot: number): boolean {
 	const uid = c.uid;
 	const charId = c.charId;
 	const now = os.time();
+	c.mutationId = ownerVersion(c);
 	const info: TransferInfo = { charId, from: c.owner.UserId, to: thief.UserId, mutationId: c.mutationId };
 
 	let refused = false;
@@ -666,6 +673,8 @@ function deliver(c: Carry, thief: Player, plot: number): boolean {
 	if (done.kind !== "ok") warn(`[steal] receipt of ${uid} not marked done; the thief's next load settles it`);
 
 	// Both ledgers say the general moved. Now the saves that are in this server's memory follow.
+	// The owner's save still holds the general here, so its current version is read before it is removed.
+	c.mutationId = ownerVersion(c);
 	if (getProfile(c.owner) !== undefined) {
 		updateProfile(c.owner, (p) => {
 			p.generals = p.generals.filter((g) => g.uid !== uid);

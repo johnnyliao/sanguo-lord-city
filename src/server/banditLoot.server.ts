@@ -1,6 +1,7 @@
-// Camp bandit loot: a 黃巾賊 defeated by a player pays BANDIT_GOLD to that player and shows a "+5 金" popup only to them.
+// Camp bandit loot: a 黃巾賊 defeated by a player pays BANDIT_GOLD (a 黃巾精英賊 ELITE_GOLD) to that player and shows a "+N 金"
+// popup only to them. Wild generals (EnemyKind "general") pay nothing: the killer recruits them instead (wildGenerals.ts).
 // Tutorial bandits (TutorialOwner attribute) pay nothing: the tutorial already grants TUTORIAL_GOLD.
-import { BANDIT_GOLD } from "shared/city";
+import { BANDIT_GOLD, ELITE_GOLD } from "shared/city";
 import { EnemyDefeated } from "./enemies";
 import { pushRoster } from "./displayService";
 import { getProfile, updateProfile } from "./profile";
@@ -13,8 +14,8 @@ const POPUP_RISE = 3;
 const POPUP_HEIGHT = 3;
 const POPUP_COLOR = Color3.fromRGB(255, 210, 60);
 
-/** Floating "+5 金" over the bandit's position, built in the killer's PlayerGui so no one else sees it. */
-function showGoldPopup(killer: Player, model: Model): void {
+/** Floating "+N 金" over the bandit's position, built in the killer's PlayerGui so no one else sees it. */
+function showGoldPopup(killer: Player, model: Model, gold: number): void {
 	const playerGui = killer.FindFirstChildOfClass("PlayerGui");
 	if (playerGui === undefined) return;
 
@@ -40,7 +41,7 @@ function showGoldPopup(killer: Player, model: Model): void {
 	const label = new Instance("TextLabel");
 	label.Size = UDim2.fromScale(1, 1);
 	label.BackgroundTransparency = 1;
-	label.Text = `+${BANDIT_GOLD} 金`;
+	label.Text = `+${gold} 金`;
 	label.Font = Enum.Font.GothamBold;
 	label.TextScaled = true;
 	label.TextColor3 = POPUP_COLOR;
@@ -61,10 +62,13 @@ function showGoldPopup(killer: Player, model: Model): void {
 EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
 	if (killer === undefined) return;
 	if (model.GetAttribute("TutorialOwner") !== undefined) return;
+	const kind = model.GetAttribute("EnemyKind");
+	if (kind === "general") return;
+	const gold = kind === "elite" ? ELITE_GOLD : BANDIT_GOLD;
 	if (getProfile(killer) === undefined) return;
 	updateProfile(killer, (p) => {
-		p.coins += BANDIT_GOLD;
+		p.coins += gold;
 	});
 	pushRoster(killer);
-	showGoldPopup(killer, model);
+	showGoldPopup(killer, model, gold);
 });

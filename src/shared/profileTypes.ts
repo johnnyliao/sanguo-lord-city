@@ -54,6 +54,10 @@ export interface Profile {
 	generals: OwnedGeneral[];
 	/** The lord city: up to 3 general slots that produce gold. */
 	city: CitySave;
+	/** 變異條 per charId: duplicates counted toward the next upgrade of that general (mutationRules.ts). Never cleared by steals. */
+	mutationBars: Record<string, number>;
+	/** Fragments per charId: duplicates of a holy or higher general (mutationRules.ts). */
+	fragments: Record<string, number>;
 	/** Online play time in seconds (counted at each settle; offline time is never counted). */
 	playSeconds: number;
 	/** The tutorial's one-time gold (TUTORIAL_GOLD) has been paid. Own flag, so debug quick start's cleared stages never block it. */
@@ -87,6 +91,8 @@ export function defaultProfile(): Profile {
 		gear: emptyGear(),
 		generals: [],
 		city: { slots: [] },
+		mutationBars: {},
+		fragments: {},
 		playSeconds: 0,
 		tutorialGoldPaid: false,
 		revenge: [],

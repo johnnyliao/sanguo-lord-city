@@ -5,15 +5,13 @@ import { factionColor } from "shared/factionColor";
 import type { Country, LordWeapon } from "shared/net";
 import { RECRUIT_LINES } from "shared/story";
 import { getTutorialRemotes, type TutorialState } from "shared/tutorialNet";
-import { PORTRAIT } from "./artIds";
-import { picture } from "./artUi";
+import { buildRecruitCard } from "./recruitCard";
 import * as fx from "./fx";
 import { getFieldFx } from "./fieldFx";
 import { equipFieldWeapon } from "./fieldWeapon";
 import { BLACK, button, frame, GOLD, text, WHITE } from "./ui";
 
 const Players = game.GetService("Players");
-const TweenService = game.GetService("TweenService");
 const Workspace = game.GetService("Workspace");
 
 const player = Players.LocalPlayer;
@@ -170,8 +168,6 @@ function showRecruit(state: TutorialState): void {
 	const root = layer as Frame;
 	const charId = state.charId ?? "guanyu";
 	const country = state.country ?? "shu";
-	const color = factionColor(country);
-	const def = RAW_CHARACTERS.find((d) => d.id === charId);
 	root.BackgroundTransparency = 0.45;
 	// gold burst around the lord (world) and a screen flash
 	const lordRoot = player.Character?.FindFirstChild("HumanoidRootPart");
@@ -182,22 +178,7 @@ function showRecruit(state: TutorialState): void {
 	}
 	fx.flash(Color3.fromRGB(255, 232, 160), 0.6, 0.35);
 
-	const card = frame(root, UDim2.fromScale(0.3, 0.62), UDim2.fromScale(0.35, 0.18), CARD, 0);
-	card.Name = "RecruitCard";
-	round(card);
-	stroke(card, color, 8);
-	const portrait = PORTRAIT[charId];
-	if (portrait !== undefined) picture(card, portrait, UDim2.fromScale(0.9, 0.62), UDim2.fromScale(0.05, 0.03));
-	text(card, def?.name ?? charId, UDim2.fromScale(0.7, 0.14), UDim2.fromScale(0.15, 0.66));
-	const line = text(card, (RECRUIT_LINES[charId] ?? [""])[0], UDim2.fromScale(0.9, 0.13), UDim2.fromScale(0.05, 0.82));
-	line.TextColor3 = Color3.fromRGB(235, 225, 200);
-	const title = text(root, "收服！", UDim2.fromScale(0.5, 0.22), UDim2.fromScale(0.25, -0.02));
-	title.TextColor3 = GOLD;
-	title.Name = "RecruitTitle";
-	const pop = new Instance("UIScale");
-	pop.Scale = 0.2;
-	pop.Parent = title;
-	TweenService.Create(pop, new TweenInfo(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale: 1 }).Play();
+	buildRecruitCard(root, charId, country, (RECRUIT_LINES[charId] ?? [""])[0]);
 	const go = button(root, "回城", UDim2.fromScale(0.24, 0.1), UDim2.fromScale(0.38, 0.84), Color3.fromRGB(40, 150, 70));
 	go.Name = "CityButton";
 	go.Activated.Connect(() => remotes.CityGo.FireServer());

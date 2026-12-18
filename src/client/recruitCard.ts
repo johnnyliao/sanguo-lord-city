@@ -1,0 +1,62 @@
+// The "收服！" recruit card: portrait, name, one line and the title that pops in. The tutorial recruit moment and the
+// wild general recruit panel (recruitShow.client.ts) both draw it; the buttons and effects are each screen's own.
+import { RAW_CHARACTERS } from "shared/combat/data";
+import { factionColor } from "shared/factionColor";
+import { mutationDef } from "shared/mutationRules";
+import type { Country } from "shared/net";
+import { PORTRAIT } from "./artIds";
+import { picture } from "./artUi";
+import { BLACK, frame, GOLD, text } from "./ui";
+
+const TweenService = game.GetService("TweenService");
+
+const CARD = Color3.fromRGB(34, 30, 40);
+
+function stroke(parent: Instance, color: Color3, thickness: number): UIStroke {
+	const s = new Instance("UIStroke");
+	s.Color = color;
+	s.Thickness = thickness;
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
+	s.Parent = parent;
+	return s;
+}
+
+function round(f: GuiObject, r = 0.06): void {
+	const c = new Instance("UICorner");
+	c.CornerRadius = new UDim(r, 0);
+	c.Parent = f;
+}
+
+/** A transparent full-screen frame to build a panel in. */
+export function panelRoot(parent: Instance): Frame {
+	return frame(parent, UDim2.fromScale(1, 1), UDim2.fromScale(0, 0), BLACK, 1);
+}
+
+/**
+ * Adds the recruit card (portrait, name, `line`) and the popping 收服！ title to `root`. mutationId (optional, wild recruits):
+ * the name is shown with that version's name, in the version's colour ("黃金 趙雲").
+ */
+export function buildRecruitCard(root: Frame, charId: string, country: Country, line: string, mutationId?: string): void {
+	const color = factionColor(country);
+	const def = RAW_CHARACTERS.find((d) => d.id === charId);
+	const card = frame(root, UDim2.fromScale(0.3, 0.62), UDim2.fromScale(0.35, 0.18), CARD, 0);
+	card.Name = "RecruitCard";
+	round(card);
+	stroke(card, color, 8);
+	const portrait = PORTRAIT[charId];
+	if (portrait !== undefined) picture(card, portrait, UDim2.fromScale(0.9, 0.62), UDim2.fromScale(0.05, 0.03));
+	const version = mutationId !== undefined ? mutationDef(mutationId) : undefined;
+	const shownName = version !== undefined && version.id !== "normal" ? `${version.name} ${def?.name ?? charId}` : (def?.name ?? charId);
+	const nameLabel = text(card, shownName, UDim2.fromScale(0.7, 0.14), UDim2.fromScale(0.15, 0.66));
+	const badge = version?.badge;
+	if (badge !== undefined) nameLabel.TextColor3 = Color3.fromRGB(badge[0], badge[1], badge[2]);
+	const lineLabel = text(card, line, UDim2.fromScale(0.9, 0.13), UDim2.fromScale(0.05, 0.82));
+	lineLabel.TextColor3 = Color3.fromRGB(235, 225, 200);
+	const title = text(root, "收服！", UDim2.fromScale(0.5, 0.22), UDim2.fromScale(0.25, -0.02));
+	title.TextColor3 = GOLD;
+	title.Name = "RecruitTitle";
+	const pop = new Instance("UIScale");
+	pop.Scale = 0.2;
+	pop.Parent = title;
+	TweenService.Create(pop, new TweenInfo(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale: 1 }).Play();
+}

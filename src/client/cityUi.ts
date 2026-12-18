@@ -2,7 +2,7 @@
 // Bottom: the stock. Pick a stock general, then press a slot to put it there (a full city swaps the one in that slot back
 // to the stock); press 收回 on a slot general to take it back. Every change first shows 總收入：每分鐘 X → Y 金 and waits
 // for 確定. The client only sends intents (CityNet); the roster the server sends back is the truth.
-import { assignToSlot, CITY_SLOTS, GOLD_PER_GENERAL_PER_MIN, incomePerMin, landingIndex, recallFromSlot, type CitySave, type OwnedGeneral } from "shared/city";
+import { assignToSlot, CITY_SLOTS, goldPerMin, incomePerMin, landingIndex, recallFromSlot, type CitySave, type OwnedGeneral } from "shared/city";
 import { COUNTRY_INFO, RAW_CHARACTERS } from "shared/combat/data";
 import { getCityRemotes, type CityRoster } from "shared/cityNet";
 import { factionColor } from "shared/factionColor";
@@ -93,8 +93,8 @@ function cityOf(r: CityRoster): CitySave {
 /** Income before and after a pending change; after is undefined when the change cannot be made. */
 function previewOf(r: CityRoster, action: Pending): { before: number; after: number | undefined } {
 	const city = cityOf(r);
-	const after = action.kind === "assign" ? assignToSlot(city, r.generals, action.uid, action.slot, 0) : recallFromSlot(city, action.uid, 0);
-	return { before: incomePerMin(city), after: after !== undefined ? incomePerMin(after.city) : undefined };
+	const after = action.kind === "assign" ? assignToSlot(city, r.generals, action.uid, action.slot, 0) : recallFromSlot(city, r.generals, action.uid, 0);
+	return { before: incomePerMin(city, r.generals), after: after !== undefined ? incomePerMin(after.city, r.generals) : undefined };
 }
 
 function confirmText(r: CityRoster, action: Pending): string {
@@ -131,7 +131,7 @@ function buildSlotCard(r: CityRoster, index: number): void {
 		stroke.Parent = card;
 		text(card, nameOfCharId(general.charId), UDim2.fromOffset(SLOT_WIDTH - 16, 46), UDim2.fromOffset(8, 34));
 		const country = def !== undefined ? COUNTRY_INFO[def.country].name : "";
-		text(card, `${country}${general.bound ? "・本命" : ""}　每分鐘 ${GOLD_PER_GENERAL_PER_MIN} 金`, UDim2.fromOffset(SLOT_WIDTH - 16, 22), UDim2.fromOffset(8, 84));
+		text(card, `${country}${general.bound ? "・本命" : ""}　每分鐘 ${goldPerMin(general.mutationId)} 金`, UDim2.fromOffset(SLOT_WIDTH - 16, 22), UDim2.fromOffset(8, 84));
 	}
 
 	const pick = selected;
@@ -237,7 +237,7 @@ function render(): void {
 	if (selected !== undefined && generalOf(r, selected) === undefined) selected = undefined;
 	if (selected !== undefined && r.slots.includes(selected)) selected = undefined;
 
-	text(panel, `總收入：每分鐘 ${incomePerMin(cityOf(r))} 金`, UDim2.fromOffset(568, 26), UDim2.fromOffset(16, 46));
+	text(panel, `總收入：每分鐘 ${incomePerMin(cityOf(r), r.generals)} 金`, UDim2.fromOffset(568, 26), UDim2.fromOffset(16, 46));
 	const goldLabel = text(panel, `金幣 ${r.gold}`, UDim2.fromOffset(200, 34), UDim2.fromOffset(332, 8));
 	goldLabel.TextColor3 = GOLD_TEXT;
 	goldLabel.TextXAlignment = Enum.TextXAlignment.Right;

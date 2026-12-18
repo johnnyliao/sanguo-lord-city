@@ -1,11 +1,12 @@
 // Server: builds the shared white-box world map into Workspace.World when the server starts.
 // Layout numbers live in shared/mapLayout.ts. This file only turns them into grey/colour block parts.
-// Bandit camps keep CAMP_BANDITS living 黃巾賊 each; a dead one is replaced CAMP_RESPAWN_SECONDS later.
+// Bandit camps keep CAMP_BANDITS living 黃巾賊 and CAMP_ELITES 黃巾精英賊 each; a dead one is replaced CAMP_RESPAWN_SECONDS later.
 import {
 	bossCampPosition,
 	BOSS_FENCE_RADIUS,
 	campPositions,
 	CAMP_BANDITS,
+	CAMP_ELITES,
 	CAMP_RESPAWN_SECONDS,
 	CAMP_RING_RADIUS,
 	GATE_HEIGHT,
@@ -32,7 +33,7 @@ import {
 	zoneCenterDeg,
 	type ZoneId,
 } from "shared/mapLayout";
-import { spawnBandit } from "./enemies";
+import { spawnBandit, type EnemyKind } from "./enemies";
 import { CITY_PROPS_GROUP } from "./collisionGroups";
 
 const Workspace = game.GetService("Workspace");
@@ -260,10 +261,17 @@ function buildChibiRiver(world: Folder): void {
 
 // ---------- bandit camps and boss camps ----------
 
+/** One kind of enemy kept alive in a camp: `count` slots, the living ones, and the times when a dead one is due back. */
+interface CampGroup {
+	kind: EnemyKind;
+	count: number;
+	alive: Model[];
+	respawnAt: number[];
+}
+
 interface CampState {
 	center: Vector3;
-	bandits: Model[];
-	respawnAt: number[];
+	groups: CampGroup[];
 }
 
 function buildCampModel(world: Folder, center: Vector3, index: number): void {
@@ -307,29 +315,31 @@ const camps: CampState[] = [];
 function tickCamps(): void {
 	const now = os.clock();
 	for (const state of camps) {
-		const living: Model[] = [];
-		for (const m of state.bandits) {
-			const hum = m.FindFirstChildOfClass("Humanoid");
-			if (m.Parent !== undefined && hum !== undefined && hum.Health > 0) {
-				living.push(m);
-			} else {
-				state.respawnAt.push(now + CAMP_RESPAWN_SECONDS);
+		for (const g of state.groups) {
+			const living: Model[] = [];
+			for (const m of g.alive) {
+				const hum = m.FindFirstChildOfClass("Humanoid");
+				if (m.Parent !== undefined && hum !== undefined && hum.Health > 0) {
+					living.push(m);
+				} else {
+					g.respawnAt.push(now + CAMP_RESPAWN_SECONDS);
+				}
 			}
-		}
-		state.bandits = living;
+			g.alive = living;
 
-		const waiting: number[] = [];
-		for (const due of state.respawnAt) {
-			if (due > now) {
-				waiting.push(due);
-				continue;
+			const waiting: number[] = [];
+			for (const due of g.respawnAt) {
+				if (due > now) {
+					waiting.push(due);
+					continue;
+				}
+				const at = state.center.add(new Vector3(math.cos(math.random() * math.pi * 2) * CAMP_RING_RADIUS, 0, math.sin(math.random() * math.pi * 2) * CAMP_RING_RADIUS));
+				task.spawn(() => {
+					g.alive.push(spawnBandit(at, state.center, undefined, g.kind));
+				});
 			}
-			const at = state.center.add(new Vector3(math.cos(math.random() * math.pi * 2) * CAMP_RING_RADIUS, 0, math.sin(math.random() * math.pi * 2) * CAMP_RING_RADIUS));
-			task.spawn(() => {
-				state.bandits.push(spawnBandit(at, state.center));
-			});
+			g.respawnAt = waiting;
 		}
-		state.respawnAt = waiting;
 	}
 }
 
@@ -338,9 +348,14 @@ function startCamps(world: Folder): void {
 	for (const center of campPositions()) {
 		index++;
 		buildCampModel(world, center, index);
-		const respawnAt: number[] = [];
-		for (let i = 0; i < CAMP_BANDITS; i++) respawnAt.push(0);
-		camps.push({ center, bandits: [], respawnAt });
+		const groups: CampGroup[] = [
+			{ kind: "normal", count: CAMP_BANDITS, alive: [], respawnAt: [] },
+			{ kind: "elite", count: CAMP_ELITES, alive: [], respawnAt: [] },
+		];
+		for (const g of groups) {
+			for (let i = 0; i < g.count; i++) g.respawnAt.push(0);
+		}
+		camps.push({ center, groups });
 	}
 	tickCamps();
 	task.spawn(() => {

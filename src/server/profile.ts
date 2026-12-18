@@ -17,6 +17,7 @@ import {
 	MAX_REVENGE,
 	OFFLINE_CAP_SEC,
 	settleSlot,
+	slotUnitsPerSec,
 	UNITS_PER_GOLD,
 	type CitySave,
 	type CitySlot,
@@ -166,6 +167,17 @@ function sanitizeCosmetics(raw: unknown): CosmeticsSave {
 	return out;
 }
 
+/** A per-charId counter table (mutation bars, fragments): string keys with whole numbers >= 0; anything else is dropped. */
+function sanitizeCounts(raw: unknown): Record<string, number> {
+	const out: Record<string, number> = {};
+	if (!typeIs(raw, "table")) return out;
+	for (const [k, v] of pairs(raw as { [key: string]: unknown })) {
+		const n = wholeNumber(v);
+		if (typeIs(k, "string") && n !== undefined) out[k] = n;
+	}
+	return out;
+}
+
 /**
  * Owned generals: a valid charId and a unique non-empty uid per entry, at most one bound (a second bound entry is kept
  * as unbound), at most MAX_GENERALS. A save with no generals list (v3 or older) gets each recruited charId as an
@@ -291,6 +303,8 @@ function sanitizeProfile(raw: unknown): Profile {
 		gear: sanitizeGear(r.gear),
 		generals,
 		city: sanitizeCity(r.city, generals),
+		mutationBars: sanitizeCounts(r.mutationBars),
+		fragments: sanitizeCounts(r.fragments),
 		playSeconds: asNumber(r.playSeconds, d.playSeconds, 0),
 		tutorialGoldPaid: r.tutorialGoldPaid === true,
 		revenge: sanitizeRevenge(r.revenge),
@@ -693,7 +707,7 @@ export function settleIncome(player: Player): { gold: number; seconds: number } 
 				slots.push({ uid: s.uid, settledAt: math.max(now, s.settledAt), remainder: s.remainder });
 				continue;
 			}
-			const r = settleSlot(s, now);
+			const r = settleSlot(s, now, slotUnitsPerSec(p.generals, s.uid));
 			gold += r.gold;
 			slots.push(r.slot);
 		}
@@ -918,6 +932,16 @@ export function selfTestMigrate(): string[] {
 		"migrate: every general gets instanceId = uid, mutationId normal and isStarter = bound",
 	);
 	expect(p1.generals[0].bound === true && p1.generals[0].isStarter === true, "migrate: the bound general stays bound");
+	const isEmptyCounts = (t: Record<string, number>): boolean => {
+		for (const [k] of pairs(t)) {
+			if (typeIs(k, "string")) return false;
+		}
+		return true;
+	};
+	expect(
+		isEmptyCounts(p1.mutationBars) && isEmptyCounts(p1.fragments),
+		"migrate: an old save has no mutation bars or fragments (both empty)",
+	);
 
 	// A version 5 save with broken slots is cleaned up and stays the same on a second run.
 	const v5bad: Record<string, unknown> = {

@@ -1,5 +1,12 @@
-// Field enemies. One type so far: 黃巾賊 (Yellow Turban bandit), an R15 dummy that runs at the nearest lord and hits on contact.
-// Damage to players goes through the player's Humanoid. Damage to enemies goes through damageEnemy so the killer is remembered.
+// Field enemies: 黃巾賊 and 黃巾精英賊 (R15 bandits with a spear) and wild generals. They run at the nearest lord and swing at it
+// when it is in reach (a short wind-up, then the blow lands). Damage to players goes through the player's Humanoid. Damage to enemies
+// goes through damageEnemy so the killer is remembered.
+import { COUNTRY_INFO, RAW_CHARACTERS } from "shared/combat/data";
+import { factionColor } from "shared/factionColor";
+import { attachEnemyPlate } from "./enemyPlate";
+import { attachEnemyWeapon } from "./enemyWeapon";
+import { generalModel } from "./generalModel";
+
 const Players = game.GetService("Players");
 const Workspace = game.GetService("Workspace");
 const ServerStorage = game.GetService("ServerStorage");
@@ -10,9 +17,25 @@ const TweenService = game.GetService("TweenService");
 export const ENEMY_TAG = "FieldEnemy";
 export const BANDIT_HP = 60;
 export const BANDIT_SPEED = 12;
-export const BANDIT_CONTACT_RANGE = 4;
-export const BANDIT_CONTACT_COOLDOWN = 1.2;
-export const BANDIT_CONTACT_DAMAGE = 8;
+/** Kind of a field enemy, also the EnemyKind attribute: "normal" 黃巾賊, "elite" 黃巾精英賊, "general" a wild general. */
+export type EnemyKind = "normal" | "elite" | "general";
+/** Elite: 3x the normal HP and 1.3x the normal size. Wild general: 5x the HP. */
+const ELITE_HP_MULT = 3;
+const GENERAL_HP_MULT = 5;
+const ELITE_SIZE_MULT = 1.3;
+/** Per kind: reach in studs, damage of one blow, cooldown in seconds between the starts of two swings. */
+const ATTACK_STATS: Record<EnemyKind, { reach: number; damage: number; cooldown: number }> = {
+	normal: { reach: 5, damage: 8, cooldown: 1.6 },
+	elite: { reach: 5, damage: 12, cooldown: 1.3 },
+	general: { reach: 6, damage: 15, cooldown: 1.0 },
+};
+/** Swing timing: the enemy stands still and faces its target for WINDUP (the telegraph), the swing animation starts, the blow lands IMPACT_AT later, and the swing ends SWING_TIME after it started. */
+const WINDUP = 0.2;
+const IMPACT_AT = 0.35;
+const SWING_TIME = 0.6;
+/** A blow only lands while the target is still within reach + this slack and in front of the enemy (dot > SWING_FRONT). */
+const REACH_SLACK = 1;
+const SWING_FRONT = 0.3;
 const RETARGET_EVERY = 0.3;
 const FADE_TIME = 1.5;
 const CLEANUP_AFTER = 2;
@@ -29,6 +52,16 @@ export const EnemyDefeated: BindableEvent = (() => {
 	return ev;
 })();
 
+/** One swing in progress: the target is the one faced at the start; the times are os.clock() values. */
+interface Swing {
+	target: BasePart;
+	playAt: number;
+	impactAt: number;
+	endAt: number;
+	played: boolean;
+	resolved: boolean;
+}
+
 interface Enemy {
 	id: number;
 	model: Model;
@@ -36,7 +69,8 @@ interface Enemy {
 	root: BasePart;
 	lastAttacker: Player | undefined;
 	nextRetarget: number;
-	nextContact: number;
+	/** os.clock() time before which this enemy may not start another swing. */
+	nextAttack: number;
 	stunUntil: number;
 	target: BasePart | undefined;
 	dead: boolean;
@@ -44,6 +78,19 @@ interface Enemy {
 	home: Vector3 | undefined;
 	/** Tutorial bandit: the UserId of the only player it chases and can be hit by. */
 	owner: number | undefined;
+	/** Reach, blow damage and cooldown of this enemy (ATTACK_STATS of its kind). */
+	reach: number;
+	damage: number;
+	cooldown: number;
+	/** The walk / idle / run clips and the swing clip (undefined when it failed to load). */
+	anims: EnemyAnims;
+	swing: Swing | undefined;
+}
+
+interface EnemyAnims {
+	idle: AnimationTrack | undefined;
+	run: AnimationTrack | undefined;
+	attack: AnimationTrack | undefined;
 }
 
 /** Camp bandits chase a lord only while that lord is within this many studs of the camp centre. */
@@ -57,6 +104,26 @@ let loop: RBXScriptConnection | undefined;
 // generic soldier weapon ServerStorage.Weapons.zhaoyun (the old weaponNameFor gives every xiaobing_* the zhaoyun spear).
 const IDLE_ID = "rbxassetid://507766388";
 const RUN_ID = "rbxassetid://913376220";
+/** Swing of the 黃巾 bandits: zhaoyun's spear thrust, the soldiers' clip (animIds.ts SOLDIER_ANIMS.attack). */
+const BANDIT_ATTACK_ID = "rbxassetid://100367276490268";
+/** Swing of each wild general: its own attack clip (animIds.ts CHAR_ANIMS[charId].attack), so it swings the weapon it holds. */
+const GENERAL_ATTACK_IDS: Record<string, string> = {
+	zhangliao: "rbxassetid://77856701004123",
+	caocao: "rbxassetid://77539385585321",
+	simayi: "rbxassetid://122046491305455",
+	zhenji: "rbxassetid://92921074076737",
+	xuchu: "rbxassetid://83986224991269",
+	sunquan: "rbxassetid://77539385585321",
+	daqiao: "rbxassetid://122046491305455",
+	zhouyu: "rbxassetid://77539385585321",
+	xiaoqiao: "rbxassetid://122046491305455",
+	sunce: "rbxassetid://83986224991269",
+	zhangfei: "rbxassetid://100367276490268",
+	guanyu: "rbxassetid://138624378858270",
+	zhugeliang: "rbxassetid://122046491305455",
+	machao: "rbxassetid://100367276490268",
+	zhaoyun: "rbxassetid://100367276490268",
+};
 
 function attachSpear(model: Model): void {
 	const tpl = ServerStorage.FindFirstChild("Weapons")?.FindFirstChild("zhaoyun");
@@ -90,11 +157,8 @@ function attachSpear(model: Model): void {
 	weapon.Parent = model;
 }
 
-/** Clones the stored 黃巾兵 model and makes it a walking NPC. */
-function buildBanditModel(): Model {
-	const tpl = ServerStorage.FindFirstChild("Avatars")?.FindFirstChild("xiaobing_huangjin");
-	if (tpl === undefined || !tpl.IsA("Model")) error("ServerStorage.Avatars.xiaobing_huangjin is missing (the old 黃巾兵 model)");
-	const model = tpl.Clone();
+/** Makes every part of a freshly cloned model a walking NPC part: only the root collides (like every field enemy). */
+function prepareNpc(model: Model): void {
 	for (const d of model.GetDescendants()) {
 		if (d.IsA("BasePart")) {
 			d.Anchored = false;
@@ -103,29 +167,43 @@ function buildBanditModel(): Model {
 			d.CanTouch = true;
 		}
 	}
+}
+
+/** Clones a stored 黃巾 model (ServerStorage.Avatars.<templateName>), scales it by sizeMult and gives it the 黃巾 spear. */
+function buildBanditModel(templateName: string, sizeMult: number): Model {
+	const tpl = ServerStorage.FindFirstChild("Avatars")?.FindFirstChild(templateName);
+	if (tpl === undefined || !tpl.IsA("Model")) error(`ServerStorage.Avatars.${templateName} is missing (a 黃巾 model)`);
+	const model = tpl.Clone();
+	prepareNpc(model);
+	// Scaled before the spear is welded, so the grip follows the new size.
+	if (sizeMult !== 1) model.ScaleTo(model.GetScale() * sizeMult);
 	attachSpear(model);
 	return model;
 }
 
-function playMoveAnims(humanoid: Humanoid): { run: AnimationTrack | undefined; idle: AnimationTrack | undefined } {
+function loadTrack(animator: Animator, id: string, looped: boolean): AnimationTrack | undefined {
+	const a = new Instance("Animation");
+	a.AnimationId = id;
+	const [ok, track] = pcall(() => animator.LoadAnimation(a));
+	if (!ok) return undefined;
+	const t = track as AnimationTrack;
+	t.Looped = looped;
+	return t;
+}
+
+/** Loads the idle, run and swing clips on the server Animator and starts the idle one. */
+function playMoveAnims(humanoid: Humanoid, attackId: string): EnemyAnims {
 	let animator = humanoid.FindFirstChildOfClass("Animator");
 	if (animator === undefined) {
 		animator = new Instance("Animator");
 		animator.Parent = humanoid;
 	}
-	const load = (id: string): AnimationTrack | undefined => {
-		const a = new Instance("Animation");
-		a.AnimationId = id;
-		const [ok, track] = pcall(() => (animator as Animator).LoadAnimation(a));
-		if (!ok) return undefined;
-		const t = track as AnimationTrack;
-		t.Looped = true;
-		return t;
-	};
-	const idle = load(IDLE_ID);
-	const run = load(RUN_ID);
+	const idle = loadTrack(animator, IDLE_ID, true);
+	const run = loadTrack(animator, RUN_ID, true);
+	const attack = loadTrack(animator, attackId, false);
+	if (attack !== undefined) attack.Priority = Enum.AnimationPriority.Action;
 	idle?.Play();
-	return { run, idle };
+	return { idle, run, attack };
 }
 
 function nearestLord(from: Vector3, home?: Vector3): BasePart | undefined {
@@ -174,11 +252,77 @@ function fadeAndRemove(model: Model): void {
 function onDied(e: Enemy): void {
 	if (e.dead) return;
 	e.dead = true;
+	cancelSwing(e);
 	enemies.delete(e.model);
 	CollectionService.RemoveTag(e.model, ENEMY_TAG);
 	const killer = e.lastAttacker !== undefined && e.lastAttacker.Parent === Players ? e.lastAttacker : undefined;
 	EnemyDefeated.Fire(e.model, killer);
 	fadeAndRemove(e.model);
+}
+
+/** Turns the enemy's root to face `point` (flat, the enemy stays upright). */
+function faceTowards(root: BasePart, point: Vector3): void {
+	const flat = new Vector3(point.X, root.Position.Y, point.Z);
+	if (flat.sub(root.Position).Magnitude < 0.01) return;
+	root.CFrame = CFrame.lookAt(root.Position, flat);
+}
+
+/** Starts a swing at `target`: the enemy stops, turns to it and stands for WINDUP (the telegraph); the clip and the blow follow. */
+function startSwing(e: Enemy, target: BasePart, now: number): void {
+	e.nextAttack = now + e.cooldown;
+	e.swing = {
+		target,
+		playAt: now + WINDUP,
+		impactAt: now + WINDUP + IMPACT_AT,
+		endAt: now + WINDUP + SWING_TIME,
+		played: false,
+		resolved: false,
+	};
+	e.humanoid.MoveTo(e.root.Position);
+	faceTowards(e.root, target.Position);
+	e.anims.run?.Stop(0.1);
+	e.anims.idle?.Stop(0.1);
+}
+
+/** Ends a swing early (knock-back, death). */
+function cancelSwing(e: Enemy): void {
+	e.swing = undefined;
+	e.anims.attack?.Stop(0);
+}
+
+/** The blow: lands only if the target is still in reach + REACH_SLACK and in front of the enemy. */
+function strike(e: Enemy, target: BasePart): void {
+	if (e.dead || e.humanoid.Health <= 0 || target.Parent === undefined) return;
+	const hum = target.Parent.FindFirstChildOfClass("Humanoid");
+	if (hum === undefined || hum.Health <= 0) return;
+	const to = new Vector3(target.Position.X - e.root.Position.X, 0, target.Position.Z - e.root.Position.Z);
+	const dist = to.Magnitude;
+	if (dist > e.reach + REACH_SLACK) return;
+	if (dist > 0.01) {
+		const look = e.root.CFrame.LookVector;
+		const facing = new Vector3(look.X, 0, look.Z).Unit.Dot(to.Unit);
+		if (facing <= SWING_FRONT) return;
+	}
+	hum.TakeDamage(e.damage);
+}
+
+/** Advances the swing in progress: clip start, the blow, and the end (the idle clip comes back). */
+function updateSwing(e: Enemy, now: number): void {
+	const s = e.swing;
+	if (s === undefined) return;
+	if (!s.played && now >= s.playAt) {
+		s.played = true;
+		e.anims.attack?.Play(0.05);
+	}
+	if (!s.resolved && now >= s.impactAt) {
+		s.resolved = true;
+		strike(e, s.target);
+	}
+	if (now >= s.endAt) {
+		e.swing = undefined;
+		e.anims.attack?.Stop(0.15);
+		e.anims.idle?.Play(0.15);
+	}
 }
 
 function step(): void {
@@ -187,6 +331,10 @@ function step(): void {
 		if (e.dead || e.humanoid.Health <= 0) continue;
 		if (now < e.stunUntil) continue;
 		if (e.humanoid.PlatformStand) e.humanoid.PlatformStand = false;
+		if (e.swing !== undefined) {
+			updateSwing(e, now);
+			continue;
+		}
 		if (now >= e.nextRetarget) {
 			e.nextRetarget = now + RETARGET_EVERY;
 			e.target = e.owner !== undefined ? ownerRoot(e.owner) : nearestLord(e.root.Position, e.home);
@@ -196,39 +344,42 @@ function step(): void {
 		const t = e.target;
 		if (t === undefined || t.Parent === undefined) continue;
 		const dist = t.Position.sub(e.root.Position).Magnitude;
-		if (dist <= BANDIT_CONTACT_RANGE && now >= e.nextContact) {
-			const hum = t.Parent.FindFirstChildOfClass("Humanoid");
-			if (hum !== undefined && hum.Health > 0) {
-				e.nextContact = now + BANDIT_CONTACT_COOLDOWN;
-				hum.TakeDamage(BANDIT_CONTACT_DAMAGE);
-			}
-		}
+		if (dist <= e.reach && now >= e.nextAttack) startSwing(e, t, now);
 	}
 }
 
-/** Builds an R15 yellow-brown bandit with a yellow headband at `position` (camp bandits pass `home`, see BANDIT_LEASH; tutorial bandits pass `owner`, their UserId) and returns its model. Yields once (rig build). */
-export function spawnBandit(position: Vector3, home?: Vector3, owner?: number): Model {
-	const model = buildBanditModel();
-	model.Name = "黃巾賊";
+/**
+ * Common spawn of every field enemy: sets the kind (HP, reach and blow damage), the AI loop, the death hook, the nameplate and
+ * the Workspace placement. `model` is a fresh NPC model (prepareNpc already applied) and is returned parented to Workspace.
+ * `attackId` is the swing clip; `faction` the colour of a wild general's nameplate.
+ */
+function spawnEnemy(
+	model: Model,
+	name: string,
+	kind: EnemyKind,
+	position: Vector3,
+	home: Vector3 | undefined,
+	owner: number | undefined,
+	attackId: string,
+	faction: Color3 | undefined,
+): Model {
+	model.Name = name;
+	model.SetAttribute("EnemyKind", kind);
 	if (owner !== undefined) {
 		model.SetAttribute("TutorialOwner", owner);
 	}
 	const humanoid = model.FindFirstChildOfClass("Humanoid") as Humanoid;
 	const root = model.FindFirstChild("HumanoidRootPart") as BasePart;
-	humanoid.DisplayName = "黃巾賊";
-	humanoid.MaxHealth = BANDIT_HP;
-	humanoid.Health = BANDIT_HP;
+	const hp = kind === "elite" ? BANDIT_HP * ELITE_HP_MULT : kind === "general" ? BANDIT_HP * GENERAL_HP_MULT : BANDIT_HP;
+	const stats = ATTACK_STATS[kind];
+	humanoid.DisplayName = name;
+	// The nameplate (enemyPlate.ts) replaces the Humanoid's own name tag.
+	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None;
+	humanoid.MaxHealth = hp;
+	humanoid.Health = hp;
 	humanoid.WalkSpeed = BANDIT_SPEED;
-	const anims = playMoveAnims(humanoid);
-	humanoid.Running.Connect((speed) => {
-		if (speed > 1) {
-			anims.idle?.Stop(0.15);
-			if (anims.run?.IsPlaying === false) anims.run.Play(0.15);
-		} else {
-			anims.run?.Stop(0.15);
-			if (anims.idle?.IsPlaying === false) anims.idle.Play(0.15);
-		}
-	});
+	const anims = playMoveAnims(humanoid, attackId);
+	attachEnemyPlate(model, name, kind, faction);
 	model.PivotTo(new CFrame(position));
 	model.Parent = Workspace;
 	root.SetNetworkOwner(undefined);
@@ -240,17 +391,60 @@ export function spawnBandit(position: Vector3, home?: Vector3, owner?: number): 
 		root,
 		lastAttacker: undefined,
 		nextRetarget: 0,
-		nextContact: 0,
+		nextAttack: 0,
 		stunUntil: 0,
 		target: undefined,
 		dead: false,
 		home,
 		owner,
+		reach: stats.reach,
+		damage: stats.damage,
+		cooldown: stats.cooldown,
+		anims,
+		swing: undefined,
 	};
+	humanoid.Running.Connect((speed) => {
+		if (e.swing !== undefined) return;
+		if (speed > 1) {
+			anims.idle?.Stop(0.15);
+			if (anims.run?.IsPlaying === false) anims.run.Play(0.15);
+		} else {
+			anims.run?.Stop(0.15);
+			if (anims.idle?.IsPlaying === false) anims.idle.Play(0.15);
+		}
+	});
 	enemies.set(model, e);
 	humanoid.Died.Connect(() => onDied(e));
 	if (loop === undefined) loop = RunService.Heartbeat.Connect(step);
 	return model;
+}
+
+/**
+ * Builds an R15 yellow-brown 黃巾 enemy at `position` and returns its model. Camp enemies pass `home` (see BANDIT_LEASH);
+ * tutorial bandits pass `owner`, their UserId. kind "elite" uses ServerStorage.Avatars.xiaobing_huangjin_boss at 1.3x the size.
+ * Yields once (rig build).
+ */
+export function spawnBandit(position: Vector3, home?: Vector3, owner?: number, kind: EnemyKind = "normal"): Model {
+	const elite = kind === "elite";
+	const model = buildBanditModel(elite ? "xiaobing_huangjin_boss" : "xiaobing_huangjin", elite ? ELITE_SIZE_MULT : 1);
+	return spawnEnemy(model, "黃巾賊", kind, position, home, owner, BANDIT_ATTACK_ID, undefined);
+}
+
+/**
+ * A wild general of charId (a RAW_CHARACTERS id) at `position`, on the same AI as the bandits and leashed to `home`.
+ * Its model is the stored general avatar (generalModel). Its weapon is attached on the client (src/client/enemyWeapons.client.ts).
+ * Yields once (rig build).
+ */
+export function spawnWildGeneral(position: Vector3, home: Vector3, charId: string): Model {
+	const def = RAW_CHARACTERS.find((d) => d.id === charId);
+	if (def === undefined) error(`unknown general ${charId}`);
+	const cloth = Color3.fromHex(string.format("%06x", COUNTRY_INFO[def.country].color));
+	const model = generalModel(charId, cloth);
+	prepareNpc(model);
+	model.SetAttribute("CharId", charId);
+	attachEnemyWeapon(model, charId);
+	const attackId = GENERAL_ATTACK_IDS[charId] ?? BANDIT_ATTACK_ID;
+	return spawnEnemy(model, def.name, "general", position, home, undefined, attackId, factionColor(def.country));
 }
 
 export interface EnemyView {
@@ -282,6 +476,7 @@ export function knockEnemy(model: Model, velocity: Vector3): void {
 	const e = enemies.get(model);
 	if (e === undefined || e.dead || e.humanoid.Health <= 0) return;
 	e.stunUntil = os.clock() + KNOCK_STUN;
+	cancelSwing(e);
 	e.humanoid.PlatformStand = true;
 	e.root.AssemblyLinearVelocity = velocity;
 }

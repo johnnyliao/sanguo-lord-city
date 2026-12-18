@@ -7,5 +7,6 @@ import "./plotService";
 import "./displayService";
 import "./gateService";
 import "./tutorial";
+import "./wildGenerals";
 
 print("[lord-city] server ready");

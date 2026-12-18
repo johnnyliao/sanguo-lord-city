@@ -2,6 +2,7 @@
 // raid log. Pure functions only: nothing here reads the clock or Roblox services; callers pass `now` (unix seconds).
 // Functions never mutate their inputs; they return new values.
 import { RAW_CHARACTERS } from "shared/combat/data";
+import { incomeUnitsPerSec } from "shared/mutationRules";
 
 /** A general the lord owns. bound = 本命: it can never be stolen. isStarter mirrors bound (save version 5). */
 export interface OwnedGeneral {
@@ -9,7 +10,7 @@ export interface OwnedGeneral {
 	/** The general's entity id: the same as uid for now. */
 	instanceId: string;
 	charId: string;
-	/** Mutation (異變) id. "normal" for every general until P1. */
+	/** Mutation (異變) id: a version in mutationRules.ts MUTATIONS ("normal" when unknown). */
 	mutationId: string;
 	bound: boolean;
 	isStarter: boolean;
@@ -64,6 +65,10 @@ export const SETTLE_INTERVAL_SEC = 30;
 export const TUTORIAL_GOLD = 150;
 /** Gold paid to the player who defeats a camp 黃巾賊 (tutorial bandits pay nothing). */
 export const BANDIT_GOLD = 5;
+/** Gold paid to the player who defeats a camp 黃巾精英賊 (EnemyKind "elite"). */
+export const ELITE_GOLD = 10;
+/** Gold paid instead of a wild general when the lord's stock is full (MAX_GENERALS). */
+export const WILD_FULL_GOLD = 50;
 /**
  * City gate: a manual lock lasts lockSecondsFor(city level) (gateRules.ts: LOCK_BASE_SECONDS, plus LOCK_PER_LEVEL_SECONDS per
  * level above 1, at most LOCK_MAX_SECONDS). A lord's gate is locked once for AUTO_LOCK_SECONDS when the plot is handed out.
@@ -111,25 +116,31 @@ export function isCharId(id: string): boolean {
 }
 
 /**
- * Settles one slot up to now. Elapsed time is capped at OFFLINE_CAP_SEC. A clock that went backwards gives no gold and
- * leaves the slot as it is.
+ * Settles one slot up to now at unitsPerSec (the general's version rate, see slotUnitsPerSec). Elapsed time is capped at
+ * OFFLINE_CAP_SEC. A clock that went backwards gives no gold and leaves the slot as it is.
  */
-export function settleSlot(slot: CitySlot, now: number): SettledSlot {
+export function settleSlot(slot: CitySlot, now: number, unitsPerSec: number): SettledSlot {
 	if (now < slot.settledAt) return { gold: 0, slot: { uid: slot.uid, settledAt: slot.settledAt, remainder: slot.remainder } };
 	const elapsed = math.min(now - slot.settledAt, OFFLINE_CAP_SEC);
-	const units = slot.remainder + elapsed * UNITS_PER_SEC_NORMAL;
+	const units = slot.remainder + elapsed * unitsPerSec;
 	return {
 		gold: math.floor(units / UNITS_PER_GOLD),
 		slot: { uid: slot.uid, settledAt: now, remainder: units % UNITS_PER_GOLD },
 	};
 }
 
-/** Settles every slot of the city up to now. */
-export function settleCity(city: CitySave, now: number): CityChange {
+/** Income units a second of the slot's general: its version rate (UNITS_PER_SEC_NORMAL when uid is not in list). */
+export function slotUnitsPerSec(list: OwnedGeneral[], uid: string): number {
+	const g = list.find((x) => x.uid === uid);
+	return g === undefined ? UNITS_PER_SEC_NORMAL : incomeUnitsPerSec(g.mutationId);
+}
+
+/** Settles every slot of the city up to now, each at its general's version rate (list holds the generals). */
+export function settleCity(city: CitySave, now: number, list: OwnedGeneral[]): CityChange {
 	let gold = 0;
 	const slots: CitySlot[] = [];
 	for (const s of city.slots) {
-		const r = settleSlot(s, now);
+		const r = settleSlot(s, now, slotUnitsPerSec(list, s.uid));
 		gold += r.gold;
 		slots.push(r.slot);
 	}
@@ -171,7 +182,7 @@ export function transferGeneral(
 	let fromGold = 0;
 	const slots: CitySlot[] = [];
 	for (const s of fromCity.slots) {
-		if (s.uid === uid) fromGold = settleSlot(s, now).gold;
+		if (s.uid === uid) fromGold = settleSlot(s, now, slotUnitsPerSec(fromList, uid)).gold;
 		else slots.push(s);
 	}
 	return {
@@ -214,23 +225,33 @@ function insertSlot(slots: CitySlot[], list: OwnedGeneral[], uid: string, slotIn
  * first. undefined when insertSlot refuses.
  */
 export function placeInSlot(city: CitySave, list: OwnedGeneral[], uid: string, slotIndex: number, now: number): CityChange | undefined {
-	const base = settleCity(city, now);
+	const base = settleCity(city, now, list);
 	const slots = insertSlot(base.city.slots, list, uid, slotIndex, now);
 	if (slots === undefined) return undefined;
 	return { gold: base.gold, city: { slots } };
 }
 
-/** Gold per minute the city earns now: every general standing in a slot earns GOLD_PER_GENERAL_PER_MIN. */
-export function incomePerMin(city: CitySave): number {
-	return city.slots.size() * GOLD_PER_GENERAL_PER_MIN;
+/** Gold per minute of a general of this version (a minute of its income units, UNITS_PER_GOLD units make 1 gold). */
+export function goldPerMin(mutationId: string): number {
+	return (incomeUnitsPerSec(mutationId) * 60) / UNITS_PER_GOLD;
+}
+
+/**
+ * Gold per minute the city earns now: each general standing in a slot earns its version rate (list holds the generals; a
+ * slot uid not in list earns as normal).
+ */
+export function incomePerMin(city: CitySave, list: OwnedGeneral[]): number {
+	let total = 0;
+	for (const s of city.slots) total += (slotUnitsPerSec(list, s.uid) * 60) / UNITS_PER_GOLD;
+	return total;
 }
 
 /**
  * Takes a general out of the city slots (it stays owned: it goes back to the stock). The city is settled to now first,
  * so the general's income up to now is in gold, and its remainder is dropped. undefined when uid is not in the slots.
  */
-export function recallFromSlot(city: CitySave, uid: string, now: number): CityChange | undefined {
-	const base = settleCity(city, now);
+export function recallFromSlot(city: CitySave, list: OwnedGeneral[], uid: string, now: number): CityChange | undefined {
+	const base = settleCity(city, now, list);
 	if (!base.city.slots.some((s) => s.uid === uid)) return undefined;
 	return { gold: base.gold, city: { slots: base.city.slots.filter((s) => s.uid !== uid) } };
 }
@@ -252,7 +273,7 @@ export function landingIndex(slots: CitySlot[], uid: string, slotIndex: number):
  */
 export function assignToSlot(city: CitySave, list: OwnedGeneral[], uid: string, slotIndex: number, now: number): CityChange | undefined {
 	if (slotIndex !== math.floor(slotIndex) || slotIndex < 0 || slotIndex >= CITY_SLOTS) return undefined;
-	const base = settleCity(city, now);
+	const base = settleCity(city, now, list);
 	let slots = base.city.slots;
 	const occupant = slots[slotIndex] as CitySlot | undefined;
 	if (slots.size() >= CITY_SLOTS && !slots.some((s) => s.uid === uid) && occupant !== undefined) {
@@ -290,9 +311,9 @@ export function selfTestCity(): string[] {
 	const slotsOf = (ids: string[]): CitySlot[] => ids.map((id) => ({ uid: id, settledAt: 0, remainder: 0 }));
 
 	// settleSlot (the income rules are checked in selfTestIncome)
-	const one = settleSlot({ uid: "a", settledAt: 1000, remainder: 0 }, 1060);
+	const one = settleSlot({ uid: "a", settledAt: 1000, remainder: 0 }, 1060, UNITS_PER_SEC_NORMAL);
 	expect(one.gold === 5 && one.slot.settledAt === 1060, "settleSlot: 60s of a normal general is 5 gold");
-	const bigGap = settleSlot({ uid: "a", settledAt: 1, remainder: 0 }, 1 + 100 * 3600);
+	const bigGap = settleSlot({ uid: "a", settledAt: 1, remainder: 0 }, 1 + 100 * 3600, UNITS_PER_SEC_NORMAL);
 	expect(bigGap.gold === 2400, "settleSlot: elapsed time is capped at 8 hours (one general = 2400 gold)");
 
 	// addGeneral
@@ -373,14 +394,24 @@ export function selfTestCity(): string[] {
 	expect(base.size() === 2 && base[0] === 1, "pushCapped: must not mutate the input array");
 
 	// incomePerMin / recallFromSlot / assignToSlot
-	expect(incomePerMin({ slots: slotsOf(["a", "b"]) }) === 2 * GOLD_PER_GENERAL_PER_MIN, "incomePerMin: 2 slots give 2 x GOLD_PER_GENERAL_PER_MIN");
-	expect(incomePerMin({ slots: [] }) === 0, "incomePerMin: empty city gives 0");
-	const recalled = recallFromSlot({ slots: slotsOf(["a", "b", "c"]) }, "b", 0);
+	expect(
+		incomePerMin({ slots: slotsOf(["a", "b"]) }, [mk("a", false), mk("b", false)]) === 2 * GOLD_PER_GENERAL_PER_MIN,
+		"incomePerMin: 2 normal slots give 2 x GOLD_PER_GENERAL_PER_MIN",
+	);
+	const goldOne: OwnedGeneral = { ...mk("gm", false), mutationId: "gold" };
+	expect(incomePerMin({ slots: slotsOf(["gm"]) }, [goldOne]) === 7.5, "incomePerMin: a gold general gives 7.5 gold a minute");
+	expect(
+		incomePerMin({ slots: slotsOf(["gm", "zz"]) }, [goldOne]) === 12.5,
+		"incomePerMin: a gold general plus a slot not in the list (normal) gives 12.5",
+	);
+	expect(goldPerMin("gold") === 7.5 && goldPerMin("normal") === 5, "goldPerMin: gold is 7.5 a minute, normal 5");
+	expect(incomePerMin({ slots: [] }, []) === 0, "incomePerMin: empty city gives 0");
+	const recalled = recallFromSlot({ slots: slotsOf(["a", "b", "c"]) }, owned, "b", 0);
 	expect(
 		recalled !== undefined && recalled.city.slots.size() === 2 && recalled.city.slots[0].uid === "a" && recalled.city.slots[1].uid === "c",
 		"recallFromSlot: removes the uid and keeps the order",
 	);
-	expect(recallFromSlot({ slots: slotsOf(["a"]) }, "zz", 0) === undefined, "recallFromSlot: uid not in slots returns undefined");
+	expect(recallFromSlot({ slots: slotsOf(["a"]) }, owned, "zz", 0) === undefined, "recallFromSlot: uid not in slots returns undefined");
 	const cityFull: CitySave = { slots: slotsOf(["p1", "p2", "p3"]) };
 	const swapped = assignToSlot(cityFull, owned, "p4", 1, 0);
 	expect(
@@ -447,19 +478,19 @@ export function selfTestIncome(): string[] {
 	// Park 60s -> recall -> 60s out -> park again -> 60s later settle: 10 gold in total.
 	const parked1 = assignToSlot({ slots: [] }, list, "g1", 0, 1000);
 	expect(parked1 !== undefined && parked1.gold === 0, "income: parking an empty city gives 0 gold");
-	const recalled = parked1 !== undefined ? recallFromSlot(parked1.city, "g1", 1060) : undefined;
+	const recalled = parked1 !== undefined ? recallFromSlot(parked1.city, list, "g1", 1060) : undefined;
 	expect(
 		recalled !== undefined && recalled.gold === 5 && recalled.city.slots.size() === 0,
 		"income: 60s parked then recalled gives 5 gold and an empty city",
 	);
 	const parked2 = recalled !== undefined ? assignToSlot(recalled.city, list, "g1", 0, 1120) : undefined;
 	expect(parked2 !== undefined && parked2.gold === 0, "income: 60s out of the city gives no gold");
-	const settled2 = parked2 !== undefined ? settleCity(parked2.city, 1180) : undefined;
+	const settled2 = parked2 !== undefined ? settleCity(parked2.city, 1180, list) : undefined;
 	expect(settled2 !== undefined && settled2.gold === 5, "income: parked again for 60s gives 5 more gold (total 10)");
 
 	// Three generals offline for 9 hours: capped at 8 hours = 7200 gold.
 	const three: CitySave = { slots: [zero("g1"), zero("g2"), zero("g3")] };
-	const offline = settleCity(three, 9 * 3600);
+	const offline = settleCity(three, 9 * 3600, list);
 	expect(offline.gold === 7200, "income: 3 generals offline 9 hours give 7200 gold (8 hour cap)");
 	expect(
 		offline.city.slots.every((s) => s.settledAt === 9 * 3600 && s.remainder === 0),
@@ -467,22 +498,30 @@ export function selfTestIncome(): string[] {
 	);
 
 	// Half gold kept: 30s = 300 units = 2 gold + 60 kept; then 6s = 60 + 60 = 120 units = 1 gold, remainder 0.
-	const a = settleSlot(zero("g1"), 30);
+	const a = settleSlot(zero("g1"), 30, UNITS_PER_SEC_NORMAL);
 	expect(a.gold === 2 && a.slot.remainder === 60, "income: 30s gives 2 gold and keeps 60 units");
-	const b = settleSlot(a.slot, 36);
+	const b = settleSlot(a.slot, 36, UNITS_PER_SEC_NORMAL);
 	expect(b.gold === 1 && b.slot.remainder === 0, "income: then 6s gives 1 more gold and remainder 0");
 
+	// Version rate: a gold general makes 15 units a second, so 60s = 900 units = 7 gold and 60 units kept (7.5 gold);
+	// a general missing from the list (or with an unknown mutation) earns as normal.
+	const goldGeneral: OwnedGeneral = { ...mk("gg"), mutationId: "gold" };
+	const goldSettle = settleCity({ slots: [zero("gg")] }, 60, [goldGeneral]);
+	expect(goldSettle.gold === 7 && goldSettle.city.slots[0].remainder === 60, "income: a gold general 60s = 900 units = 7 gold and 60 kept");
+	const oddSettle = settleCity({ slots: [zero("g1")] }, 60, [{ ...mk("g1"), mutationId: "unknown" }]);
+	expect(oddSettle.gold === 5, "income: an unknown mutation earns as normal (5 gold in 60s)");
+
 	// Clock went backwards: no gold, settledAt and remainder unchanged.
-	const back = settleSlot({ uid: "g1", settledAt: 100, remainder: 50 }, 90);
+	const back = settleSlot({ uid: "g1", settledAt: 100, remainder: 50 }, 90, UNITS_PER_SEC_NORMAL);
 	expect(
 		back.gold === 0 && back.slot.settledAt === 100 && back.slot.remainder === 50,
 		"income: a clock that went backwards gives no gold and keeps the slot",
 	);
 
 	// Same now twice: the second settle gives nothing.
-	const once = settleCity({ slots: [zero("g1")] }, 600);
+	const once = settleCity({ slots: [zero("g1")] }, 600, list);
 	expect(once.gold === 50, "income: 600s of one general is 50 gold");
-	const twice = settleCity(once.city, 600);
+	const twice = settleCity(once.city, 600, list);
 	expect(twice.gold === 0, "income: a second settle at the same now gives 0 gold");
 
 	// Swap into a full city: the general swapped out is settled first (its gold is paid), the newcomer starts at now.
@@ -499,7 +538,7 @@ export function selfTestIncome(): string[] {
 	expect(swapIn !== undefined && !swapIn.city.slots.some((s) => s.uid === "g1"), "income: the general swapped out is no longer in the city");
 
 	// Recalling a uid that is not in the city pays nothing.
-	expect(recallFromSlot(full, "nope", 500) === undefined, "income: recalling a uid not in the city returns undefined");
+	expect(recallFromSlot(full, list, "nope", 500) === undefined, "income: recalling a uid not in the city returns undefined");
 
 	return fails;
 }
