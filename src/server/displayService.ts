@@ -16,13 +16,18 @@ import { getProfile, isCarried, isHolding, loadProfile, settleIncome, takeOfflin
 
 const Players = game.GetService("Players");
 const Workspace = game.GetService("Workspace");
+const CollectionService = game.GetService("CollectionService");
 
 /** Seconds between two city intents from one player; faster ones are dropped. */
 const INTENT_COOLDOWN = 0.3;
+/** Tag the client looks for to dress a mutated general (mutationFx.client.ts). */
+const MUTATION_FX_TAG = "MutationFx";
 /** Name tag: size in pixels, studs above the head, and the distance it stays readable. */
 /** In studs (scale), so tags on neighbouring stands never overlap at a distance. */
 const TAG_SIZE = UDim2.fromScale(12, 3.6);
 const TAG_OFFSET_Y = 2.4;
+/** Extra studs the name tag and badge of a mutated (non-normal) general are lifted, so its halo, wings and horns (mutationLooks.ts) stay below them. */
+const MUTATION_TAG_LIFT = 4.4;
 const TAG_MAX_DISTANCE = 150;
 const TAG_BACKGROUND = Color3.fromRGB(18, 18, 24);
 const TAG_BACKGROUND_TRANSPARENCY = 0.2;
@@ -72,10 +77,11 @@ function touchesCarried(p: Profile, uid: string, slot: number): boolean {
 
 /** Name tag on the head: first line the general's name (with 本命 tag), second line the gold per minute. */
 function buildNameTag(head: BasePart, general: OwnedGeneral, color: Color3): void {
+	const lift = general.mutationId === "normal" ? 0 : MUTATION_TAG_LIFT;
 	const tag = new Instance("BillboardGui");
 	tag.Name = "NameTag";
 	tag.Size = TAG_SIZE;
-	tag.StudsOffset = new Vector3(0, TAG_OFFSET_Y, 0);
+	tag.StudsOffset = new Vector3(0, TAG_OFFSET_Y + lift, 0);
 	tag.MaxDistance = TAG_MAX_DISTANCE;
 	tag.AlwaysOnTop = false;
 	tag.Adornee = head;
@@ -129,7 +135,7 @@ function buildBadgeTag(head: BasePart, mutationId: string): void {
 	const tag = new Instance("BillboardGui");
 	tag.Name = "BadgeTag";
 	tag.Size = BADGE_SIZE;
-	tag.StudsOffset = new Vector3(0, BADGE_OFFSET_Y, 0);
+	tag.StudsOffset = new Vector3(0, BADGE_OFFSET_Y + MUTATION_TAG_LIFT, 0);
 	tag.MaxDistance = TAG_MAX_DISTANCE;
 	tag.AlwaysOnTop = false;
 	tag.Adornee = head;
@@ -185,6 +191,11 @@ function buildStanding(general: OwnedGeneral, slot: number, stand: BasePart, fol
 	model.SetAttribute("Bound", general.bound);
 	model.SetAttribute("OwnerUserId", ownerId);
 	model.SetAttribute("StealState", "stand");
+	// A non-normal version: the client (src/client/mutationFx.client.ts) builds its look inside this model, so it follows the escort.
+	if (general.mutationId !== "normal") {
+		model.SetAttribute("MutationId", general.mutationId);
+		CollectionService.AddTag(model, MUTATION_FX_TAG);
+	}
 	model.Parent = folder;
 
 	const hum = model.FindFirstChildOfClass("Humanoid");

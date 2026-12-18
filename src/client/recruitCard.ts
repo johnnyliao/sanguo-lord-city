@@ -49,7 +49,17 @@ export function buildRecruitCard(root: Frame, charId: string, country: Country, 
 	const shownName = version !== undefined && version.id !== "normal" ? `${version.name} ${def?.name ?? charId}` : (def?.name ?? charId);
 	const nameLabel = text(card, shownName, UDim2.fromScale(0.7, 0.14), UDim2.fromScale(0.15, 0.66));
 	const badge = version?.badge;
-	if (badge !== undefined) nameLabel.TextColor3 = Color3.fromRGB(badge[0], badge[1], badge[2]);
+	if (badge !== undefined) {
+		const accent = Color3.fromRGB(badge[0], badge[1], badge[2]);
+		nameLabel.TextColor3 = accent;
+		// A thin inner frame line in the version's colour that breathes slowly: the card of a mutated general stands out, subtly.
+		const inner = frame(card, UDim2.fromScale(0.96, 0.97), UDim2.fromScale(0.02, 0.015), BLACK, 1);
+		inner.Name = "VersionFrame";
+		round(inner, 0.05);
+		const line = stroke(inner, accent, 2);
+		line.Transparency = 0.55;
+		TweenService.Create(line, new TweenInfo(1.4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Transparency: 0.1 }).Play();
+	}
 	const lineLabel = text(card, line, UDim2.fromScale(0.9, 0.13), UDim2.fromScale(0.05, 0.82));
 	lineLabel.TextColor3 = Color3.fromRGB(235, 225, 200);
 	const title = text(root, "收服！", UDim2.fromScale(0.5, 0.22), UDim2.fromScale(0.25, -0.02));
