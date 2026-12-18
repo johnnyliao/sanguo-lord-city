@@ -13,6 +13,7 @@ import { sendWeapon } from "./fieldCombatService";
 import { refreshPlotFaction } from "./plotService";
 import { refreshCity } from "./displayService";
 import { loadProfile, updateProfile } from "./profile";
+import { GROUND_Y } from "shared/mapLayout";
 
 const Players = game.GetService("Players");
 const Workspace = game.GetService("Workspace");
@@ -23,12 +24,33 @@ const remotes = getTutorialRemotes();
 const TUTORIAL_BANDIT_HP = 40;
 const BANDIT_DISTANCE = 15;
 const CLASS_OF_WEAPON: Record<LordWeapon, "tiebi" | "mengjiang" | "junshi"> = { sword: "tiebi", spear: "mengjiang", fan: "junshi" };
+/** The tutorial general appears this far from its owner (studs, flat distance), at a random angle. */
+const GENERAL_RING_MIN = 6;
+const GENERAL_RING_MAX = 10;
+/** A spot this close (studs, flat) to another player or another tutorial general is redrawn. */
+const GENERAL_CLEAR = 2;
+/** Spot draws before giving up; the last draw is used then. */
+const GENERAL_TRIES = 8;
+/** Tutorial arenas: one private 80 x 80 platform per new player, far from the map, ARENA_SPACING studs apart along X. */
+const ARENA_COUNT = 12;
+const ARENA_ORIGIN_X = 2000;
+const ARENA_ORIGIN_Z = 2000;
+const ARENA_SPACING = 400;
+const ARENA_HALF = 40;
+const ARENA_WALL_HEIGHT = 12;
+/** Bandit and general spots stay this far inside the platform edge. */
+const ARENA_INSET = 3;
+const ARENA_FOLDER = "TutorialArenas";
 
 interface Session {
 	phase: TutorialPhase;
 	country: Country | undefined;
 	bandit: Model | undefined;
 	npc: Model | undefined;
+	/** Spots this player holds on the plaza (stand point and general), registered before any yield so later picks avoid them. */
+	claimed: Vector3[];
+	/** The tutorial arena this player plays in; undefined after the tutorial ends, or when every arena was taken. */
+	arenaIndex: number | undefined;
 }
 const sessions = new Map<Player, Session>();
 
@@ -93,10 +115,41 @@ function plazaTop(): Vector3 {
 
 // ---------- the general standing in the city ----------
 
-function buildGeneral(charId: string, country: Country, at: Vector3, facing: Vector3): Model {
+function flatDistance(a: Vector3, b: Vector3): number {
+	return new Vector3(a.X - b.X, 0, a.Z - b.Z).Magnitude;
+}
+
+/**
+ * Ground spot for a player's tutorial general, beside the player's stand point `stand`: a random angle, GENERAL_RING_MIN to
+ * GENERAL_RING_MAX studs away. Redrawn while it is within GENERAL_CLEAR studs of another player or another tutorial general,
+ * up to GENERAL_TRIES draws; the last draw is kept if all of them are too close. `ground` is the floor height of the spot.
+ */
+function generalSpotBeside(player: Player, stand: Vector3, ground: number): Vector3 {
+	const taken: Vector3[] = [];
+	for (const p of Players.GetPlayers()) {
+		const root = p.Character?.FindFirstChild("HumanoidRootPart");
+		if (p !== player && root !== undefined && root.IsA("BasePart")) taken.push(root.Position);
+	}
+	for (const [other, o] of sessions) {
+		const root = o.npc?.FindFirstChild("HumanoidRootPart");
+		if (other !== player && root !== undefined && root.IsA("BasePart")) taken.push(root.Position);
+		if (other !== player) for (const c of o.claimed) taken.push(c);
+	}
+	let spot = new Vector3(stand.X, ground, stand.Z);
+	for (let i = 0; i < GENERAL_TRIES; i++) {
+		const angle = math.random() * math.pi * 2;
+		const dist = GENERAL_RING_MIN + math.random() * (GENERAL_RING_MAX - GENERAL_RING_MIN);
+		spot = new Vector3(stand.X + math.cos(angle) * dist, ground, stand.Z + math.sin(angle) * dist);
+		if (!taken.some((t) => flatDistance(t, spot) < GENERAL_CLEAR)) break;
+	}
+	return spot;
+}
+
+function buildGeneral(charId: string, country: Country, at: Vector3, facing: Vector3, owner: number): Model {
 	const cloth = Color3.fromHex(string.format("%06x", COUNTRY_INFO[country].color));
 	const model = generalModel(charId, cloth);
 	model.Name = "General_" + charId;
+	model.SetAttribute("TutorialOwner", owner);
 	const hum = model.FindFirstChildOfClass("Humanoid") as Humanoid;
 	hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None;
 	const root = model.FindFirstChild("HumanoidRootPart") as BasePart;
@@ -130,6 +183,119 @@ function buildGeneral(charId: string, country: Country, at: Vector3, facing: Vec
 	return model;
 }
 
+// ---------- tutorial arenas (a private platform per new player, far from the map) ----------
+
+function arenaCenter(index: number): Vector3 {
+	return new Vector3(ARENA_ORIGIN_X + index * ARENA_SPACING, GROUND_Y, ARENA_ORIGIN_Z);
+}
+
+/** Builds all arena platforms (top surface at GROUND_Y) with invisible walls on the four edges. Runs once when the server starts. */
+function buildArenas(): void {
+	let folder = Workspace.FindFirstChild(ARENA_FOLDER) as Folder | undefined;
+	if (folder === undefined) {
+		folder = new Instance("Folder");
+		folder.Name = ARENA_FOLDER;
+		folder.Parent = Workspace;
+	}
+	const edge = ARENA_HALF - 0.5;
+	const wallY = ARENA_WALL_HEIGHT / 2;
+	for (let i = 0; i < ARENA_COUNT; i++) {
+		const c = arenaCenter(i);
+		const floor = new Instance("Part");
+		floor.Name = string.format("Arena%02d", i + 1);
+		floor.Anchored = true;
+		floor.Size = new Vector3(ARENA_HALF * 2, 2, ARENA_HALF * 2);
+		floor.CFrame = new CFrame(c.X, GROUND_Y - 1, c.Z);
+		floor.Color = Color3.fromRGB(96, 150, 72);
+		floor.Material = Enum.Material.Grass;
+		floor.TopSurface = Enum.SurfaceType.Smooth;
+		floor.Parent = folder;
+		// Invisible walls on the four edges: a knocked-back bandit or a walking player stops at the edge instead of falling off.
+		const walls: [string, Vector3, Vector3][] = [
+			["WallNorth", new Vector3(0, wallY, -edge), new Vector3(ARENA_HALF * 2, ARENA_WALL_HEIGHT, 1)],
+			["WallSouth", new Vector3(0, wallY, edge), new Vector3(ARENA_HALF * 2, ARENA_WALL_HEIGHT, 1)],
+			["WallWest", new Vector3(-edge, wallY, 0), new Vector3(1, ARENA_WALL_HEIGHT, ARENA_HALF * 2)],
+			["WallEast", new Vector3(edge, wallY, 0), new Vector3(1, ARENA_WALL_HEIGHT, ARENA_HALF * 2)],
+		];
+		for (const [name, offset, size] of walls) {
+			const wall = new Instance("Part");
+			wall.Name = name;
+			wall.Anchored = true;
+			wall.Transparency = 1;
+			wall.Size = size;
+			wall.CFrame = new CFrame(c.add(offset));
+			wall.Parent = floor;
+		}
+	}
+}
+buildArenas();
+
+/** A free arena index (no session holds it), or undefined when all ARENA_COUNT are taken. Pure lookup: callers store the result in the same run. */
+function freeArena(): number | undefined {
+	const taken: boolean[] = [];
+	for (const [, o] of sessions) {
+		if (o.arenaIndex !== undefined) taken[o.arenaIndex] = true;
+	}
+	for (let i = 0; i < ARENA_COUNT; i++) {
+		if (taken[i] !== true) return i;
+	}
+	return undefined;
+}
+
+/** Keeps a point on the usable floor of arena `index` (ARENA_INSET from the walls). */
+function insideArena(index: number, p: Vector3): Vector3 {
+	const c = arenaCenter(index);
+	const half = ARENA_HALF - ARENA_INSET;
+	return new Vector3(math.clamp(p.X, c.X - half, c.X + half), p.Y, math.clamp(p.Z, c.Z - half, c.Z + half));
+}
+
+/** Puts the player's character on the centre of arena `index`, standing on the platform. */
+function moveToArena(player: Player, index: number): void {
+	const root = player.Character?.FindFirstChild("HumanoidRootPart");
+	if (root === undefined || !root.IsA("BasePart")) return;
+	root.CFrame = new CFrame(arenaCenter(index).add(new Vector3(0, 4, 0)));
+}
+
+/** Gives a new tutorial player a free arena and moves the character there. With every arena taken the player stays where they are. */
+function assignArena(player: Player, s: Session): void {
+	s.arenaIndex = freeArena();
+	if (s.arenaIndex === undefined) {
+		warn(`[tutorial] all ${ARENA_COUNT} tutorial arenas are in use; this player keeps the spawn position`);
+		return;
+	}
+	moveToArena(player, s.arenaIndex);
+}
+
+/** Every respawn of a player still in the tutorial goes back to that player's arena. */
+function onCharacterSpawned(player: Player, ch: Model): void {
+	task.spawn(() => {
+		while (player.Parent === Players && player.Character === ch && ch.FindFirstChild("HumanoidRootPart") === undefined) task.wait(0.2);
+		const s = sessions.get(player);
+		if (s === undefined || s.arenaIndex === undefined || player.Character !== ch) return;
+		moveToArena(player, s.arenaIndex);
+	});
+}
+
+/** The recruited general appears beside the player inside the arena, facing the player (it is cleared again at 回城). */
+function showRecruitInArena(player: Player, s: Session, charId: string, country: Country): void {
+	const root = player.Character?.FindFirstChild("HumanoidRootPart");
+	if (root === undefined || !root.IsA("BasePart")) return;
+	const stand = s.arenaIndex !== undefined ? insideArena(s.arenaIndex, root.Position) : root.Position;
+	const picked = generalSpotBeside(player, stand, GROUND_Y);
+	const at = s.arenaIndex !== undefined ? insideArena(s.arenaIndex, picked) : picked;
+	task.spawn(() => {
+		const facing = new Vector3(stand.X - at.X, 0, stand.Z - at.Z);
+		const npc = buildGeneral(charId, country, at, facing, player.UserId);
+		// Dropped quietly when the player left or already went back to the city while the rig was building.
+		if (sessions.get(player) !== s || s.phase !== "recruit") {
+			npc.Destroy();
+			return;
+		}
+		s.npc?.Destroy();
+		s.npc = npc;
+	});
+}
+
 // ---------- state machine ----------
 
 function send(player: Player, state: TutorialState): void {
@@ -148,11 +314,13 @@ function waitReady(player: Player): Session | undefined {
 	if (player.Parent !== Players) return undefined;
 	let s = sessions.get(player);
 	if (s === undefined) {
-		s = { phase: "faction", country: undefined, bandit: undefined, npc: undefined };
+		s = { phase: "faction", country: undefined, bandit: undefined, npc: undefined, claimed: [], arenaIndex: undefined };
 		sessions.set(player, s);
 		const p = loadProfile(player);
-		if (isNewPlayer(p)) s.phase = "faction";
-		else {
+		if (isNewPlayer(p)) {
+			s.phase = "faction";
+			assignArena(player, s);
+		} else {
 			s.country = p.country;
 			s.phase = "cityPrompt";
 		}
@@ -206,12 +374,19 @@ remotes.ConfirmWeapon.OnServerEvent.Connect((player, weapon) => {
 	const dir = flat.Magnitude > 0.01 ? flat.Unit : new Vector3(0, 0, -1);
 	s.phase = "fight";
 	send(player, stateOf(player, s));
+	const ahead = root.Position.add(dir.mul(BANDIT_DISTANCE));
+	const at = s.arenaIndex !== undefined ? insideArena(s.arenaIndex, ahead) : ahead;
 	task.spawn(() => {
-		const bandit = spawnBandit(root.Position.add(dir.mul(BANDIT_DISTANCE)).add(new Vector3(0, 1, 0)));
+		const bandit = spawnBandit(at.add(new Vector3(0, 1, 0)), undefined, player.UserId);
 		const hum = bandit.FindFirstChildOfClass("Humanoid");
 		if (hum !== undefined) {
 			hum.MaxHealth = TUTORIAL_BANDIT_HP;
 			hum.Health = TUTORIAL_BANDIT_HP;
+		}
+		// The player may have left or been dev-reset while the rig was building: nothing of an ended session stays in the arena.
+		if (sessions.get(player) !== s) {
+			bandit.Destroy();
+			return;
 		}
 		s.bandit = bandit;
 	});
@@ -236,6 +411,7 @@ EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
 		p.coins += change.gold;
 	});
 	refreshCity(killer.UserId);
+	showRecruitInArena(killer, s, charId, country);
 	send(killer, stateOf(killer, s));
 });
 
@@ -250,6 +426,29 @@ function grantTutorialGold(player: Player): void {
 	});
 }
 
+/**
+ * Studio only (never live): a player who owns nothing but the 本命 gets one ordinary general on stand 2, so stealing can
+ * be tested before field recruiting exists. Live servers never run this.
+ */
+function studioTestGeneral(player: Player, starterId: string): void {
+	if (!game.GetService("RunService").IsStudio()) return;
+	updateProfile(player, (p) => {
+		if (p.generals.some((g) => !g.isStarter)) return;
+		const pick = RAW_CHARACTERS.find((d) => d.id !== starterId && !p.generals.some((g) => g.charId === d.id));
+		if (pick === undefined) return;
+		const now = os.time();
+		const uid = HttpService.GenerateGUID(false);
+		const list = addGeneral(p.generals, pick.id, uid, now, false);
+		if (list === undefined) return;
+		const change = placeInSlot(p.city, list, uid, 1, now);
+		p.generals = list;
+		if (change === undefined) return;
+		p.city = change.city;
+		p.coins += change.gold;
+	});
+	refreshCity(player.UserId);
+}
+
 remotes.CityGo.OnServerEvent.Connect((player) => {
 	const s = sessions.get(player);
 	if (s === undefined || (s.phase !== "recruit" && s.phase !== "cityPrompt")) return;
@@ -259,12 +458,31 @@ remotes.CityGo.OnServerEvent.Connect((player) => {
 	if (root === undefined || !root.IsA("BasePart") || charId === undefined || country === undefined) return;
 	// Only the recruit step completes the tutorial; a returning player (cityPrompt) gets no reward here.
 	if (s.phase === "recruit") grantTutorialGold(player);
-	const top = plazaTop();
+	studioTestGeneral(player, charId);
+	// The player stands on the plaza; the general appears beside the player, never inside another player or general.
+	// Each player lands on a free random spot around the plaza point, so players arriving together do not stack.
+	const spot = generalSpotBeside(player, plazaTop().add(new Vector3(-10, 0, 0)), plazaTop().Y);
+	const stand = new Vector3(spot.X, plazaTop().Y + 4, spot.Z);
+	s.claimed = [spot];
+	// Pick and claim the general's spot now, in the same uninterrupted run: the model build below may yield, and another
+	// player's pick in between must already see this one.
+	const at = generalSpotBeside(player, stand, plazaTop().Y);
+	s.claimed = [spot, at];
 	s.phase = "city";
-	root.CFrame = new CFrame(top.add(new Vector3(-10, 4, 0)), top.add(new Vector3(0, 4, 0)));
+	// The tutorial field is left behind: its bandit and the arena general go, the city display general below replaces them.
+	s.bandit?.Destroy();
+	s.bandit = undefined;
+	s.arenaIndex = undefined;
+	root.CFrame = new CFrame(stand, stand.add(new Vector3(1, 0, 0)));
 	s.npc?.Destroy();
 	task.spawn(() => {
-		s.npc = buildGeneral(charId, country, top.add(new Vector3(0, 0, 0)), new Vector3(-1, 0, 0));
+		const facing = new Vector3(stand.X - at.X, 0, stand.Z - at.Z);
+		const npc = buildGeneral(charId, country, at, facing, player.UserId);
+		if (sessions.get(player) !== s) {
+			npc.Destroy();
+			return;
+		}
+		s.npc = npc;
 	});
 	send(player, stateOf(player, s));
 });
@@ -292,11 +510,20 @@ function devReset(player: Player): void {
 	const s = sessions.get(player);
 	s?.npc?.Destroy();
 	s?.bandit?.Destroy();
-	sessions.set(player, { phase: "faction", country: undefined, bandit: undefined, npc: undefined });
+	// The old session (and its arena) is replaced first, so the new session can take a free arena again.
+	const fresh: Session = { phase: "faction", country: undefined, bandit: undefined, npc: undefined, claimed: [], arenaIndex: undefined };
+	sessions.set(player, fresh);
 	const root = player.Character?.FindFirstChild("HumanoidRootPart");
 	const spawn = Workspace.FindFirstChildOfClass("SpawnLocation");
 	if (root !== undefined && root.IsA("BasePart") && spawn !== undefined) root.CFrame = new CFrame(spawn.Position.add(new Vector3(0, 5, 0)));
+	assignArena(player, fresh);
 	send(player, { phase: "faction" });
 }
-Players.PlayerAdded.Connect((p) => p.GetAttributeChangedSignal("DevResetTutorial").Connect(() => devReset(p)));
-for (const p of Players.GetPlayers()) p.GetAttributeChangedSignal("DevResetTutorial").Connect(() => devReset(p));
+Players.PlayerAdded.Connect((p) => {
+	p.CharacterAdded.Connect((ch) => onCharacterSpawned(p, ch));
+	p.GetAttributeChangedSignal("DevResetTutorial").Connect(() => devReset(p));
+});
+for (const p of Players.GetPlayers()) {
+	p.CharacterAdded.Connect((ch) => onCharacterSpawned(p, ch));
+	p.GetAttributeChangedSignal("DevResetTutorial").Connect(() => devReset(p));
+}

@@ -2,6 +2,7 @@
 // Not F8: in Studio F8 is the "Run" shortcut, so the game never sees it.
 import { openLookPreview } from "./previewUi";
 import "./cityUi";
+import "./stealUi";
 
 const Players = game.GetService("Players");
 const UserInputService = game.GetService("UserInputService");
@@ -33,7 +34,16 @@ button.Parent = gui;
 gui.Parent = playerGui;
 button.Activated.Connect(togglePreview);
 
+// Hidden during the first-minute tutorial (LocalPlayer attribute InTutorial, set by tutorialUi.client.ts); the P key is off too.
+function inTutorial(): boolean {
+	return Players.LocalPlayer.GetAttribute("InTutorial") === true;
+}
+button.Visible = !inTutorial();
+Players.LocalPlayer.GetAttributeChangedSignal("InTutorial").Connect(() => {
+	button.Visible = !inTutorial();
+});
+
 UserInputService.InputBegan.Connect((input, processed) => {
-	if (processed || input.KeyCode !== Enum.KeyCode.P) return;
+	if (processed || input.KeyCode !== Enum.KeyCode.P || inTutorial()) return;
 	togglePreview();
 });

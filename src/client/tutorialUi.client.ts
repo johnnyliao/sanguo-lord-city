@@ -14,6 +14,7 @@ import { BLACK, button, frame, GOLD, text, WHITE } from "./ui";
 
 const Players = game.GetService("Players");
 const TweenService = game.GetService("TweenService");
+const Workspace = game.GetService("Workspace");
 
 const player = Players.LocalPlayer;
 const remotes = getTutorialRemotes();
@@ -232,6 +233,9 @@ function showCity(state: TutorialState): void {
 }
 
 remotes.State.OnClientEvent.Connect((state: TutorialState) => {
+	// The lord-city menu buttons (試衣間, 武將庫, 鎖門) stay hidden only during the tutorial steps themselves.
+	// A returning player (cityPrompt) or anyone past the tutorial (city) sees them.
+	player.SetAttribute("InTutorial", state.phase === "faction" || state.phase === "weapon" || state.phase === "fight" || state.phase === "recruit");
 	if (state.phase === "faction") showFaction();
 	else if (state.phase === "weapon") showWeapon(state.country ?? "shu");
 	else if (state.phase === "fight") showFight();
@@ -240,6 +244,33 @@ remotes.State.OnClientEvent.Connect((state: TutorialState) => {
 	else showCity(state);
 });
 
+// ---------- other players' tutorial objects are invisible here (a model with TutorialOwner = someone else's UserId) ----------
+
+function hideOne(d: Instance): void {
+	if (d.IsA("BasePart")) d.LocalTransparencyModifier = 1;
+	else if (d.IsA("Decal") || d.IsA("Texture")) d.Transparency = 1;
+	else if (d.IsA("BillboardGui")) d.Enabled = false;
+}
+
+const hiddenModels = new Set<Model>();
+function hideOthersIn(m: Model): void {
+	const owner = m.GetAttribute("TutorialOwner");
+	if (!typeIs(owner, "number") || owner === player.UserId || hiddenModels.has(m)) return;
+	hiddenModels.add(m);
+	for (const d of m.GetDescendants()) hideOne(d);
+	m.DescendantAdded.Connect(hideOne);
+}
+
+for (const d of Workspace.GetDescendants()) {
+	if (d.IsA("Model")) hideOthersIn(d);
+}
+Workspace.DescendantAdded.Connect((d) => {
+	if (!d.IsA("Model")) return;
+	hideOthersIn(d);
+	d.GetAttributeChangedSignal("TutorialOwner").Connect(() => hideOthersIn(d));
+});
+
 // Start locked until the server tells the phase (prevents a stray click swinging before the cards appear).
 lockInput(true);
+player.SetAttribute("InTutorial", true);
 remotes.Ready.FireServer();

@@ -22,9 +22,11 @@ export interface CityRemotes {
 	OfflineIncome: RemoteEvent; // server -> client: (gold: number, seconds: number) income earned while the player was away
 	LockGate: RemoteEvent; // client -> server: () lock the lord's own gate (gateService checks everything)
 	UnlockGate: RemoteEvent; // client -> server: () unlock the lord's own gate
+	StealAlert: RemoteEvent; // server -> client: (tone: string, text: string, track: string) steal notice; track: "" clears the arrow, "-" keeps it, "gate" = own gate, else a general uid
+	StealHit: RemoteEvent; // server -> all clients: (victimUserId: number, kind: string, knockVelocity: Vector3) a steal hit; kind "owner" = a lord hit by a thief, "thief" = a thief hit by the lord
 }
 
-const NAMES = ["Assign", "Recall", "RequestRoster", "Roster", "OfflineIncome", "LockGate", "UnlockGate"] as const;
+const NAMES = ["Assign", "Recall", "RequestRoster", "Roster", "OfflineIncome", "LockGate", "UnlockGate", "StealAlert", "StealHit"] as const;
 
 export function getCityRemotes(): CityRemotes {
 	const server = RunService.IsServer();
@@ -54,5 +56,7 @@ export function getCityRemotes(): CityRemotes {
 		OfflineIncome: get("OfflineIncome"),
 		LockGate: get("LockGate"),
 		UnlockGate: get("UnlockGate"),
+		StealAlert: get("StealAlert"),
+		StealHit: get("StealHit"),
 	};
 }

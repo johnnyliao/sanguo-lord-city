@@ -62,9 +62,23 @@ export const OFFLINE_CAP_SEC = 8 * 3600;
 export const SETTLE_INTERVAL_SEC = 30;
 /** Gold paid once for finishing the tutorial (recruit, then back to the city). */
 export const TUTORIAL_GOLD = 150;
-/** City gate: the lord locks their own gate for LOCK_SECONDS, then it is forced open for FORCED_OPEN_SECONDS (no new lock). */
-export const LOCK_SECONDS = 60;
+/**
+ * City gate: a manual lock lasts lockSecondsFor(city level) (gateRules.ts: LOCK_BASE_SECONDS, plus LOCK_PER_LEVEL_SECONDS per
+ * level above 1, at most LOCK_MAX_SECONDS). A lord's gate is locked once for AUTO_LOCK_SECONDS when the plot is handed out.
+ * After a lock the gate is forced open for FORCED_OPEN_SECONDS (no new lock).
+ */
+export const LOCK_BASE_SECONDS = 60;
+export const LOCK_PER_LEVEL_SECONDS = 10;
+export const LOCK_MAX_SECONDS = 250;
+export const AUTO_LOCK_SECONDS = 30;
 export const FORCED_OPEN_SECONDS = 15;
+/** Stealing (偷竊): hold time to pick a general up, and the thief's speed factor while carrying. */
+export const STEAL_HOLD_SECONDS = 1.5;
+export const CARRY_SPEED_MULT = 0.65;
+/** The owner's hits that free a carried general (one swing, ultimate or shot counts once). */
+export const STRUGGLE_HITS = 3;
+/** A thief's hit on the owner stuns the owner for this long: no attack, no ultimate, no walking. */
+export const OWNER_STUN_SECONDS = 1;
 export const MAX_GENERALS = 30;
 export const MAX_REVENGE = 5;
 export const MAX_RAIDS = 10;
@@ -220,6 +234,15 @@ export function recallFromSlot(city: CitySave, uid: string, now: number): CityCh
 }
 
 /**
+ * The 0-based card a general really lands on when it is put at slotIndex. The city has no gaps: a card past the last filled
+ * one (slotIndex above the other generals' count) lands on the first empty card instead.
+ */
+export function landingIndex(slots: CitySlot[], uid: string, slotIndex: number): number {
+	const others = slots.filter((s) => s.uid !== uid).size();
+	return math.min(slotIndex, others);
+}
+
+/**
  * Puts a general (must be in list) into slotIndex with replace semantics: when the city is full and uid is not in it
  * yet, the general standing in slotIndex goes back to the stock first (settled, remainder dropped). Otherwise it is
  * placeInSlot (insert, or move when uid is already in the city). undefined when the index is not a whole number in
@@ -233,7 +256,7 @@ export function assignToSlot(city: CitySave, list: OwnedGeneral[], uid: string, 
 	if (slots.size() >= CITY_SLOTS && !slots.some((s) => s.uid === uid) && occupant !== undefined) {
 		slots = slots.filter((s) => s.uid !== occupant.uid);
 	}
-	const placed = insertSlot(slots, list, uid, slotIndex, now);
+	const placed = insertSlot(slots, list, uid, landingIndex(slots, uid, slotIndex), now);
 	if (placed === undefined) return undefined;
 	return { gold: base.gold, city: { slots: placed } };
 }
@@ -383,6 +406,11 @@ export function selfTestCity(): string[] {
 	expect(assignToSlot(cityFull, owned, "p4", 3, 0) === undefined, "assignToSlot: index 3 returns undefined");
 	expect(assignToSlot(cityFull, owned, "p4", 1.5, 0) === undefined, "assignToSlot: fractional index returns undefined");
 	expect(assignToSlot(cityFull, owned, "zz", 1, 0) === undefined, "assignToSlot: uid not in list returns undefined");
+	const gapped = assignToSlot({ slots: [] }, owned, "p1", 2, 0);
+	expect(
+		gapped !== undefined && gapped.city.slots.size() === 1 && gapped.city.slots[0].uid === "p1",
+		"assignToSlot: a card past the last filled one lands on the first empty card",
+	);
 
 	return fails;
 }

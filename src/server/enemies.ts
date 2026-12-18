@@ -42,6 +42,8 @@ interface Enemy {
 	dead: boolean;
 	/** Camp centre: when set, the bandit only chases lords within BANDIT_LEASH of it and walks back otherwise. */
 	home: Vector3 | undefined;
+	/** Tutorial bandit: the UserId of the only player it chases and can be hit by. */
+	owner: number | undefined;
 }
 
 /** Camp bandits chase a lord only while that lord is within this many studs of the camp centre. */
@@ -144,6 +146,23 @@ function nearestLord(from: Vector3, home?: Vector3): BasePart | undefined {
 	return best;
 }
 
+/** The live root of the tutorial owner (by UserId); undefined when that player is gone or dead. */
+function ownerRoot(userId: number): BasePart | undefined {
+	const p = Players.GetPlayerByUserId(userId);
+	if (p === undefined) return undefined;
+	const ch = p.Character;
+	const hum = ch?.FindFirstChildOfClass("Humanoid");
+	const root = ch?.FindFirstChild("HumanoidRootPart");
+	if (hum === undefined || hum.Health <= 0 || root === undefined || !root.IsA("BasePart")) return undefined;
+	return root;
+}
+
+/** Whether a player may see and hit this enemy: tutorial enemies (TutorialOwner set) belong to one player only. */
+export function visibleTo(model: Model, player: Player): boolean {
+	const owner = model.GetAttribute("TutorialOwner");
+	return owner === undefined || owner === player.UserId;
+}
+
 function fadeAndRemove(model: Model): void {
 	const info = new TweenInfo(FADE_TIME, Enum.EasingStyle.Linear);
 	for (const d of model.GetDescendants()) {
@@ -170,7 +189,7 @@ function step(): void {
 		if (e.humanoid.PlatformStand) e.humanoid.PlatformStand = false;
 		if (now >= e.nextRetarget) {
 			e.nextRetarget = now + RETARGET_EVERY;
-			e.target = nearestLord(e.root.Position, e.home);
+			e.target = e.owner !== undefined ? ownerRoot(e.owner) : nearestLord(e.root.Position, e.home);
 			if (e.target !== undefined) e.humanoid.MoveTo(e.target.Position);
 			else e.humanoid.MoveTo(e.home ?? e.root.Position);
 		}
@@ -187,10 +206,13 @@ function step(): void {
 	}
 }
 
-/** Builds an R15 yellow-brown bandit with a yellow headband at `position` (camp bandits pass `home`, see BANDIT_LEASH) and returns its model. Yields once (rig build). */
-export function spawnBandit(position: Vector3, home?: Vector3): Model {
+/** Builds an R15 yellow-brown bandit with a yellow headband at `position` (camp bandits pass `home`, see BANDIT_LEASH; tutorial bandits pass `owner`, their UserId) and returns its model. Yields once (rig build). */
+export function spawnBandit(position: Vector3, home?: Vector3, owner?: number): Model {
 	const model = buildBanditModel();
 	model.Name = "黃巾賊";
+	if (owner !== undefined) {
+		model.SetAttribute("TutorialOwner", owner);
+	}
 	const humanoid = model.FindFirstChildOfClass("Humanoid") as Humanoid;
 	const root = model.FindFirstChild("HumanoidRootPart") as BasePart;
 	humanoid.DisplayName = "黃巾賊";
@@ -223,6 +245,7 @@ export function spawnBandit(position: Vector3, home?: Vector3): Model {
 		target: undefined,
 		dead: false,
 		home,
+		owner,
 	};
 	enemies.set(model, e);
 	humanoid.Died.Connect(() => onDied(e));

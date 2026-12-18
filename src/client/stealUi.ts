@@ -1,0 +1,145 @@
+// Client: the stealing notices and arrow (偷竊、搬運、搶回). The server sends StealAlert (tone, text, track). The arrow points
+// at the general in the StealGenerals folder (track = its uid, followed while it is carried) or at the own
+// gate (track = "gate"). Also hides the 抱走 prompt from the general's own owner: the server builds the prompts for everyone,
+// so the owner's screen is the place to hide it.
+import { getCityRemotes } from "shared/cityNet";
+import { PLOT_COUNT, plotGatePosition } from "shared/mapLayout";
+import { STEAL_PROMPT } from "shared/stealRules";
+import { text } from "./ui";
+import "./escortPose";
+import "./escortChain";
+import "./stealHitFx";
+
+const Players = game.GetService("Players");
+const ProximityPromptService = game.GetService("ProximityPromptService");
+const RunService = game.GetService("RunService");
+const Workspace = game.GetService("Workspace");
+
+/** Must match CARRY_FOLDER in src/server/stealService.ts. */
+const CARRY_FOLDER = "StealGenerals";
+const NOTICE_SECONDS = 4;
+/** Pixels between the arrow and the screen edge when it points off screen. */
+const ARROW_MARGIN = 60;
+const PANEL_COLOR = Color3.fromRGB(26, 24, 32);
+const BAD_COLOR = Color3.fromRGB(255, 96, 96);
+const GOOD_COLOR = Color3.fromRGB(120, 230, 120);
+const INFO_COLOR = Color3.fromRGB(255, 214, 120);
+
+const player = Players.LocalPlayer;
+const remotes = getCityRemotes();
+
+// The owner of a general never gets its 抱走 prompt: hidden on their own screen as soon as it is shown.
+ProximityPromptService.PromptShown.Connect((prompt) => {
+	if (prompt.Name !== STEAL_PROMPT) return;
+	const model = prompt.Parent?.Parent;
+	if (game.GetService("Workspace").GetAttribute("DebugSelfSteal") === true) return; // Studio-only visual test, see stealService
+	if (model !== undefined && model.GetAttribute("OwnerUserId") === player.UserId) prompt.Enabled = false;
+});
+
+const gui = new Instance("ScreenGui");
+gui.Name = "StealUi";
+gui.ResetOnSpawn = false;
+gui.DisplayOrder = 27;
+gui.Parent = player.WaitForChild("PlayerGui");
+
+const notice = text(gui, "", UDim2.fromOffset(440, 40), UDim2.fromScale(0.5, 0.2), new Vector2(0.5, 0));
+notice.BackgroundColor3 = PANEL_COLOR;
+notice.BackgroundTransparency = 0.2;
+notice.Visible = false;
+let noticeSeq = 0;
+
+const arrow = text(gui, "▲", UDim2.fromOffset(44, 44), UDim2.fromOffset(0, 0), new Vector2(0.5, 0.5));
+arrow.TextColor3 = INFO_COLOR;
+arrow.Visible = false;
+
+/** What the arrow points at: "" none, "gate" the own gate, otherwise the uid of a general. */
+let track = "";
+
+function toneColor(tone: string): Color3 {
+	if (tone === "bad") return BAD_COLOR;
+	if (tone === "good") return GOOD_COLOR;
+	return INFO_COLOR;
+}
+
+function showNotice(tone: string, msg: string): void {
+	noticeSeq++;
+	const seq = noticeSeq;
+	notice.Text = msg;
+	notice.TextColor3 = toneColor(tone);
+	notice.Visible = true;
+	task.delay(NOTICE_SECONDS, () => {
+		if (seq === noticeSeq) notice.Visible = false;
+	});
+}
+
+remotes.StealAlert.OnClientEvent.Connect((tone: unknown, msg: unknown, trackArg: unknown) => {
+	if (!typeIs(tone, "string") || !typeIs(msg, "string") || !typeIs(trackArg, "string")) return;
+	// "-" keeps the arrow as it is (a refused steal must not drop the way back to the gate).
+	if (trackArg !== "-") track = trackArg;
+	if (msg !== "") showNotice(tone, msg);
+});
+
+/** The number (1..PLOT_COUNT) of the plot this player owns, or undefined. */
+function ownPlot(): number | undefined {
+	const world = Workspace.FindFirstChild("World");
+	if (world === undefined) return undefined;
+	for (let i = 1; i <= PLOT_COUNT; i++) {
+		const plot = world.FindFirstChild(string.format("Plot%02d", i));
+		if (plot !== undefined && plot.GetAttribute("OwnerUserId") === player.UserId) return i;
+	}
+	return undefined;
+}
+
+/** Where the arrow points now: the own gate, or the root of the general (followed while it moves). */
+function targetOf(): Vector3 | undefined {
+	if (track === "") return undefined;
+	if (track === "gate") {
+		const plot = ownPlot();
+		return plot === undefined ? undefined : plotGatePosition(plot - 1);
+	}
+	const folder = Workspace.FindFirstChild(CARRY_FOLDER);
+	if (folder === undefined) return undefined;
+	for (const m of folder.GetChildren()) {
+		if (!m.IsA("Model") || m.GetAttribute("GeneralUid") !== track) continue;
+		const root = m.FindFirstChild("HumanoidRootPart");
+		if (root !== undefined && root.IsA("BasePart")) return root.Position;
+	}
+	return undefined;
+}
+
+RunService.RenderStepped.Connect(() => {
+	const target = targetOf();
+	const cam = Workspace.CurrentCamera;
+	if (target === undefined || cam === undefined) {
+		arrow.Visible = false;
+		return;
+	}
+	const [screen, onScreen] = cam.WorldToViewportPoint(target);
+	if (onScreen && screen.Z > 0) {
+		// On screen: the arrow hangs above the target and points down at it.
+		arrow.Rotation = 180;
+		arrow.Position = UDim2.fromOffset(screen.X, screen.Y - ARROW_MARGIN);
+		arrow.Visible = true;
+		return;
+	}
+	const size = cam.ViewportSize;
+	const cx = size.X / 2;
+	const cy = size.Y / 2;
+	let dx = screen.X - cx;
+	let dy = screen.Y - cy;
+	// Behind the camera the projection is mirrored: point the other way.
+	if (screen.Z < 0) {
+		dx = -dx;
+		dy = -dy;
+	}
+	const len = math.sqrt(dx * dx + dy * dy);
+	const ux = len > 0.001 ? dx / len : 0;
+	const uy = len > 0.001 ? dy / len : -1;
+	const big = cx + cy;
+	const tx = math.abs(ux) > 0.001 ? (cx - ARROW_MARGIN) / math.abs(ux) : big;
+	const ty = math.abs(uy) > 0.001 ? (cy - ARROW_MARGIN) / math.abs(uy) : big;
+	const t = math.min(tx, ty);
+	arrow.Position = UDim2.fromOffset(cx + ux * t, cy + uy * t);
+	arrow.Rotation = (math.atan2(ux, -uy) * 180) / math.pi;
+	arrow.Visible = true;
+});

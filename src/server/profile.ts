@@ -16,7 +16,7 @@ import {
 	MAX_RAIDS,
 	MAX_REVENGE,
 	OFFLINE_CAP_SEC,
-	settleCity,
+	settleSlot,
 	UNITS_PER_GOLD,
 	type CitySave,
 	type CitySlot,
@@ -617,6 +617,33 @@ function applyDebugQuickStart(player: Player, p: Profile): void {
 	print(`[profile] debug quick start ${player.Name} cleared=${last}`);
 }
 
+/**
+ * Generals being stolen (搬運中): uid -> the thief's UserId. Their city slots are frozen: settleIncome pays them nothing and
+ * only moves their settle time to now. The save keeps them in the owner's slots until delivery (stealService.ts decides
+ * when the carry starts and ends).
+ */
+const carried = new Map<string, number>();
+
+export function freezeCarried(uid: string, holderId: number): void {
+	carried.set(uid, holderId);
+}
+
+export function releaseCarried(uid: string): void {
+	carried.delete(uid);
+}
+
+export function isCarried(uid: string): boolean {
+	return carried.has(uid);
+}
+
+/** True when userId is carrying a general right now. */
+export function isHolding(userId: number): boolean {
+	for (const [, holderId] of carried) {
+		if (holderId === userId) return true;
+	}
+	return false;
+}
+
 /** Online play time: when each player's playSeconds was last settled (os.time). No entry yet = the first settle of the session. */
 const playMark = new Map<Player, number>();
 /** Gold a city earned while the player was offline, kept until the client asks for the roster (see takeOfflineIncome). */
@@ -637,9 +664,18 @@ export function settleIncome(player: Player): { gold: number; seconds: number } 
 	let seconds = 0;
 	updateProfile(player, (p) => {
 		for (const s of p.city.slots) seconds = math.max(seconds, math.min(math.max(0, now - s.settledAt), OFFLINE_CAP_SEC));
-		const r = settleCity(p.city, now);
-		gold = r.gold;
-		p.city = r.city;
+		// A general being stolen earns nothing: its slot only moves its settle time up to now (no gold, remainder kept).
+		const slots: CitySlot[] = [];
+		for (const s of p.city.slots) {
+			if (isCarried(s.uid)) {
+				slots.push({ uid: s.uid, settledAt: math.max(now, s.settledAt), remainder: s.remainder });
+				continue;
+			}
+			const r = settleSlot(s, now);
+			gold += r.gold;
+			slots.push(r.slot);
+		}
+		p.city = { slots };
 		p.coins += gold;
 		if (mark !== undefined) p.playSeconds += math.max(0, now - mark);
 	});

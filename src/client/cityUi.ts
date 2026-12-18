@@ -2,7 +2,7 @@
 // Bottom: the stock. Pick a stock general, then press a slot to put it there (a full city swaps the one in that slot back
 // to the stock); press 收回 on a slot general to take it back. Every change first shows 總收入：每分鐘 X → Y 金 and waits
 // for 確定. The client only sends intents (CityNet); the roster the server sends back is the truth.
-import { assignToSlot, CITY_SLOTS, GOLD_PER_GENERAL_PER_MIN, incomePerMin, recallFromSlot, type CitySave, type OwnedGeneral } from "shared/city";
+import { assignToSlot, CITY_SLOTS, GOLD_PER_GENERAL_PER_MIN, incomePerMin, landingIndex, recallFromSlot, type CitySave, type OwnedGeneral } from "shared/city";
 import { COUNTRY_INFO, RAW_CHARACTERS } from "shared/combat/data";
 import { getCityRemotes, type CityRoster } from "shared/cityNet";
 import { factionColor } from "shared/factionColor";
@@ -102,7 +102,8 @@ function confirmText(r: CityRoster, action: Pending): string {
 	const occupant = r.slots[action.slot] as string | undefined;
 	const full = r.slots.size() >= CITY_SLOTS && !r.slots.includes(action.uid);
 	const swap = full && occupant !== undefined ? `（${nameOfUid(r, occupant)} 回庫存）` : "";
-	return `${nameOfUid(r, action.uid)} 放到第 ${action.slot + 1} 格${swap}`;
+	const landing = landingIndex(cityOf(r).slots, action.uid, action.slot);
+	return `${nameOfUid(r, action.uid)} 放到第 ${landing + 1} 格${swap}`;
 }
 
 function sendPending(action: Pending): void {
@@ -254,6 +255,12 @@ const menuButton = button(menuGui, "武將庫 (G)", UDim2.fromOffset(120, 44), U
 menuButton.TextColor3 = GOLD_TEXT;
 menuButton.Activated.Connect(() => setOpen(!open));
 
+// Hidden during the first-minute tutorial (LocalPlayer attribute InTutorial, set by tutorialUi.client.ts); G and 鎖門 are off too.
+function inTutorial(): boolean {
+	return player.GetAttribute("InTutorial") === true;
+}
+menuButton.Visible = !inTutorial();
+
 /** The plot model whose OwnerUserId is this player, or undefined. */
 function ownPlotModel(): Model | undefined {
 	const world = Workspace.FindFirstChild("World");
@@ -280,7 +287,7 @@ gateButton.Activated.Connect(() => {
 
 function refreshGateButton(): void {
 	const model = ownPlotModel();
-	if (model === undefined) {
+	if (model === undefined || inTutorial()) {
 		gateButton.Visible = false;
 		return;
 	}
@@ -307,9 +314,13 @@ task.spawn(() => {
 		task.wait(0.25);
 	}
 });
+player.GetAttributeChangedSignal("InTutorial").Connect(() => {
+	menuButton.Visible = !inTutorial();
+	refreshGateButton();
+});
 
 UserInputService.InputBegan.Connect((input, processed) => {
-	if (processed || input.KeyCode !== TOGGLE_KEY) return;
+	if (processed || input.KeyCode !== TOGGLE_KEY || inTutorial()) return;
 	setOpen(!open);
 });
 

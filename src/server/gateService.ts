@@ -1,13 +1,16 @@
-// Server: city gate lock (城門上鎖). A lord locks their own gate for LOCK_SECONDS: a light wall fence goes around the whole
-// plot floor (all four sides), so outsiders cannot get in at all. Outsiders standing inside the plot at the moment of the
-// lock are moved out in front of the gate. The lord's characters go into a collision group that ignores the walls (one
-// pair of groups per plot), so the lord walks through. Forced-open time (FORCED_OPEN_SECONDS) has no wall. The gate sign
-// (on the lintel) counts down. The state machine is in shared/gateRules.ts; this service applies it and mirrors it to the
-// plot model attributes GateKind / GateUntil (server clock, Workspace:GetServerTimeNow) for the client button.
+// Server: city gate lock (城門上鎖). A lord locks their own gate for lockSecondsFor(city level) seconds (manual lock), and the
+// gate is locked once for AUTO_LOCK_SECONDS when the lord gets a plot. A light wall fence goes around the whole plot floor
+// (all four sides), so outsiders cannot get in at all. Outsiders standing inside the plot at the moment of the lock are moved
+// out in front of the gate. The lord's characters go into a collision group that ignores the walls (one pair of groups per
+// plot), so the lord walks through. Forced-open time (FORCED_OPEN_SECONDS) has no wall. The gate sign (on the lintel) counts
+// down. The state machine is in shared/gateRules.ts; this service applies it and mirrors it to the plot model attributes
+// GateKind / GateUntil (server clock, Workspace:GetServerTimeNow) for the client button.
 import { getCityRemotes } from "shared/cityNet";
-import { GATE_OPEN, tick, tryLock, unlock, type GateState } from "shared/gateRules";
+import { AUTO_LOCK_SECONDS } from "shared/city";
+import { GATE_OPEN, lockSecondsFor, selfTestGate, tick, tryLock, unlock, type GateState } from "shared/gateRules";
 import { PLOT_COUNT, PLOT_DEPTH, plotCFrame } from "shared/mapLayout";
 import { getPlotOf } from "./plotService";
+import { ESCORT_GROUP, PLAYER_GROUP, TUTORIAL_GHOST_GROUP } from "./collisionGroups";
 
 const Players = game.GetService("Players");
 const PhysicsService = game.GetService("PhysicsService");
@@ -16,8 +19,6 @@ const remotes = getCityRemotes();
 
 /** Seconds between gate checks (time-outs and countdown text). */
 const GATE_TICK = 0.5;
-/** Collision group of characters that are not locked out. Roblox's built-in name. */
-const DEFAULT_GROUP = "Default";
 /** Height of the light walls (studs above the plot floor). */
 const WALL_HEIGHT = 14;
 /** Thickness of the light walls. The front and back walls run past the corners by this much, so the corners close. */
@@ -48,6 +49,8 @@ interface WallPiece {
 
 /** userId -> gate record (only lords that have touched their gate). */
 const gates = new Map<number, GateRecord>();
+/** Lords whose plot was seen this session: each gets one automatic lock when the plot is handed out. */
+const plotSeen = new Set<number>();
 
 function plotName(index: number): string {
 	return `Plot${string.format("%02d", index)}`;
@@ -62,12 +65,20 @@ function lordGroup(index: number): string {
 }
 
 // One gate group and one lord group per plot. The lord group does not collide with its own gate group, and collides
-// with everything else as usual. 24 groups + Default stays under Roblox's 32-group limit.
+// with everything else as usual. The gate group collides with outsiders (PLAYER_GROUP); the lord group ignores the
+// tutorial ghosts. Escorted generals (stealService.ts) pass through every gate group, so a carried general is never stuck
+// at a wall the thief walked through. 24 groups + Default, Players, TutorialGhost, Escorted stays under Roblox's 32-group limit.
 for (let i = 1; i <= PLOT_COUNT; i++) {
 	if (!PhysicsService.IsCollisionGroupRegistered(gateGroup(i))) PhysicsService.RegisterCollisionGroup(gateGroup(i));
 	if (!PhysicsService.IsCollisionGroupRegistered(lordGroup(i))) PhysicsService.RegisterCollisionGroup(lordGroup(i));
 	PhysicsService.CollisionGroupSetCollidable(gateGroup(i), lordGroup(i), false);
+	PhysicsService.CollisionGroupSetCollidable(gateGroup(i), PLAYER_GROUP, true);
+	PhysicsService.CollisionGroupSetCollidable(gateGroup(i), ESCORT_GROUP, false);
+	PhysicsService.CollisionGroupSetCollidable(lordGroup(i), TUTORIAL_GHOST_GROUP, false);
 }
+
+/** The city level of every plot for now (the plot sign shows it as text, plotService.ts). It sets the manual lock length. */
+const CITY_LEVEL = 1;
 
 function plotModel(index: number): Model | undefined {
 	const world = Workspace.FindFirstChild("World");
@@ -206,7 +217,7 @@ function applyState(rec: GateRecord, now: number): void {
 		rec.walls.Destroy();
 		rec.walls = undefined;
 	}
-	setCharacterGroup(rec.userId, locked ? lordGroup(rec.plot) : DEFAULT_GROUP);
+	setCharacterGroup(rec.userId, locked ? lordGroup(rec.plot) : PLAYER_GROUP);
 	if (model !== undefined) {
 		model.SetAttribute("GateKind", rec.state.kind);
 		model.SetAttribute("GateUntil", rec.state.kind === "open" ? undefined : rec.state.until);
@@ -214,13 +225,13 @@ function applyState(rec: GateRecord, now: number): void {
 	updateTimer(rec.plot, rec.state, now);
 }
 
-/** Drops the lord's gate record: walls gone, character back to Default, plot shows open. */
+/** Drops the lord's gate record: walls gone, character back to Players, plot shows open. */
 function release(userId: number): void {
 	const rec = gates.get(userId);
 	if (rec === undefined) return;
 	gates.delete(userId);
 	if (rec.walls !== undefined) rec.walls.Destroy();
-	setCharacterGroup(userId, DEFAULT_GROUP);
+	setCharacterGroup(userId, PLAYER_GROUP);
 	const model = plotModel(rec.plot);
 	if (model !== undefined) {
 		model.SetAttribute("GateKind", "open");
@@ -243,6 +254,15 @@ function recordOf(userId: number): GateRecord | undefined {
 
 function step(): void {
 	const now = Workspace.GetServerTimeNow();
+	for (const player of Players.GetPlayers()) {
+		if (plotSeen.has(player.UserId)) continue;
+		const rec = recordOf(player.UserId);
+		if (rec === undefined) continue;
+		plotSeen.add(player.UserId);
+		const locked = tryLock(rec.state, now, AUTO_LOCK_SECONDS);
+		rec.state = locked.state;
+		applyState(rec, now);
+	}
 	const stale: number[] = [];
 	for (const [userId, rec] of gates) {
 		if (getPlotOf(userId) === undefined) {
@@ -265,7 +285,7 @@ remotes.LockGate.OnServerEvent.Connect((player) => {
 	const rec = recordOf(player.UserId);
 	if (rec === undefined) return;
 	const now = Workspace.GetServerTimeNow();
-	const result = tryLock(rec.state, now);
+	const result = tryLock(rec.state, now, lockSecondsFor(CITY_LEVEL));
 	if (!result.ok) return;
 	rec.state = result.state;
 	applyState(rec, now);
@@ -283,6 +303,7 @@ remotes.UnlockGate.OnServerEvent.Connect((player) => {
 
 Players.PlayerRemoving.Connect((player) => {
 	release(player.UserId);
+	plotSeen.delete(player.UserId);
 });
 
 task.spawn(() => {
@@ -291,3 +312,6 @@ task.spawn(() => {
 		step();
 	}
 });
+
+const gateFails = selfTestGate();
+print(`[gate] self-test ${gateFails.size() === 0 ? "passed" : "FAILED: " + gateFails.join(", ")}`);

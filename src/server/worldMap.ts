@@ -33,6 +33,7 @@ import {
 	type ZoneId,
 } from "shared/mapLayout";
 import { spawnBandit } from "./enemies";
+import { CITY_PROPS_GROUP } from "./collisionGroups";
 
 const Workspace = game.GetService("Workspace");
 
@@ -181,6 +182,12 @@ function buildPlot(world: Folder, index: number): void {
 	const zone = makePart(model, "GateZone", new Vector3(14, 8, 6), cf.mul(new CFrame(0, 4, -34)), COLOR.zone);
 	zone.Transparency = 0.7;
 	zone.CanCollide = false;
+
+	// Stands, gate posts and flag are city props: escorted generals walk through them (collisionGroups.ts). The floor and the
+	// gate zone keep their groups, so escorted generals still stand on the ground.
+	for (const d of model.GetDescendants()) {
+		if (d.IsA("BasePart") && d.Name !== "Floor" && d.Name !== "GateZone") d.CollisionGroup = CITY_PROPS_GROUP;
+	}
 }
 
 function buildRoad(world: Folder, index: number): void {

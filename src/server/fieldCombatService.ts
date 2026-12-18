@@ -4,8 +4,9 @@ import { attackHits, ATTACKS, COOLDOWN_SLACK, flatDir, isFinite, knockbackVeloci
 import { getFieldRemotes } from "shared/fieldNet";
 import type { LordWeapon } from "shared/net";
 import { attackFor, effectiveWeapon } from "shared/loadout";
-import { getProfile } from "./profile";
-import { clearEnemies, damageEnemy, knockEnemy, livingEnemies, spawnBandit } from "./enemies";
+import { getProfile, isHolding } from "./profile";
+import { clearEnemies, damageEnemy, knockEnemy, livingEnemies, spawnBandit, visibleTo } from "./enemies";
+import { isStunned, stealTargets, type StealHit } from "./stealService";
 
 const Players = game.GetService("Players");
 const Workspace = game.GetService("Workspace");
@@ -53,6 +54,8 @@ function validate(player: Player, aim: unknown, ready: Map<Player, number>): [Ba
 	const dir = flatDir(aim);
 	if (dir === undefined) return undefined;
 	if (!isConnected(player)) return undefined;
+	// A lord knocked down by a thief cannot attack for a moment (stealService.ts).
+	if (isStunned(player)) return undefined;
 	const root = aliveRoot(player);
 	if (root === undefined) return undefined;
 	const now = os.clock();
@@ -60,14 +63,21 @@ function validate(player: Player, aim: unknown, ready: Map<Player, number>): [Ba
 	return [root, dir];
 }
 
-function targets(): { list: Target[]; byId: Map<number, Model> } {
+/**
+ * Hit targets: living enemies (their positive ids) and the players the steal rules let this attacker hit (stealTargets:
+ * the thief of an own general, or the owner of a general carried by the attacker). Strangers are never targets.
+ */
+function targets(attacker: Player): { list: Target[]; byId: Map<number, Model>; steal: Map<number, StealHit> } {
 	const list: Target[] = [];
 	const byId = new Map<number, Model>();
 	for (const e of livingEnemies()) {
+		if (!visibleTo(e.model, attacker)) continue;
 		list.push({ id: e.id, pos: e.pos, radius: BODY_RADIUS });
 		byId.set(e.id, e.model);
 	}
-	return { list, byId };
+	const steal = stealTargets(attacker);
+	for (const t of steal.list) list.push(t);
+	return { list, byId, steal: steal.hits };
 }
 
 function hit(player: Player, model: Model, damage: number, knock: number, from: Vector3, look: Vector3): void {
@@ -91,10 +101,12 @@ remotes.Attack.OnServerEvent.Connect((player, aim) => {
 	nextAttack.set(player, os.clock() + def.cooldown);
 	const origin = root.Position;
 	if (def.shape === "arc") {
-		const t = targets();
+		const t = targets(player);
 		for (const id of attackHits(weapon, origin, dir, t.list)) {
 			const m = t.byId.get(id);
 			if (m !== undefined) hit(player, m, def.damage, def.knockback, origin, dir);
+			const steal = t.steal.get(id);
+			if (steal !== undefined) steal(origin, dir, def.knockback);
 		}
 	} else {
 		shots.push({ owner: player, pos: origin, dir, travelled: 0 });
@@ -105,14 +117,21 @@ remotes.Attack.OnServerEvent.Connect((player, aim) => {
 remotes.Ultimate.OnServerEvent.Connect((player, aim) => {
 	const v = validate(player, aim, nextUltimate);
 	if (v === undefined) return;
+	// A thief carrying a general cannot use an ultimate (stealService.ts).
+	if (isHolding(player.UserId)) return;
 	const [root, dir] = v;
 	const weapon = weaponOf(player);
 	const def = ULTIMATES[weapon];
 	nextUltimate.set(player, os.clock() + def.cooldown);
 	const origin = root.Position;
-	const t = targets();
+	const t = targets(player);
 	// Who is hit is decided now (server positions); the damage lands when the effect reaches each target.
 	for (const id of ultimateHits(weapon, origin, dir, t.list)) {
+		const steal = t.steal.get(id);
+		if (steal !== undefined) {
+			steal(origin, dir, def.knockback);
+			continue;
+		}
 		const m = t.byId.get(id);
 		const root = m?.FindFirstChild("HumanoidRootPart");
 		if (m === undefined || root === undefined || !root.IsA("BasePart")) continue;
@@ -133,13 +152,24 @@ RunService.Heartbeat.Connect((dt) => {
 		const to = s.pos.add(s.dir.mul(step));
 		let done = s.travelled + step >= def.range;
 		for (const e of livingEnemies()) {
+			if (!visibleTo(e.model, s.owner)) continue;
 			if (segmentHits(s.pos, to, def.width, { id: e.id, pos: e.pos, radius: BODY_RADIUS })) {
 				hit(s.owner, e.model, def.damage, def.knockback, s.pos, s.dir);
 				done = true;
 				break;
 			}
 		}
-		s.pos = to;
+		if (!done) {
+			const steal = stealTargets(s.owner);
+			for (const t of steal.list) {
+				if (segmentHits(s.pos, to, def.width, t)) {
+					const hitSteal = steal.hits.get(t.id);
+					if (hitSteal !== undefined) hitSteal(s.pos, s.dir, def.knockback);
+					done = true;
+					break;
+				}
+			}
+		}
 		s.travelled += step;
 		if (done) shots.remove(i);
 	}
