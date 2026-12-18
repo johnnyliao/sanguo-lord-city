@@ -5,6 +5,7 @@ import "./fieldCombatService";
 import "./worldMap";
 import "./plotService";
 import "./displayService";
+import "./gateService";
 import "./tutorial";
 
 print("[lord-city] server ready");

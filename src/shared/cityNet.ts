@@ -20,9 +20,11 @@ export interface CityRemotes {
 	RequestRoster: RemoteEvent; // client -> server: ()
 	Roster: RemoteEvent; // server -> client: (roster: CityRoster)
 	OfflineIncome: RemoteEvent; // server -> client: (gold: number, seconds: number) income earned while the player was away
+	LockGate: RemoteEvent; // client -> server: () lock the lord's own gate (gateService checks everything)
+	UnlockGate: RemoteEvent; // client -> server: () unlock the lord's own gate
 }
 
-const NAMES = ["Assign", "Recall", "RequestRoster", "Roster", "OfflineIncome"] as const;
+const NAMES = ["Assign", "Recall", "RequestRoster", "Roster", "OfflineIncome", "LockGate", "UnlockGate"] as const;
 
 export function getCityRemotes(): CityRemotes {
 	const server = RunService.IsServer();
@@ -50,5 +52,7 @@ export function getCityRemotes(): CityRemotes {
 		RequestRoster: get("RequestRoster"),
 		Roster: get("Roster"),
 		OfflineIncome: get("OfflineIncome"),
+		LockGate: get("LockGate"),
+		UnlockGate: get("UnlockGate"),
 	};
 }

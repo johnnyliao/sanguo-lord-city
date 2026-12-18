@@ -62,6 +62,9 @@ export const OFFLINE_CAP_SEC = 8 * 3600;
 export const SETTLE_INTERVAL_SEC = 30;
 /** Gold paid once for finishing the tutorial (recruit, then back to the city). */
 export const TUTORIAL_GOLD = 150;
+/** City gate: the lord locks their own gate for LOCK_SECONDS, then it is forced open for FORCED_OPEN_SECONDS (no new lock). */
+export const LOCK_SECONDS = 60;
+export const FORCED_OPEN_SECONDS = 15;
 export const MAX_GENERALS = 30;
 export const MAX_REVENGE = 5;
 export const MAX_RAIDS = 10;

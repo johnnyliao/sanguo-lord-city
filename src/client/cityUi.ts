@@ -10,6 +10,7 @@ import { BLACK, button, frame, GREY, text } from "./ui";
 
 const Players = game.GetService("Players");
 const UserInputService = game.GetService("UserInputService");
+const Workspace = game.GetService("Workspace");
 
 /** Panel size in pixels; the slot cards and the stock box are laid out inside it. */
 const PANEL_SIZE = UDim2.fromOffset(600, 400);
@@ -252,6 +253,60 @@ menuGui.Parent = player.WaitForChild("PlayerGui");
 const menuButton = button(menuGui, "武將庫 (G)", UDim2.fromOffset(120, 44), UDim2.fromOffset(144, 16), BUTTON);
 menuButton.TextColor3 = GOLD_TEXT;
 menuButton.Activated.Connect(() => setOpen(!open));
+
+/** The plot model whose OwnerUserId is this player, or undefined. */
+function ownPlotModel(): Model | undefined {
+	const world = Workspace.FindFirstChild("World");
+	if (world === undefined) return undefined;
+	for (const child of world.GetChildren()) {
+		if (child.IsA("Model") && child.GetAttribute("OwnerUserId") === player.UserId) return child;
+	}
+	return undefined;
+}
+
+// 鎖門 button (lord only): lock when open, 解鎖 while locked, a dim countdown while forced open. The state is read from
+// the plot model attributes GateKind / GateUntil (server clock) that gateService writes; the server checks every press.
+const gateButton = button(menuGui, "鎖門", UDim2.fromOffset(120, 44), UDim2.fromOffset(144, 66), CONFIRM);
+gateButton.TextColor3 = GOLD_TEXT;
+gateButton.Visible = false;
+gateButton.Activated.Connect(() => {
+	const model = ownPlotModel();
+	if (model === undefined) return;
+	const kind = model.GetAttribute("GateKind");
+	// GateKind is unset until the gate first changes, so anything but locked / forcedOpen counts as open.
+	if (kind === "locked") remotes.UnlockGate.FireServer();
+	else if (kind !== "forcedOpen") remotes.LockGate.FireServer();
+});
+
+function refreshGateButton(): void {
+	const model = ownPlotModel();
+	if (model === undefined) {
+		gateButton.Visible = false;
+		return;
+	}
+	gateButton.Visible = true;
+	const kind = model.GetAttribute("GateKind");
+	const rawUntil = model.GetAttribute("GateUntil");
+	const endsAt = typeIs(rawUntil, "number") ? rawUntil : 0;
+	const left = math.max(0, math.ceil(endsAt - Workspace.GetServerTimeNow()));
+	if (kind === "locked") {
+		gateButton.Text = `解鎖 ${left}`;
+		gateButton.BackgroundColor3 = CANCEL;
+	} else if (kind === "forcedOpen") {
+		gateButton.Text = `${left} 秒後可再鎖`;
+		gateButton.BackgroundColor3 = GREY;
+	} else {
+		gateButton.Text = "鎖門";
+		gateButton.BackgroundColor3 = CONFIRM;
+	}
+}
+
+task.spawn(() => {
+	while (true) {
+		refreshGateButton();
+		task.wait(0.25);
+	}
+});
 
 UserInputService.InputBegan.Connect((input, processed) => {
 	if (processed || input.KeyCode !== TOGGLE_KEY) return;
