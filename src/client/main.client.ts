@@ -30,6 +30,11 @@ button.Text = "試衣間 (P)";
 button.TextScaled = true;
 button.BackgroundColor3 = Color3.fromRGB(40, 40, 48);
 button.TextColor3 = Color3.fromRGB(255, 214, 120);
+if (UserInputService.TouchEnabled) {
+	button.Text = "試衣間";
+	button.Size = UDim2.fromOffset(84, 44);
+	button.Position = UDim2.fromOffset(8, 6);
+}
 button.Parent = gui;
 gui.Parent = playerGui;
 button.Activated.Connect(togglePreview);

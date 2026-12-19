@@ -96,6 +96,43 @@ function roundButton(name: string, label: string, size: number, pos: UDim2, colo
 
 const attackButton = roundButton("AttackButton", "攻擊", 84, new UDim2(1, -70, 1, -90), Color3.fromRGB(150, 50, 40));
 const ultButton = roundButton("UltimateButton", "必殺", 66, new UDim2(1, -160, 1, -60), Color3.fromRGB(40, 70, 130));
+// Keep the lower right free for Jump. Follow the actual touch control when available.
+if (game.GetService("UserInputService").TouchEnabled) {
+	const root = player.WaitForChild("PlayerGui") as PlayerGui;
+	let jump: GuiObject | undefined;
+	let listeners: RBXScriptConnection[] = [];
+	function layout(): void {
+		const size = gui.AbsoluteSize;
+		const diameter = math.clamp(math.floor(size.Y * 0.22), 56, 76);
+		const side = diameter - 8;
+		const edge = jump && jump.Visible ? gui.AbsolutePosition.X + size.X - jump.AbsolutePosition.X : 128;
+		const x = math.max(112, edge) + 10 + diameter / 2;
+		attackButton.Size = UDim2.fromOffset(diameter, diameter);
+		ultButton.Size = UDim2.fromOffset(side, side);
+		attackButton.Position = new UDim2(1, -x, 1, -diameter / 2 - 14);
+		ultButton.Position = new UDim2(1, -x, 1, -diameter - side / 2 - 24);
+	}
+	function bindJump(): void {
+		for (const connection of listeners) connection.Disconnect();
+		listeners = [];
+		const candidate = root.FindFirstChild("TouchGui")?.FindFirstChild("JumpButton", true);
+		jump = candidate?.IsA("GuiObject") ? candidate : undefined;
+		if (jump) {
+			listeners.push(jump.GetPropertyChangedSignal("AbsolutePosition").Connect(layout));
+			listeners.push(jump.GetPropertyChangedSignal("Visible").Connect(layout));
+		}
+		layout();
+	}
+	root.DescendantAdded.Connect((child) => {
+		if (child.Name === "JumpButton") task.defer(bindJump);
+	});
+	root.DescendantRemoving.Connect((child) => {
+		if (child === jump) task.defer(bindJump);
+	});
+	gui.GetPropertyChangedSignal("AbsoluteSize").Connect(layout);
+	bindJump();
+}
+
 
 // Cooldown ring: two clipped half-rings whose stroke gradient is rotated by the progress (0 = just cast, 1 = ready).
 const RING_STEP = new NumberSequence([
@@ -194,10 +231,14 @@ ultAction.Pressed.Connect(doUltimate);
 
 // The fitting room owns the mouse while it is open.
 const syncContext = (): void => {
-	context.Enabled = Workspace.GetAttribute("LookPreviewActive") !== true && player.GetAttribute("FieldInputLocked") !== true;
-	gui.Enabled = player.GetAttribute("FieldInputLocked") !== true;
+	context.Enabled =
+		Workspace.GetAttribute("LookPreviewActive") !== true &&
+		player.GetAttribute("FieldInputLocked") !== true &&
+		player.GetAttribute("RosterOpen") !== true;
+	gui.Enabled = context.Enabled;
 	if (!context.Enabled) attackHeld = false;
 };
+player.GetAttributeChangedSignal("RosterOpen").Connect(syncContext);
 player.GetAttributeChangedSignal("FieldInputLocked").Connect(syncContext);
 Workspace.GetAttributeChangedSignal("LookPreviewActive").Connect(syncContext);
 syncContext();
