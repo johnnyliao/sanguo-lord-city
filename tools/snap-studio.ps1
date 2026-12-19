@@ -1,7 +1,7 @@
 ﻿param(
     [string]$OutDir = (Join-Path $PSScriptRoot '..\scratch-shots'),
     [string]$Name,
-    [switch]$Front
+    [switch]$WindowOnly, [switch]$Front
 )
 
 $ErrorActionPreference = 'Stop'
@@ -109,7 +109,7 @@ if (-not (Test-Path -LiteralPath $OutDir)) {
 }
 $outPath = Join-Path $OutDir ($Name + '.png')
 
-if ($usePrint) {
+if ($WindowOnly -or $usePrint) {
     # PrintWindow renders the whole window (GetWindowRect, including the invisible resize border); crop to the DWM bounds.
     $outer = New-Object NativeRect
     [void][NativeWin]::GetWindowRect($hwnd, [ref]$outer)
