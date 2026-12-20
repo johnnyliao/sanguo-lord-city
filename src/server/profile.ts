@@ -1,4 +1,5 @@
 // Server-side save data for player profiles. DataStore with in-memory fallback (Studio / unpublished place).
+import { sanitizeArmory } from "shared/armory";
 import { defaultProfile, getProfileRemotes, parseLordWeapon, PROFILE_VERSION, type Country, type Profile } from "shared/profileTypes";
 import { isSpecialId, isWeaponId, parseLordClass, settleLoadout } from "shared/loadout";
 import { RAW_CHARACTERS } from "shared/combat/data";
@@ -87,6 +88,7 @@ function copyOutfitQuest(quest: OutfitsSave["quest"]): OutfitsSave["quest"] {
 function copyProfile(p: Profile): Profile {
 	return {
 		...p,
+		armory: { ...p.armory, owned: [...p.armory.owned] },
 		recruited: [...p.recruited],
 		cleared: [...p.cleared],
 		owned: { weapons: [...p.owned.weapons], specials: [...p.owned.specials] },
@@ -300,6 +302,7 @@ function sanitizeProfile(raw: unknown): Profile {
 		lordWeapon: parseLordWeapon(r.lordWeapon),
 		cosmetics: sanitizeCosmetics(r.cosmetics),
 		outfits: sanitizeOutfits(r.outfits),
+		armory: sanitizeArmory(r.armory),
 		gear: sanitizeGear(r.gear),
 		generals,
 		city: sanitizeCity(r.city, generals),
@@ -682,6 +685,16 @@ export function isHolding(userId: number): boolean {
 
 /** Online play time: when each player's playSeconds was last settled (os.time). No entry yet = the first settle of the session. */
 const playMark = new Map<Player, number>();
+
+function elapsedPlaySeconds(mark: number | undefined, now: number): number {
+	return mark === undefined ? 0 : math.max(0, now - mark);
+}
+
+/** Read without settling city income or advancing the session mark. */
+export function currentPlaySeconds(player: Player): number {
+	return (cache.get(player)?.playSeconds ?? 0) + elapsedPlaySeconds(playMark.get(player), os.time());
+}
+
 /** Gold a city earned while the player was offline, kept until the client asks for the roster (see takeOfflineIncome). */
 const offlineGain = new Map<Player, { gold: number; seconds: number }>();
 
@@ -713,7 +726,7 @@ export function settleIncome(player: Player): { gold: number; seconds: number } 
 		}
 		p.city = { slots };
 		p.coins += gold;
-		if (mark !== undefined) p.playSeconds += math.max(0, now - mark);
+		p.playSeconds += elapsedPlaySeconds(mark, now);
 	});
 	return { gold, seconds };
 }
@@ -769,6 +782,11 @@ export function loadProfile(player: Player): Profile {
 /** Cached profile, or undefined if not loaded yet. */
 export function getProfile(player: Player): Profile | undefined {
 	return cache.get(player);
+}
+
+/** Do not sell items when a failed load or lost lock has made the profile read-only. */
+export function canShop(player: Player): boolean {
+	return cache.has(player) && !readOnly.has(player);
 }
 
 /** Mutates the cached profile, marks it dirty and notifies the client. Loads first if needed (yields). */
@@ -970,6 +988,9 @@ export function selfTestMigrate(): string[] {
 		bp.city.slots[1].uid === "g2" && bp.city.slots[1].remainder === 0 && bp.city.slots[2].uid === "g3",
 		"clean-up: ghost and repeated uids dropped, a remainder of 120 or more reset to 0, at most 3 slots",
 	);
+	expect(bp.playSeconds + elapsedPlaySeconds(undefined, 9000) === 42, "rejoin: no offline time");
+	expect(bp.playSeconds + elapsedPlaySeconds(9000, 9557) === 599, "rejoin: saved time plus session");
+	expect(elapsedPlaySeconds(9000, 8999) === 0, "play time: clock moved back");
 	expect(bp.playSeconds === 42, "clean-up: playSeconds kept");
 	expect(same(b1, migrateV4toV5(b1, now)), "migrate: a version 5 save gives the same result when migrated again");
 

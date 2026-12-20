@@ -80,6 +80,7 @@ export const LOCK_MAX_SECONDS = 250;
 export const AUTO_LOCK_SECONDS = 30;
 export const FORCED_OPEN_SECONDS = 15;
 /** Stealing (偷竊): hold time to pick a general up, and the thief's speed factor while carrying. */
+export const NEW_PLAYER_PROTECTION_SECONDS = 10 * 60;
 export const STEAL_HOLD_SECONDS = 1.5;
 export const CARRY_SPEED_MULT = 0.65;
 /** The owner's hits that free a carried general (one swing, ultimate or shot counts once). */

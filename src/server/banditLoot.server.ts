@@ -1,11 +1,13 @@
 // Camp bandit loot: a 黃巾賊 defeated by a player pays BANDIT_GOLD (a 黃巾精英賊 ELITE_GOLD) to that player and shows a "+N 金"
 // popup only to them. Wild generals (EnemyKind "general") pay nothing: the killer recruits them instead (wildGenerals.ts).
 // Tutorial bandits (TutorialOwner attribute) pay nothing: the tutorial already grants TUTORIAL_GOLD.
+import { getTutorialRemotes } from "shared/tutorialNet";
 import { BANDIT_GOLD, ELITE_GOLD } from "shared/city";
 import { EnemyDefeated } from "./enemies";
 import { pushRoster } from "./displayService";
 import { getProfile, updateProfile } from "./profile";
 
+const guide = getTutorialRemotes().Guide;
 const Workspace = game.GetService("Workspace");
 const TweenService = game.GetService("TweenService");
 
@@ -71,4 +73,5 @@ EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
 	});
 	pushRoster(killer);
 	showGoldPopup(killer, model, gold);
+	guide.FireClient(killer, "gold", gold);
 });

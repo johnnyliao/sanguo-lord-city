@@ -145,7 +145,7 @@ const templates = new Map<string, Sound>();
 const lastPlayed = new Map<string, number>();
 let folder: Folder | undefined;
 
-function template(key: string): Sound | undefined {
+export function soundTemplate(key: string): Sound | undefined {
 	const c = CUES[key];
 	if (c === undefined) return undefined;
 	let s = templates.get(key);
@@ -167,12 +167,12 @@ function template(key: string): Sound | undefined {
 
 /** Creates the Sound templates up front so the assets start loading before the first event. */
 export function preload(): void {
-	for (const [key] of pairs(CUES)) template(key as string);
+	for (const [key] of pairs(CUES)) soundTemplate(key as string);
 }
 
 export function play(key: string): void {
 	const c = CUES[key];
-	const t = template(key);
+	const t = soundTemplate(key);
 	if (c === undefined || t === undefined) return;
 	const now = os.clock();
 	const last = lastPlayed.get(key);

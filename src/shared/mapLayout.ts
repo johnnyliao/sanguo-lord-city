@@ -125,3 +125,49 @@ export function routeSeconds(): RouteSeconds {
 		campToNearestPlotEdge: (nearest - PLOT_DEPTH / 2) / RUN_SPEED,
 	};
 }
+
+// ---------- teleport pads (傳送陣) ----------
+/** Market pad: on the ring at MARKET_PAD_DEG, between roads 00 and 30 and outside the tower platform (40 studs square). */
+export const MARKET_PAD_DEG = 15;
+export const MARKET_PAD_RADIUS = 40;
+/** Market pad diameter in studs (the glow disc). */
+export const MARKET_PAD_SIZE = 14;
+/** Field pad: on each zone's centre angle, between the landmark (LANDMARK_RADIUS) and the boss camp (BOSS_RADIUS). */
+export const FIELD_PAD_RADIUS = 335;
+/** Field pad diameter in studs (the glow disc). */
+export const FIELD_PAD_SIZE = 8;
+/** Destination spots: BOSS_SPOT_DISTANCE studs from a boss camp centre (map-centre side), CAMP_SPOT_OFFSET studs outside a bandit camp centre, PLOT_SPOT_INSET studs inside a plot gate. */
+export const BOSS_SPOT_DISTANCE = 20;
+export const CAMP_SPOT_OFFSET = 24;
+export const PLOT_SPOT_INSET = 8;
+/** Arrival height of a teleported character above GROUND_Y (studs, the character's pivot). */
+export const TELEPORT_LIFT = 3;
+
+/** Index of a zone in WILD_ZONES. */
+export function zoneIndexOf(id: ZoneId): number {
+	for (let i = 0; i < WILD_ZONES.size(); i++) {
+		if (WILD_ZONES[i].id === id) return i;
+	}
+	error(`unknown zone ${id}`);
+}
+
+/** Centre of the market pad, standing on GROUND_Y. */
+export function marketPadPosition(): Vector3 {
+	return polarAt(MARKET_PAD_RADIUS, MARKET_PAD_DEG);
+}
+
+/** Centre of a zone's field pad, standing on GROUND_Y. */
+export function fieldPadPosition(id: ZoneId): Vector3 {
+	return polarAt(FIELD_PAD_RADIUS, zoneCenterDeg(id));
+}
+
+/** Centre angle (degrees) of a zone's first bandit camp: the one 黃巾營地 teleports to. */
+export function zoneFirstCampDeg(id: ZoneId): number {
+	const zone = WILD_ZONES[zoneIndexOf(id)];
+	return zone.startDeg + (zone.endDeg - zone.startDeg) / 3;
+}
+
+/** Index in campPositions() of a zone's first bandit camp (two camps per zone, in zone order). */
+export function zoneFirstCampIndex(id: ZoneId): number {
+	return zoneIndexOf(id) * 2;
+}

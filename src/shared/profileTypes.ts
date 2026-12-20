@@ -31,6 +31,7 @@ export interface Loadout {
 }
 
 export interface Profile {
+	armory: import("shared/armory").ArmorySave;
 	version: number;
 	country?: Country;
 	starter?: string;
@@ -79,6 +80,7 @@ export function parseLordWeapon(v: unknown): LordWeapon | undefined {
 export function defaultProfile(): Profile {
 	return {
 		version: PROFILE_VERSION,
+		armory: { owned: [] },
 		lordLevel: 1,
 		lordXp: 0,
 		coins: 0,

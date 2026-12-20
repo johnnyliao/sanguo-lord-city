@@ -8,5 +8,7 @@ import "./displayService";
 import "./gateService";
 import "./tutorial";
 import "./wildGenerals";
+import "./teleportService";
+import "./armoryService";
 
 print("[lord-city] server ready");

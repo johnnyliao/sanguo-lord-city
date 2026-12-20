@@ -8,13 +8,14 @@ export const FIELD_NET_FOLDER = "FieldNet";
 export type FieldFxKind = "attack" | "ultimate";
 
 export interface FieldRemotes {
+	Hit: RemoteEvent; // server -> attacker (target, actual damage, impact position, arm id at launch)
 	Attack: RemoteEvent; // client -> server: (aimDir: Vector3)
 	Ultimate: RemoteEvent; // client -> server: (aimDir: Vector3)
 	Fx: RemoteEvent; // server -> client: (userId: number, kind: FieldFxKind, weapon: LordWeapon, origin: Vector3, aimDir: Vector3)
-	Weapon: RemoteEvent; // server -> client: (weapon: LordWeapon) the weapon the server will use for this player
+	Weapon: RemoteEvent; // server -> client: (weapon: LordWeapon, id: string) the weapon the server will use for this player
 }
 
-const NAMES = ["Attack", "Ultimate", "Fx", "Weapon"] as const;
+const NAMES = ["Hit", "Attack", "Ultimate", "Fx", "Weapon"] as const;
 
 export function getFieldRemotes(): FieldRemotes {
 	if (RunService.IsServer()) {
@@ -32,6 +33,7 @@ export function getFieldRemotes(): FieldRemotes {
 			}
 		}
 		return {
+			Hit: folder.FindFirstChild("Hit") as RemoteEvent,
 			Attack: folder.FindFirstChild("Attack") as RemoteEvent,
 			Ultimate: folder.FindFirstChild("Ultimate") as RemoteEvent,
 			Fx: folder.FindFirstChild("Fx") as RemoteEvent,
@@ -40,6 +42,7 @@ export function getFieldRemotes(): FieldRemotes {
 	}
 	const folder = ReplicatedStorage.WaitForChild(FIELD_NET_FOLDER) as Folder;
 	return {
+		Hit: folder.WaitForChild("Hit") as RemoteEvent,
 		Attack: folder.WaitForChild("Attack") as RemoteEvent,
 		Ultimate: folder.WaitForChild("Ultimate") as RemoteEvent,
 		Fx: folder.WaitForChild("Fx") as RemoteEvent,

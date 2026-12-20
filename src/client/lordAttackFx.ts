@@ -8,6 +8,8 @@ import {
 	LORD_SWORD_SECOND_DELAY,
 } from "shared/combat/constants";
 import { TICK_RATE, type LordWeapon } from "shared/net";
+import { createArmoryStrike } from "./armoryStrike";
+import { armById } from "shared/armory";
 import { getTimeScale } from "./fx";
 import type { PreviewAttackClock } from "./avatars";
 
@@ -34,6 +36,8 @@ for (let i = 0; i <= 8; i++) {
 
 export function createLordAttackFx(model: Model, kind: LordWeapon, clock?: PreviewAttackClock) {
 	const root = model.FindFirstChild("HumanoidRootPart");
+	const item = armById(model.GetAttribute("FieldWeapon"));
+	if (root?.IsA("BasePart") && item?.kind === kind && kind !== "fan") return createArmoryStrike(root, item, clock);
 	const strokes: { from: Attachment; to: Attachment; beam: Beam }[] = [];
 	let conn: RBXScriptConnection | undefined;
 	let destroyed = false;
@@ -69,7 +73,10 @@ export function createLordAttackFx(model: Model, kind: LordWeapon, clock?: Previ
 			beam.LightInfluence = 0;
 			beam.LightEmission = 0.65;
 			beam.Segments = spear ? 5 : 14;
-			beam.Color = new ColorSequence(tint[kind], Color3.fromRGB(248, 255, 244));
+			const red = model.GetAttribute("FieldWeapon") === kind + "_4";
+			const element = kind === "spear" ? Color3.fromHex("BE80FF") : Color3.fromHex("FF571D");
+			beam.Color = new ColorSequence(red ? element : tint[kind], Color3.fromRGB(248, 255, 244));
+
 			beam.Parent = from;
 			strokes.push({ from, to, beam });
 		}
@@ -94,6 +101,7 @@ export function createLordAttackFx(model: Model, kind: LordWeapon, clock?: Previ
 				const travel = t * (2 - t);
 				const side = i - 1;
 				let width: number;
+
 				if (spear) {
 					// Three converging streaks, with a shorter pair flanking the leading one. Gale-style thrust: the drive
 					// goes through the hit window (ticks 5..10) with an accelerating push, then holds and draws back.

@@ -1,6 +1,7 @@
 // Server side of the field combat: validates Attack / Ultimate requests, computes hits from server positions, applies damage and knockback.
 // The client only sends an aim direction; it never claims a hit. Plain server validation (no Server Authority).
 import { attackHits, ATTACKS, COOLDOWN_SLACK, flatDir, isFinite, knockbackVelocity, segmentHits, BODY_RADIUS, ULTIMATES, ultimateDelay, ultimateHits, type Target } from "shared/fieldCombat";
+import { armById, armDamage } from "shared/armory";
 import { getFieldRemotes } from "shared/fieldNet";
 import type { LordWeapon } from "shared/net";
 import { attackFor, effectiveWeapon } from "shared/loadout";
@@ -17,6 +18,8 @@ const nextAttack = new Map<Player, number>();
 const nextUltimate = new Map<Player, number>();
 
 interface Shot {
+	armId?: string;
+	damage: number;
 	owner: Player;
 	pos: Vector3;
 	dir: Vector3;
@@ -36,7 +39,12 @@ export function weaponOf(player: Player): LordWeapon {
 	}
 	const p = getProfile(player);
 	if (p === undefined || p.lordClass === undefined) return "sword";
-	return attackFor(effectiveWeapon(p.lordClass, p.loadout.weapon), p.lordClass);
+	return armById(p.armory.equipped)?.kind ?? attackFor(effectiveWeapon(p.lordClass, p.loadout.weapon), p.lordClass);
+}
+
+function activeArm(player: Player, kind: LordWeapon) {
+	const item = armById(getProfile(player)?.armory.equipped);
+	return item?.kind === kind ? item : undefined;
 }
 
 function aliveRoot(player: Player): BasePart | undefined {
@@ -80,9 +88,15 @@ function targets(attacker: Player): { list: Target[]; byId: Map<number, Model>; 
 	return { list, byId, steal: steal.hits };
 }
 
-function hit(player: Player, model: Model, damage: number, knock: number, from: Vector3, look: Vector3): void {
+function hit(player: Player, model: Model, damage: number, knock: number, from: Vector3, look: Vector3, armId?: string): void {
 	const root = model.FindFirstChild("HumanoidRootPart") as BasePart | undefined;
+	const hum = model.FindFirstChildOfClass("Humanoid");
+	const before = hum?.Health ?? 0;
+	const position = root?.Position;
 	damageEnemy(model, damage, player);
+	if (hum && position && before > hum.Health && player.Parent === Players) {
+		remotes.Hit.FireClient(player, model, before - hum.Health, position, armId);
+	}
 	if (root !== undefined) knockEnemy(model, knockbackVelocity(from, root.Position, look, knock));
 }
 
@@ -98,18 +112,20 @@ remotes.Attack.OnServerEvent.Connect((player, aim) => {
 	const [root, dir] = v;
 	const weapon = weaponOf(player);
 	const def = ATTACKS[weapon];
+	const item = activeArm(player, weapon);
+	const damage = armDamage(def.damage, item);
 	nextAttack.set(player, os.clock() + def.cooldown);
 	const origin = root.Position;
 	if (def.shape === "arc") {
 		const t = targets(player);
 		for (const id of attackHits(weapon, origin, dir, t.list)) {
 			const m = t.byId.get(id);
-			if (m !== undefined) hit(player, m, def.damage, def.knockback, origin, dir);
+			if (m !== undefined) hit(player, m, damage, def.knockback, origin, dir, item?.id);
 			const steal = t.steal.get(id);
 			if (steal !== undefined) steal(origin, dir, def.knockback);
 		}
 	} else {
-		shots.push({ owner: player, pos: origin, dir, travelled: 0 });
+		shots.push({ armId: item?.id, damage, owner: player, pos: origin, dir, travelled: 0 });
 	}
 	broadcast(player, "attack", weapon, origin, dir);
 });
@@ -122,6 +138,8 @@ remotes.Ultimate.OnServerEvent.Connect((player, aim) => {
 	const [root, dir] = v;
 	const weapon = weaponOf(player);
 	const def = ULTIMATES[weapon];
+	const item = activeArm(player, weapon);
+	const damage = armDamage(def.damage, item);
 	nextUltimate.set(player, os.clock() + def.cooldown);
 	const origin = root.Position;
 	const t = targets(player);
@@ -137,7 +155,7 @@ remotes.Ultimate.OnServerEvent.Connect((player, aim) => {
 		if (m === undefined || root === undefined || !root.IsA("BasePart")) continue;
 		task.delay(ultimateDelay(weapon, origin, dir, root.Position), () => {
 			const hum = m.FindFirstChildOfClass("Humanoid");
-			if (m.Parent !== undefined && hum !== undefined && hum.Health > 0) hit(player, m, def.damage, def.knockback, origin, dir);
+			if (m.Parent !== undefined && hum !== undefined && hum.Health > 0) hit(player, m, damage, def.knockback, origin, dir, item?.id);
 		});
 	}
 	broadcast(player, "ultimate", weapon, origin, dir);
@@ -154,7 +172,7 @@ RunService.Heartbeat.Connect((dt) => {
 		for (const e of livingEnemies()) {
 			if (!visibleTo(e.model, s.owner)) continue;
 			if (segmentHits(s.pos, to, def.width, { id: e.id, pos: e.pos, radius: BODY_RADIUS })) {
-				hit(s.owner, e.model, def.damage, def.knockback, s.pos, s.dir);
+				hit(s.owner, e.model, s.damage, def.knockback, s.pos, s.dir, s.armId);
 				done = true;
 				break;
 			}
@@ -170,6 +188,7 @@ RunService.Heartbeat.Connect((dt) => {
 				}
 			}
 		}
+		s.pos = to;
 		s.travelled += step;
 		if (done) shots.remove(i);
 	}
@@ -177,14 +196,18 @@ RunService.Heartbeat.Connect((dt) => {
 
 // Tell each client which weapon the server uses (for its local visuals and cooldown ring).
 export function sendWeapon(player: Player): void {
-	remotes.Weapon.FireClient(player, weaponOf(player));
+	if (player.Parent !== Players) return;
+	const kind = weaponOf(player);
+	const id = activeArm(player, kind)?.id ?? kind;
+	player.SetAttribute("FieldArm", id);
+	remotes.Weapon.FireClient(player, kind, id);
 }
 Players.PlayerAdded.Connect((p) => {
 	task.spawn(() => {
 		while (!isConnected(p) && p.Parent === Players) task.wait(0.2);
 		p.GetAttributeChangedSignal("DebugFieldWeapon").Connect(() => sendWeapon(p));
 		p.CharacterAdded.Connect(() => task.delay(1, () => sendWeapon(p)));
-		task.wait(2);
+		while (!getProfile(p) && p.Parent === Players) task.wait(0.2);
 		sendWeapon(p);
 	});
 });

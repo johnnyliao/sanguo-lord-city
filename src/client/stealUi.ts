@@ -42,7 +42,7 @@ gui.ResetOnSpawn = false;
 gui.DisplayOrder = 27;
 gui.Parent = player.WaitForChild("PlayerGui");
 
-const notice = text(gui, "", UDim2.fromOffset(440, 40), UDim2.fromScale(0.5, 0.2), new Vector2(0.5, 0));
+const notice = text(gui, "", new UDim2(0.7, 0, 0, 34), new UDim2(0.5, 0, 0, 116), new Vector2(0.5, 0));
 notice.BackgroundColor3 = PANEL_COLOR;
 notice.BackgroundTransparency = 0.2;
 notice.Visible = false;
@@ -101,6 +101,8 @@ function targetOf(): Vector3 | undefined {
 	if (folder === undefined) return undefined;
 	for (const m of folder.GetChildren()) {
 		if (!m.IsA("Model") || m.GetAttribute("GeneralUid") !== track) continue;
+		const holder = m.GetAttribute("EscortHolderUserId");
+		if (player.GetAttribute("TrackedHolder") !== holder) player.SetAttribute("TrackedHolder", holder);
 		const root = m.FindFirstChild("HumanoidRootPart");
 		if (root !== undefined && root.IsA("BasePart")) return root.Position;
 	}
@@ -109,6 +111,7 @@ function targetOf(): Vector3 | undefined {
 
 RunService.RenderStepped.Connect(() => {
 	const target = targetOf();
+	if ((!target || track === "gate") && player.GetAttribute("TrackedHolder") !== undefined) player.SetAttribute("TrackedHolder", undefined);
 	const cam = Workspace.CurrentCamera;
 	if (target === undefined || cam === undefined) {
 		arrow.Visible = false;

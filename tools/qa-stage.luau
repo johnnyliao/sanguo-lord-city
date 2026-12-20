@@ -17,7 +17,7 @@ local f=Instance.new("Folder")
 f.Name="QA_DemonV5"
 local stage=Instance.new('Model',f) stage.ModelStreamingMode=Enum.ModelStreamingMode.Persistent local ground=Instance.new("Part",stage) ground.Anchored=true ground.Size=Vector3.new(160,1,100) ground.Position=Vector3.new(0,219.5,0) ground.Color=Color3.fromRGB(92,101,116) ground.Material=Enum.Material.Slate
 local m=build(char,Color3.new(.5,.5,.5))
-m:ScaleTo(def.scale)
+require(game.ReplicatedStorage.TS.mutationVisual).scaleDisplay(m,id)
 m.Name="M5"
 m.ModelStreamingMode=Enum.ModelStreamingMode.Persistent
 m:SetAttribute("CharId",char)

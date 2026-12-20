@@ -1,0 +1,88 @@
+import { ARMORY_RANGE, POTION, armById, useArm } from "shared/armory";
+import { canShop, getProfile, isHolding, updateProfile } from "./profile";
+import { sendWeapon } from "./fieldCombatService";
+import { isStunned } from "./stealService";
+
+export function openInventoryService(shop: Model, origin: CFrame) {
+	shop.Name = "ItemShop";
+	const target = CFrame.lookAt(new Vector3(15, 0.8, 53), new Vector3(0, 0.8, 45));
+	for (const part of shop.GetChildren()) {
+		if (!part.IsA("BasePart")) continue;
+		part.CFrame = target.mul(origin.ToObjectSpace(part.CFrame));
+		if (part.Name === "Blade" || part.Name === "Hilt") part.Destroy();
+		if (part.Name === "Wall" || part.Name === "Counter") part.Color = Color3.fromHex("185451");
+	}
+	shop.FindFirstChild("Sign")!.FindFirstChildOfClass("SurfaceGui")!.FindFirstChildOfClass("TextLabel")!.Text = "道具商店";
+	for (const x of [-3, 0, 3]) {
+		for (const [y, w, h, color] of [[2.95, 1.55, 1.55, "DF3450"], [3.68, 0.74, 0.65, "DC2542"], [4, 0.9, 0.27, "FFCA5B"]] as const) {
+			const bottle = new Instance("Part");
+			bottle.Anchored = true;
+			bottle.CanCollide = false;
+			bottle.Shape = w === h ? Enum.PartType.Ball : Enum.PartType.Block;
+			bottle.Size = new Vector3(w, h, w);
+			bottle.CFrame = target.mul(new CFrame(x, y, -2.4));
+			bottle.Color = Color3.fromHex(color);
+			bottle.Parent = shop;
+		}
+	}
+	const counter = shop.FindFirstChild("CounterTop") as BasePart;
+	const prompt = new Instance("ProximityPrompt");
+	prompt.ObjectText = "道具商店";
+	prompt.ActionText = "購買藥水";
+	prompt.RequiresLineOfSight = false;
+	prompt.MaxActivationDistance = ARMORY_RANGE;
+	prompt.Parent = counter;
+	shop.Parent = game.Workspace.WaitForChild("World");
+
+	const remote = new Instance("RemoteEvent");
+	remote.Name = "LordInventory";
+	remote.Parent = game.GetService("ReplicatedStorage");
+	const ready = new Map<Player, number>();
+	const last = new Map<Player, number>();
+	function nearby(player: Player) {
+		const root = player.Character?.FindFirstChild("HumanoidRootPart");
+		return root?.IsA("BasePart") && root.Position.sub(counter.Position).Magnitude <= ARMORY_RANGE;
+	}
+	prompt.Triggered.Connect((player) => {
+		if (nearby(player) && getProfile(player)?.lordClass) remote.FireClient(player, "shop", counter.Position);
+	});
+	remote.OnServerEvent.Connect((player, action: unknown, id: unknown) => {
+		const now = game.Workspace.GetServerTimeNow();
+		if (now < (last.get(player) ?? 0)) return;
+		last.set(player, now + 0.18);
+		const p = getProfile(player);
+		const hum = player.Character?.FindFirstChildOfClass("Humanoid");
+		const reply = (message: string) => remote.FireClient(player, message, ready.get(player) ?? 0);
+		if (!p?.lordClass || !canShop(player) || !hum || hum.Health <= 0 || isHolding(player.UserId) || isStunned(player)) {
+			return reply("現在無法操作，請稍後再試");
+		}
+		const count = p.armory.potions ?? 0;
+		if (action === "equip") {
+			const arm = armById(id);
+			if (!arm || !p.armory.owned.includes(arm.id)) return reply("尚未擁有這把兵器");
+			updateProfile(player, (profile) => { useArm(profile, arm, false); });
+			sendWeapon(player);
+			reply("已裝備 " + arm.name);
+		} else if (action === "buy") {
+			if (!nearby(player)) return reply("請靠近道具商店");
+			if (p.coins < POTION.price) return reply("金幣不足");
+			updateProfile(player, (profile) => {
+				profile.coins -= POTION.price;
+				profile.armory.potions = count + 1;
+			});
+			reply("補血藥水 +1");
+		} else if (action === "drink") {
+			if (now < (ready.get(player) ?? 0)) return reply("藥水冷卻中");
+			if (count < 1) return reply("請到主城道具商店購買藥水");
+			if (hum.Health >= hum.MaxHealth) return reply("生命已滿");
+			ready.set(player, now + POTION.cooldown);
+			hum.Health = math.min(hum.MaxHealth, hum.Health + hum.MaxHealth * POTION.heal);
+			updateProfile(player, (profile) => { profile.armory.potions = count - 1; });
+			reply("已使用補血藥水");
+		}
+	});
+	game.GetService("Players").PlayerRemoving.Connect((player) => {
+		ready.delete(player);
+		last.delete(player);
+	});
+}

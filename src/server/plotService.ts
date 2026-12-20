@@ -18,9 +18,9 @@ const NEUTRAL_COLOR = Color3.fromRGB(150, 150, 150);
 /** Sign colour of an empty plot. */
 const EMPTY_COLOR = Color3.fromRGB(70, 70, 70);
 const EMPTY_TEXT = "空城地";
-const SIGN_SIZE = UDim2.fromOffset(340, 100);
+const SIGN_SIZE = UDim2.fromOffset(236, 65);
 /** Studs above the gate lintel. */
-const SIGN_OFFSET_Y = 7;
+const SIGN_OFFSET_Y = 10;
 const SIGN_TEXT_COLOR = Color3.fromRGB(255, 255, 255);
 /** Second line of a plot sign that has an owner (城等級; the city level is 1 for now). */
 const CITY_LEVEL_TEXT = "城等級 1";
@@ -66,6 +66,10 @@ function buildSign(anchor: BasePart): BillboardGui {
 	const corner = new Instance("UICorner");
 	corner.CornerRadius = new UDim(0, 8);
 	corner.Parent = board;
+	const rim = new Instance("UIStroke");
+	rim.Thickness = 2;
+	rim.Color = Color3.fromRGB(239, 190, 111);
+	rim.Parent = board;
 
 	const text = new Instance("TextLabel");
 	text.Name = "Text";
@@ -119,7 +123,7 @@ function paintPlot(index: number): void {
 	if (sign === undefined) sign = buildSign(anchor);
 	const board = sign.FindFirstChild("Board") as Frame;
 	const text = board.FindFirstChild("Text") as TextLabel;
-	board.BackgroundColor3 = lord === undefined ? EMPTY_COLOR : color;
+	board.BackgroundColor3 = lord === undefined ? EMPTY_COLOR : color.Lerp(Color3.fromRGB(27, 32, 47), 0.58);
 	text.Text = lord === undefined ? EMPTY_TEXT : `${lord.name} 之城`;
 	const level = board.FindFirstChild("Level") as TextLabel;
 	level.Text = lord === undefined ? "" : CITY_LEVEL_TEXT;

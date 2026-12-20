@@ -1,3 +1,6 @@
+import { armImpact } from "./armoryFx";
+import { armById } from "shared/armory";
+import { mountBattleHud, styleSkill } from "./battleHud";
 // Field combat input + HUD. InputContext / InputAction (not ContextActionService): Attack = left mouse / J / gamepad R2 / touch button,
 // Ultimate = L / gamepad Y / touch button. Aim = the character's look direction. Visuals play locally at once, then the remote is fired;
 // the server validates and decides hits.
@@ -21,19 +24,31 @@ let ultReady = 0;
 let ultTotal = ULTIMATES.sword.cooldown;
 let attackHeld = false;
 
-function equipSelf(): void {
-	const ch = player.Character;
-	if (ch !== undefined && ch.FindFirstChild("RightHand") !== undefined) equipFieldWeapon(ch, weapon);
+function watchEquipment(p: Player) {
+	const sync = () => {
+		const id = p.GetAttribute("FieldArm");
+		const kind = armById(id)?.kind ?? id;
+		if (kind !== "sword" && kind !== "fan" && kind !== "spear") return;
+		if (p === player) weapon = kind;
+		const ch = p.Character;
+		if (ch?.FindFirstChild("RightHand")) equipFieldWeapon(ch, kind);
+	};
+	p.GetAttributeChangedSignal("FieldArm").Connect(sync);
+	const ready = (ch: Model) => {
+		ch.WaitForChild("RightHand", 12)?.WaitForChild("RightGripAttachment", 12);
+		if (p.Character === ch) sync();
+	};
+	p.CharacterAdded.Connect(ready);
+	if (p.Character) task.spawn(ready, p.Character);
+	sync();
 }
-remotes.Weapon.OnClientEvent.Connect((w: LordWeapon) => {
+Players.PlayerAdded.Connect(watchEquipment);
+for (const p of Players.GetPlayers()) watchEquipment(p);
+remotes.Weapon.OnClientEvent.Connect((w: LordWeapon, id: string) => {
 	weapon = w;
-	equipSelf();
+	if (player.Character) equipFieldWeapon(player.Character, w, id);
 });
-player.CharacterAdded.Connect((ch) => {
-	ch.WaitForChild("RightHand");
-	task.wait(0.5);
-	equipSelf();
-});
+remotes.Hit.OnClientEvent.Connect((_target: Model | undefined, _damage: number, point: Vector3, id?: string) => armImpact(id, point));
 remotes.Fx.OnClientEvent.Connect((userId: number, kind: "attack" | "ultimate", w: LordWeapon, origin: Vector3, aim: Vector3) => {
 	fieldFx.play(userId, kind, w, origin, aim);
 });
@@ -169,6 +184,8 @@ function ringHalf(parent: GuiObject, right: boolean): UIGradient {
 	grad.Parent = stroke;
 	return grad;
 }
+styleSkill(attackButton, false);
+const readyTrim = styleSkill(ultButton, true);
 const ringRight = ringHalf(ultButton, true);
 const ringLeft = ringHalf(ultButton, false);
 const cdText = new Instance("TextLabel");
@@ -180,6 +197,10 @@ cdText.TextStrokeTransparency = 0.4;
 cdText.ZIndex = 6;
 cdText.Text = "";
 cdText.Parent = ultButton;
+const cdLimit = new Instance("UITextSizeConstraint");
+cdLimit.MaxTextSize = 23;
+cdLimit.Parent = cdText;
+let wasReady = false;
 
 RunService.RenderStepped.Connect(() => {
 	const now = os.clock();
@@ -189,7 +210,16 @@ RunService.RenderStepped.Connect(() => {
 	ringRight.Rotation = 180 + math.clamp(deg, 0, 180);
 	ringLeft.Rotation = 180 + math.clamp(deg, 180, 360);
 	cdText.Text = left > 0 ? tostring(math.ceil(left)) : "";
-	ultButton.BackgroundTransparency = left > 0 ? 0.6 : 0.2;
+	if (wasReady !== (left <= 0)) {
+		wasReady = left <= 0;
+		ultButton.Text = wasReady ? "必殺" : "";
+		ultButton.BackgroundTransparency = wasReady ? 0.08 : 0.28;
+		readyTrim.Color = wasReady ? Color3.fromRGB(255, 221, 122) : Color3.fromRGB(72, 80, 100);
+		if (wasReady) {
+			readyTrim.Thickness = 7;
+			game.GetService("TweenService").Create(readyTrim, new TweenInfo(0.55), { Thickness: 2 }).Play();
+		}
+	}
 	// Hold the attack key: swing again as soon as the cooldown ends.
 	if (attackHeld) doAttack();
 });
@@ -234,11 +264,17 @@ const syncContext = (): void => {
 	context.Enabled =
 		Workspace.GetAttribute("LookPreviewActive") !== true &&
 		player.GetAttribute("FieldInputLocked") !== true &&
+		player.GetAttribute("InventoryOpen") !== true &&
+		player.GetAttribute("ArmoryOpen") !== true &&
 		player.GetAttribute("RosterOpen") !== true;
 	gui.Enabled = context.Enabled;
 	if (!context.Enabled) attackHeld = false;
 };
+player.GetAttributeChangedSignal("InventoryOpen").Connect(syncContext);
+player.GetAttributeChangedSignal("ArmoryOpen").Connect(syncContext);
 player.GetAttributeChangedSignal("RosterOpen").Connect(syncContext);
 player.GetAttributeChangedSignal("FieldInputLocked").Connect(syncContext);
 Workspace.GetAttributeChangedSignal("LookPreviewActive").Connect(syncContext);
 syncContext();
+
+mountBattleHud(gui, remotes);

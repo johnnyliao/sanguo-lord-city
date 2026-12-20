@@ -1,3 +1,4 @@
+import { styleMenu } from "./battleHud";
 // 武將庫 (lord city panel): the button next to 試衣間 (or the G key) opens it. Top: 3 slot cards where the generals stand.
 // Bottom: the stock. Pick a stock general, then press a slot to put it there (a full city swaps the one in that slot back
 // to the stock); press 收回 on a slot general to take it back. Every change first shows 總收入：每分鐘 X → Y 金 and waits
@@ -285,7 +286,8 @@ const menuGui = new Instance("ScreenGui");
 menuGui.Name = "CityMenu";
 menuGui.ResetOnSpawn = false;
 menuGui.Parent = player.WaitForChild("PlayerGui");
-const menuButton = button(menuGui, "武將庫 (G)", UDim2.fromOffset(120, 44), UDim2.fromOffset(144, 16), BUTTON);
+const menuButton = button(menuGui, "武將庫 (G)", UDim2.fromOffset(120, 44), UDim2.fromOffset(137, 68), BUTTON);
+menuButton.Name = "RosterButton";
 menuButton.TextColor3 = GOLD_TEXT;
 menuButton.Activated.Connect(() => setOpen(!open));
 
@@ -307,14 +309,16 @@ function ownPlotModel(): Model | undefined {
 
 // 鎖門 button (lord only): lock when open, 解鎖 while locked, a dim countdown while forced open. The state is read from
 // the plot model attributes GateKind / GateUntil (server clock) that gateService writes; the server checks every press.
-const gateButton = button(menuGui, "鎖門", UDim2.fromOffset(120, 44), UDim2.fromOffset(144, 66), CONFIRM);
+const gateButton = button(menuGui, "鎖門", UDim2.fromOffset(120, 44), UDim2.fromOffset(265, 68), CONFIRM);
 if (touch) {
 	menuButton.Text = "武將庫";
 	menuButton.Size = UDim2.fromOffset(84, 44);
-	menuButton.Position = UDim2.fromOffset(100, 6);
+	menuButton.Position = UDim2.fromOffset(100, 68);
 	gateButton.Size = UDim2.fromOffset(112, 44);
-	gateButton.Position = UDim2.fromOffset(192, 6);
+	gateButton.Position = UDim2.fromOffset(192, 68);
 }
+styleMenu(menuButton);
+styleMenu(gateButton);
 gateButton.TextColor3 = GOLD_TEXT;
 gateButton.Visible = false;
 gateButton.Activated.Connect(() => {
@@ -368,6 +372,8 @@ UserInputService.InputBegan.Connect((input, processed) => {
 // Roster pushes (the server also pushes one when online income lands) keep a pending confirmation: sendPending clears it.
 remotes.Roster.OnClientEvent.Connect((r: unknown) => {
 	roster = r as CityRoster;
+	player.SetAttribute("HudIncome", roster.incomePerMin);
+	player.SetAttribute("HudGold", roster.gold);
 	render();
 });
 
@@ -377,7 +383,7 @@ toastGui.Name = "CityToast";
 toastGui.ResetOnSpawn = false;
 toastGui.DisplayOrder = 26;
 toastGui.Parent = player.WaitForChild("PlayerGui");
-const toast = text(toastGui, "", UDim2.fromOffset(360, 40), UDim2.fromScale(0.5, 0.14), new Vector2(0.5, 0));
+const toast = text(toastGui, "", new UDim2(0.65, 0, 0, 32), new UDim2(0.5, 0, 0, 118), new Vector2(0.5, 0));
 toast.BackgroundColor3 = PANEL_COLOR;
 toast.BackgroundTransparency = 0.2;
 toast.TextColor3 = GOLD_TEXT;

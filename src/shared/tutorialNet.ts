@@ -9,7 +9,14 @@ export const TUTORIAL_NET_FOLDER = "TutorialNet";
 export type TutorialPhase = "faction" | "weapon" | "fight" | "recruit" | "cityPrompt" | "city";
 
 /** Server -> client: what to show now. */
+export const ADVISORS = {
+	shu: { id: "zhugeliang", name: "諸葛亮" },
+	wei: { id: "simayi", name: "司馬懿" },
+	wu: { id: "zhouyu", name: "周瑜" },
+};
+
 export interface TutorialState {
+	plot?: number; // 1-based, only after returning to the world
 	phase: TutorialPhase;
 	country?: Country;
 	weapon?: LordWeapon;
@@ -22,10 +29,11 @@ export interface TutorialRemotes {
 	PickFaction: RemoteEvent; // client -> server: (country: "shu" | "wei" | "wu")
 	ConfirmWeapon: RemoteEvent; // client -> server: (weapon: "sword" | "spear" | "fan")
 	CityGo: RemoteEvent; // client -> server: () teleport to the city
+	Guide: RemoteEvent; // server -> client: successful travel or bandit payout
 	State: RemoteEvent; // server -> client: (state: TutorialState)
 }
 
-const NAMES = ["Ready", "PickFaction", "ConfirmWeapon", "CityGo", "State"] as const;
+const NAMES = ["Ready", "PickFaction", "ConfirmWeapon", "CityGo", "State", "Guide"] as const;
 
 export function isCountry(v: unknown): v is Country {
 	return v === "shu" || v === "wei" || v === "wu";
@@ -55,5 +63,5 @@ export function getTutorialRemotes(): TutorialRemotes {
 		folder = ReplicatedStorage.WaitForChild(TUTORIAL_NET_FOLDER) as Folder;
 	}
 	const get = (n: string): RemoteEvent => (server ? folder!.FindFirstChild(n) : folder!.WaitForChild(n)) as RemoteEvent;
-	return { Ready: get("Ready"), PickFaction: get("PickFaction"), ConfirmWeapon: get("ConfirmWeapon"), CityGo: get("CityGo"), State: get("State") };
+	return { Ready: get("Ready"), PickFaction: get("PickFaction"), ConfirmWeapon: get("ConfirmWeapon"), CityGo: get("CityGo"), State: get("State"), Guide: get("Guide") };
 }

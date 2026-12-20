@@ -1,5 +1,5 @@
-// Server: builds the shared white-box world map into Workspace.World when the server starts.
-// Layout numbers live in shared/mapLayout.ts. This file only turns them into grey/colour block parts.
+import { dressCity } from "./cityArt";
+// Gameplay geometry stays separate from non-interactive scenery.
 // Bandit camps keep CAMP_BANDITS living 黃巾賊 and CAMP_ELITES 黃巾精英賊 each; a dead one is replaced CAMP_RESPAWN_SECONDS later.
 import {
 	bossCampPosition,
@@ -39,16 +39,16 @@ import { CITY_PROPS_GROUP } from "./collisionGroups";
 const Workspace = game.GetService("Workspace");
 
 const COLOR = {
-	grass: Color3.fromRGB(112, 160, 82),
-	grassDark: Color3.fromRGB(72, 112, 56),
+	grass: Color3.fromRGB(112, 163, 94),
+	grassDark: Color3.fromRGB(102, 138, 79),
 	stone: Color3.fromRGB(178, 172, 160),
 	stoneDark: Color3.fromRGB(112, 106, 98),
 	dirt: Color3.fromRGB(214, 196, 158),
 	road: Color3.fromRGB(196, 190, 176),
 	wood: Color3.fromRGB(120, 84, 52),
-	gate: Color3.fromRGB(160, 140, 100),
+	gate: Color3.fromRGB(172, 52, 37),
 	flag: Color3.fromRGB(150, 150, 150),
-	stand: Color3.fromRGB(165, 165, 170),
+	stand: Color3.fromRGB(57, 81, 94),
 	zone: Color3.fromRGB(150, 220, 200),
 	gold: Color3.fromRGB(220, 180, 60),
 	red: Color3.fromRGB(170, 60, 50),
@@ -58,7 +58,7 @@ const COLOR = {
 	fire: Color3.fromRGB(255, 130, 40),
 	fence: Color3.fromRGB(120, 96, 70),
 	pink: Color3.fromRGB(240, 160, 200),
-	water: Color3.fromRGB(60, 120, 200),
+	water: Color3.fromRGB(45, 155, 172),
 	cliff: Color3.fromRGB(170, 70, 50),
 };
 
@@ -69,6 +69,13 @@ function makePart(parent: Instance, name: string, size: Vector3, cf: CFrame, col
 	part.Size = size;
 	part.CFrame = cf;
 	part.Color = color;
+	if (color === COLOR.grass || color === COLOR.grassDark) part.Material = Enum.Material.Grass;
+	else if (color === COLOR.stoneDark || color === COLOR.road) part.Material = Enum.Material.Cobblestone;
+	else if (color === COLOR.dirt) part.Material = Enum.Material.Sandstone;
+	else if (color === COLOR.stone) part.Material = Enum.Material.Pavement;
+	else if (color === COLOR.gate || color === COLOR.wood || color === COLOR.board) part.Material = Enum.Material.Wood;
+	else if (color === COLOR.water) part.Material = Enum.Material.Glass;
+	else if (color === COLOR.tent || color === COLOR.flag) part.Material = Enum.Material.Fabric;
 	part.TopSurface = Enum.SurfaceType.Smooth;
 	part.BottomSurface = Enum.SurfaceType.Smooth;
 	part.Parent = parent;
@@ -106,8 +113,9 @@ function gateFrame(parent: Instance, name: string, cf: CFrame, width: number, he
 
 function label(adornee: BasePart, labelText: string, width: number, offsetY: number): void {
 	const tag = new Instance("BillboardGui");
-	tag.Size = new UDim2(0, width, 0, 70);
+	tag.Size = new UDim2(0, width, 0, 36);
 	tag.StudsOffset = new Vector3(0, offsetY, 0);
+	tag.MaxDistance = 165;
 	tag.AlwaysOnTop = true;
 	tag.Adornee = adornee;
 	tag.Parent = adornee;
@@ -134,7 +142,7 @@ function buildMarket(world: Folder): void {
 	makePart(tower, "Platform", new Vector3(40, 8, 40), new CFrame(0, top0 + 4, 0), COLOR.stoneDark);
 	makePart(tower, "Body", new Vector3(24, TOWER_HEIGHT - 8 - 4, 24), new CFrame(0, top0 + 8 + (TOWER_HEIGHT - 12) / 2, 0), COLOR.stone);
 	const roof = makePart(tower, "Roof", new Vector3(30, 4, 30), new CFrame(0, top0 + TOWER_HEIGHT - 2, 0), COLOR.roof);
-	label(roof, "銅雀台", 320, 4);
+	label(roof, "銅雀台", 155, 24);
 
 	const boards: [string, Vector3][] = [
 		["LeaderboardBoard", new Vector3(-26, 4, 24)],
@@ -159,6 +167,8 @@ function placeSpawn(): void {
 		spawn.Parent = Workspace;
 	}
 	spawn.Position = SPAWN_POSITION;
+	spawn.Transparency = 1;
+	for (const child of spawn.GetChildren()) if (child.IsA("Decal")) child.Transparency = 1;
 }
 
 // ---------- city plots and roads ----------
@@ -181,7 +191,7 @@ function buildPlot(world: Folder, index: number): void {
 	}
 
 	const zone = makePart(model, "GateZone", new Vector3(14, 8, 6), cf.mul(new CFrame(0, 4, -34)), COLOR.zone);
-	zone.Transparency = 0.7;
+	zone.Transparency = 1;
 	zone.CanCollide = false;
 
 	// Stands, gate posts and flag are city props: escorted generals walk through them (collisionGroups.ts). The floor and the
@@ -243,6 +253,7 @@ function buildTaoyuanGrove(world: Folder): void {
 		crown.Size = new Vector3(12, 12, 12);
 		crown.Position = new Vector3(x, GROUND_Y + 13, z);
 		crown.Color = COLOR.pink;
+		crown.Transparency = 1;
 		crown.Parent = model;
 	}
 }
@@ -366,6 +377,22 @@ function startCamps(world: Folder): void {
 	});
 }
 
+/** Living 黃巾賊 and 黃巾精英賊 of bandit camp `index` (campPositions() order), for the teleport menu. */
+export function banditCampCounts(index: number): { normal: number; elite: number } {
+	const out = { normal: 0, elite: 0 };
+	if (index < 0 || index >= camps.size()) return out;
+	for (const g of camps[index].groups) {
+		let n = 0;
+		for (const m of g.alive) {
+			const hum = m.FindFirstChildOfClass("Humanoid");
+			if (hum !== undefined && hum.Health > 0) n++;
+		}
+		if (g.kind === "elite") out.elite = n;
+		else out.normal = n;
+	}
+	return out;
+}
+
 // ---------- build ----------
 
 function buildWorld(): void {
@@ -400,6 +427,7 @@ function buildWorld(): void {
 	for (const zone of WILD_ZONES) buildBossCamp(world, zone.id);
 
 	startCamps(world);
+	dressCity(world);
 
 	const r = routeSeconds();
 	const f = (n: number): string => string.format("%.1f", n);

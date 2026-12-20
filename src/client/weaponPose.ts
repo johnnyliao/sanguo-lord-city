@@ -273,6 +273,10 @@ export function initWeaponPose(model: Model, charId: string, root: BasePart): vo
 	if (c.pieces.size() === 0) return;
 	c.conn = RunService.RenderStepped.Connect((dt) => step(model, c, dt));
 	ctls.set(model, c);
+	weapon.Destroying.Once(() => {
+		c.conn?.Disconnect();
+		if (ctls.get(model) === c) ctls.delete(model);
+	});
 }
 
 /** Attack phase (0..1) at which the hit should land for this character, or undefined when not controlled. */

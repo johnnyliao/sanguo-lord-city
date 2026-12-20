@@ -28,8 +28,8 @@ const OUTSIDE_DISTANCE = 8;
 /** Studs above the floor for a character standing outside (hip height, same as a standing character). */
 const STAND_HEIGHT = 3;
 const WALL_COLOR = Color3.fromRGB(120, 200, 255);
-const WALL_TRANSPARENCY = 0.5;
-const TIMER_SIZE = UDim2.fromOffset(170, 40);
+const WALL_TRANSPARENCY = 0.74;
+const TIMER_SIZE = UDim2.fromOffset(128, 32);
 const TIMER_TEXT_COLOR = Color3.fromRGB(255, 255, 255);
 
 /** Per-lord gate record: created on the first lock, removed when the lord leaves. */
@@ -116,13 +116,24 @@ function buildWalls(index: number, model: Model): Model | undefined {
 		wall.Name = piece.name;
 		wall.Anchored = true;
 		wall.CanCollide = true;
-		wall.Material = Enum.Material.Neon;
+		wall.Material = Enum.Material.SmoothPlastic;
 		wall.Color = WALL_COLOR;
 		wall.Transparency = WALL_TRANSPARENCY;
 		wall.Size = piece.size;
 		wall.CFrame = floor.CFrame.mul(new CFrame(piece.offset.X, piece.offset.Y, piece.offset.Z));
 		wall.CollisionGroup = gateGroup(index);
 		wall.Parent = walls;
+		for (const y of [-WALL_HEIGHT / 2 + 0.3, WALL_HEIGHT / 2 - 0.3]) {
+			const edge = new Instance("Part");
+			edge.Name = "Seal";
+			edge.Anchored = true;
+			edge.CanCollide = edge.CanTouch = edge.CanQuery = false;
+			edge.Size = new Vector3(piece.size.X, 0.28, piece.size.Z);
+			edge.CFrame = wall.CFrame.mul(new CFrame(0,y,0));
+			edge.Material = Enum.Material.Neon;
+			edge.Color = Color3.fromRGB(74, 206, 241);
+			edge.Parent = wall;
+		}
 	}
 	walls.Parent = model;
 	return walls;
@@ -164,6 +175,7 @@ function gateTimer(index: number): BillboardGui | undefined {
 	const timer = new Instance("BillboardGui");
 	timer.Name = "GateTimer";
 	timer.Size = TIMER_SIZE;
+	timer.MaxDistance = 100;
 	timer.AlwaysOnTop = true;
 	timer.Enabled = false;
 	timer.Adornee = lintel;

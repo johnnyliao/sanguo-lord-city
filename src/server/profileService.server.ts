@@ -20,6 +20,7 @@ function resetProfile(player: Player): void {
 		p.lordLevel = d.lordLevel;
 		p.lordXp = d.lordXp;
 		p.coins = d.coins;
+		p.armory = d.armory;
 		p.recruited = d.recruited;
 		p.cleared = d.cleared;
 		p.lordClass = d.lordClass;

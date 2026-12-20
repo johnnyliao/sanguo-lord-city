@@ -1,6 +1,8 @@
 // The lord's weapon model in the field. The place has no stock lord weapon (the old Weapons / Avatars folders did not come over), so the
 // simplest stored meshes stand in: the sword is the lowest gear sword (GearMeshes.tortoise_1_weapon, the real gear attach + bladePose swing);
 // the spear and the fan are the plain meshes of LookMeshes.lightning_weapon / gale_weapon WITHOUT their outfit effects.
+import { armById } from "shared/armory";
+import { attachArm } from "./armoryModels";
 import { TICK_RATE, type LordWeapon } from "shared/net";
 import { gearById } from "shared/equipment";
 import { attachGearWeapon, gearWeaponTemplate } from "./gearWear";
@@ -83,11 +85,14 @@ function equip(model: Model, weapon: LordWeapon): boolean {
 }
 
 /** Holds `weapon` in the right hand of `model` (the lord's character). No-op when it already holds that one. */
-export function equipFieldWeapon(model: Model, weapon: LordWeapon): void {
-	if (model.GetAttribute("FieldWeapon") === weapon && model.FindFirstChild("Weapon") !== undefined) return;
+export function equipFieldWeapon(model: Model, weapon: LordWeapon, id?: string): void {
+	const selected = armById(id ?? game.GetService("Players").GetPlayerFromCharacter(model)?.GetAttribute("FieldArm"));
+	const item = selected?.kind === weapon ? selected : undefined;
+	const key = item?.id ?? weapon;
+	if (model.GetAttribute("FieldWeapon") === key && model.FindFirstChild("Weapon") !== undefined) return;
 	model.FindFirstChild("Weapon")?.Destroy();
 	model.SetAttribute("FieldWeapon", undefined);
-	if (equip(model, weapon)) model.SetAttribute("FieldWeapon", weapon);
+	if (item ? attachArm(model, item) : equip(model, weapon)) model.SetAttribute("FieldWeapon", key);
 }
 
 export interface WeaponSwing {
@@ -98,7 +103,8 @@ export interface WeaponSwing {
 export function createWeaponSwing(model: Model, weapon: LordWeapon): WeaponSwing {
 	const root = model.FindFirstChild("HumanoidRootPart");
 	if (weapon === "sword") {
-		const gear = gearById(SWORD_GEAR);
+		const item = armById(model.GetAttribute("FieldWeapon"));
+		const gear = gearById(item ? "tortoise_" + item.tier : SWORD_GEAR);
 		let swing: GearSwing | undefined;
 		if (gear !== undefined && model.FindFirstChild("Weapon") !== undefined) {
 			const view = { model, root, noAttackClip: false, previewAttackClock: undefined, lordWeapon: "sword" } as unknown as AvatarView;

@@ -1,5 +1,5 @@
 // Steal rules (偷竊、押送、掙脫): pure checks shared by the server and Studio self-test. No Roblox services, no clock.
-import { STRUGGLE_HITS, type OwnedGeneral } from "shared/city";
+import { NEW_PLAYER_PROTECTION_SECONDS, STRUGGLE_HITS, type OwnedGeneral } from "shared/city";
 
 /** Name of the ProximityPrompt on a standing general (built by displayService, picked up by stealService). */
 export const STEAL_PROMPT = "StealPrompt";
@@ -12,6 +12,8 @@ export interface StealInput {
 	victimId: number;
 	/** The owner is in the server right now. */
 	victimOnline: boolean;
+	victimPlaySeconds: number;
+	disableProtectionInStudio?: boolean;
 	/** The owner's general with the picked uid, or undefined when there is none. */
 	general: OwnedGeneral | undefined;
 	/** The general stands in one of the owner's city slots (a stock general is not). */
@@ -30,6 +32,7 @@ export function canSteal(input: StealInput): string {
 	const general = input.general;
 	if (general === undefined) return "找不到這位武將";
 	if (general.isStarter || general.bound) return "本命武將不能偷";
+	if (!input.disableProtectionInStudio && input.victimPlaySeconds < NEW_PLAYER_PROTECTION_SECONDS) return "新手保護中";
 	if (!input.inSlot) return "庫存中的武將偷不走";
 	if (!input.thiefHasCity) return "你還沒有城池，不能偷";
 	if (input.thiefHolding) return "你已經扛著一位武將了";
@@ -64,6 +67,7 @@ export function selfTestSteal(): string[] {
 		thiefId: 2,
 		victimId: 1,
 		victimOnline: true,
+		victimPlaySeconds: NEW_PLAYER_PROTECTION_SECONDS,
 		general: general(false),
 		inSlot: true,
 		status: "stand",
@@ -72,6 +76,14 @@ export function selfTestSteal(): string[] {
 	});
 
 	expect(canSteal(base()) === "ok", "canSteal: a normal general standing in a city can be stolen");
+
+	const newcomer = { ...base(), victimPlaySeconds: 599 };
+	expect(canSteal(newcomer) === "新手保護中", "protection: 599 seconds");
+	expect(canSteal({ ...newcomer, victimPlaySeconds: 600 }) === "ok", "protection: 600 seconds");
+	expect(canSteal({ ...newcomer, general: general(true) }) === "本命武將不能偷", "protection: starter takes priority");
+	const bypass = { ...newcomer, disableProtectionInStudio: true };
+	expect(canSteal(bypass) === "ok", "protection: Studio opt-out");
+	expect(canSteal({ ...bypass, general: general(true) }) === "本命武將不能偷", "protection: starter stays bound");
 
 	const starter: StealInput = base();
 	starter.general = { ...general(true), bound: false, isStarter: true };

@@ -63,9 +63,12 @@ export function versionIndex(mutationId: string): number {
 	return 0;
 }
 
+// Cosmetic preview only. Keep the existing roll table, bar indices and saved versions intact.
+const SILVER: MutationDef = { id: "silver", name: "白銀", unitsPerSec: MUTATIONS[0].unitsPerSec, scale: 1.05, badge: [210, 224, 238] };
+
 /** The version of an id (an unknown id is normal). */
 export function mutationDef(mutationId: string): MutationDef {
-	return MUTATIONS[versionIndex(mutationId)];
+	return mutationId === "silver" ? SILVER : MUTATIONS[versionIndex(mutationId)];
 }
 
 /** Income units a second of a general of this version. */

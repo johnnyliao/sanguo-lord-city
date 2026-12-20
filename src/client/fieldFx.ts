@@ -5,6 +5,9 @@ import { STUDS_PER_PX, TICK_RATE, type LordWeapon, type SimEventLite, type SnapZ
 import { ULTIMATES, ATTACKS } from "shared/fieldCombat";
 import type { FieldFxKind } from "shared/fieldNet";
 import * as fx from "./fx";
+import { armById } from "shared/armory";
+import { createFanProjectile } from "./fanProjectile";
+import { armSwing } from "./armoryFx";
 import { createLordAttackFx } from "./lordAttackFx";
 import { createLordBodyPose } from "./lordBodyPose";
 import { LordFx } from "./lordFx";
@@ -134,16 +137,17 @@ export function createFieldFx(): FieldFx {
 	};
 
 	// Basic attack effects, one per character model and weapon.
-	const attackFx = new Map<Model, { kind: LordWeapon; play: () => void; cancel: () => void }>();
+	const attackFx = new Map<Model, { kind: LordWeapon; held: Instance | undefined; play: () => void }>();
 	const attackOf = (model: Model, weapon: LordWeapon) => {
 		const old = attackFx.get(model);
-		if (old !== undefined && old.kind === weapon) return old;
+		if (old && old.kind === weapon && old.held && old.held === model.FindFirstChild("Weapon")) return old;
+		equipFieldWeapon(model, weapon);
 		const strokes = createLordAttackFx(model, weapon);
 		const body = createLordBodyPose(model);
-		equipFieldWeapon(model, weapon);
+		const held = model.FindFirstChild("Weapon");
 		const swing = createWeaponSwing(model, weapon);
 		const entry = {
-			kind: weapon,
+			kind: weapon, held,
 			play: () => {
 				strokes.play();
 				swing.play();
@@ -152,13 +156,12 @@ export function createFieldFx(): FieldFx {
 					pcall(() => body.play(weapon, () => os.clock() - t0));
 				}
 			},
-			cancel: () => strokes.cancel(),
 		};
 		attackFx.set(model, entry);
-		model.Destroying.Connect(() => {
+		(held ?? model).Destroying.Once(() => {
 			strokes.destroy();
 			body.destroy();
-			attackFx.delete(model);
+			if (attackFx.get(model) === entry) attackFx.delete(model);
 		});
 		return entry;
 	};
@@ -168,11 +171,17 @@ export function createFieldFx(): FieldFx {
 			const idx = idxOf(userId);
 			const model = modelOf(idx);
 			if (model === undefined) return;
+			armSwing(model, kind === "ultimate");
 			if (kind === "attack") {
 				attackOf(model, weapon).play();
 				if (weapon === "fan") {
 					const def = ATTACKS.fan;
+					const arm = armById(model.GetAttribute("FieldWeapon"));
 					task.delay(LORD_FAN_SPAWN_TICK / TICK_RATE, () => {
+						if (arm?.kind === "fan") {
+							createFanProjectile(arm.tier, origin.add(aim.mul(1.5)), aim, def.speed, def.range);
+							return;
+						}
 						fireEv("windpuffSpawn", idx, origin, aim);
 						launch("puff", origin.add(new Vector3(0, 0, 0)).add(aim.mul(1.5)), aim, def.speed, def.range);
 					});

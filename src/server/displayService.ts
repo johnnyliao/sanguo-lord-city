@@ -7,6 +7,7 @@ import { RAW_CHARACTERS } from "shared/combat/data";
 import { factionColor } from "shared/factionColor";
 import { getCityRemotes, type CityRoster } from "shared/cityNet";
 import { PLOT_COUNT } from "shared/mapLayout";
+import { scaleDisplay } from "shared/mutationVisual";
 import { mutationDef } from "shared/mutationRules";
 import { STEAL_PROMPT } from "shared/stealRules";
 import type { Profile } from "shared/profileTypes";
@@ -181,8 +182,7 @@ function buildStanding(general: OwnedGeneral, slot: number, stand: BasePart, fol
 	}
 	const model = generalModel(general.charId, factionColor(def.country));
 	// The version size is set here, before the model is placed and before a thief's escort chain is wrapped around it.
-	const scale = mutationDef(general.mutationId).scale;
-	if (scale !== 1) model.ScaleTo(scale);
+	scaleDisplay(model, general.mutationId);
 	model.Name = `Display${slot + 1}`;
 	model.SetAttribute("GeneralUid", general.uid);
 	model.SetAttribute("CharId", general.charId);
@@ -354,3 +354,10 @@ for (let i = 1; i <= PLOT_COUNT; i++) {
 Players.PlayerRemoving.Connect((player) => {
 	lastIntent.delete(player);
 });
+
+// Local Studio demo only. No profile or roster changes.
+export function demoStanding(general: OwnedGeneral, slot: number, stand: BasePart, folder: Folder): void {
+	if (!game.GetService("RunService").IsStudio()) return;
+	const m = buildStanding(general, slot, stand, folder, 0);
+	m?.FindFirstChildWhichIsA("ProximityPrompt", true)?.Destroy();
+}

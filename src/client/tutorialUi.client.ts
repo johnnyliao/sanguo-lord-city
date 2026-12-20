@@ -5,6 +5,7 @@ import { factionColor } from "shared/factionColor";
 import type { Country, LordWeapon } from "shared/net";
 import { RECRUIT_LINES } from "shared/story";
 import { getTutorialRemotes, type TutorialState } from "shared/tutorialNet";
+import { createWorldGuide } from "./worldGuide";
 import { buildRecruitCard } from "./recruitCard";
 import * as fx from "./fx";
 import { getFieldFx } from "./fieldFx";
@@ -151,13 +152,11 @@ function showFight(): void {
 	clear();
 	lockInput(false);
 	const root = layer as Frame;
-	const banner = frame(root, UDim2.fromScale(0.5, 0.12), UDim2.fromScale(0.25, 0.05), Color3.fromRGB(20, 16, 12), 0.2);
-	round(banner, 0.2);
-	stroke(banner, GOLD, 4);
-	text(banner, "打倒黃巾賊！", UDim2.fromScale(0.9, 0.9), UDim2.fromScale(0.05, 0.05)).TextColor3 = GOLD;
-	const hint = frame(root, UDim2.fromScale(0.46, 0.08), UDim2.fromScale(0.27, 0.19), Color3.fromRGB(20, 16, 12), 0.35);
+	const touch = game.GetService("UserInputService").TouchEnabled;
+	const hint = frame(root, UDim2.fromScale(0.46, 0.08), UDim2.fromScale(0.27, 0.01), Color3.fromRGB(20, 16, 12), 0.16);
 	round(hint, 0.25);
-	text(hint, "攻擊：J／左鍵　　大招：L", UDim2.fromScale(0.94, 0.8), UDim2.fromScale(0.03, 0.1));
+	const guide = touch ? "按住攻擊，打倒黃巾賊！" : "打倒黃巾賊！ 攻擊 J／左鍵　必殺 L";
+	text(hint, guide, UDim2.fromScale(0.96, 0.84), UDim2.fromScale(0.02, 0.08)).TextColor3 = GOLD;
 }
 
 // ---------- (d) recruit ----------
@@ -196,27 +195,35 @@ function showCityPrompt(state: TutorialState): void {
 	msg.TextColor3 = GOLD;
 	const go = button(root, "回城", UDim2.fromScale(0.24, 0.11), UDim2.fromScale(0.38, 0.5), Color3.fromRGB(40, 150, 70));
 	go.Name = "CityButton";
-	go.Activated.Connect(() => remotes.CityGo.FireServer());
+	const tour = button(root, "請軍師帶路", UDim2.fromScale(0.3, 0.1), UDim2.fromScale(0.35, 0.66), Color3.fromRGB(32, 102, 139));
+	let sent = false;
+	function enterCity(withGuide: boolean) {
+		if (sent) return;
+		sent = true;
+		startTour = withGuide;
+		remotes.CityGo.FireServer();
+	}
+	go.Activated.Connect(() => enterCity(false));
+	tour.Activated.Connect(() => enterCity(true));
 }
+
+const guide = createWorldGuide(gui, remotes.Guide);
+let startTour = false;
 
 function showCity(state: TutorialState): void {
 	clear();
 	lockInput(false);
-	const root = layer as Frame;
-	const name = RAW_CHARACTERS.find((d) => d.id === state.charId)?.name ?? "";
-	const toast = frame(root, UDim2.fromScale(0.5, 0.1), UDim2.fromScale(0.25, 0.05), Color3.fromRGB(20, 16, 12), 0.25);
-	round(toast, 0.2);
-	stroke(toast, GOLD, 3);
-	text(toast, `回城了！本命武將 ${name} 守在城裡`, UDim2.fromScale(0.94, 0.8), UDim2.fromScale(0.03, 0.1));
-	task.delay(6, () => {
-		if (toast.Parent !== undefined) toast.Destroy();
-	});
+	if (state.country) guide.enter(state.country, state.plot, startTour);
 }
 
 remotes.State.OnClientEvent.Connect((state: TutorialState) => {
 	// The lord-city menu buttons (試衣間, 武將庫, 鎖門) stay hidden only during the tutorial steps themselves.
 	// A returning player (cityPrompt) or anyone past the tutorial (city) sees them.
 	player.SetAttribute("InTutorial", state.phase === "faction" || state.phase === "weapon" || state.phase === "fight" || state.phase === "recruit");
+	if (state.phase !== "city") {
+		startTour = state.phase === "recruit";
+		guide.leave();
+	}
 	if (state.phase === "faction") showFaction();
 	else if (state.phase === "weapon") showWeapon(state.country ?? "shu");
 	else if (state.phase === "fight") showFight();

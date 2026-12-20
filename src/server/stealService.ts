@@ -7,6 +7,7 @@
 // lost) clears the chain, the walk clips, the struggle bar, the thief's speed and jump and the owner's stun. Until delivery the saves are not
 // changed: the general stays in the owner's slot, frozen (profile.ts isCarried: no income). The thief's delivery point (inside
 // their own gate) hands it over: the owner's save loses the general, the thief's save gains it.
+import { recordDeparture, TheftObservation } from "./retention";
 import { getCityRemotes } from "shared/cityNet";
 import { CARRY_SPEED_MULT, MAX_GENERALS, OWNER_STUN_SECONDS, STRUGGLE_HITS } from "shared/city";
 import { RAW_CHARACTERS } from "shared/combat/data";
@@ -16,7 +17,7 @@ import { canSteal, selfTestSteal, STEAL_PROMPT, struggleAfterHit, type StealStat
 import { getPlotOf } from "./plotService";
 import { ESCORT_GROUP } from "./collisionGroups";
 import { addIn, claimOut, type TransferInfo } from "shared/transferRules";
-import { freezeCarried, getProfile, isHolding, onBeforeRelease, releaseCarried, settleIncome, updateProfile } from "./profile";
+import { currentPlaySeconds, freezeCarried, getProfile, isHolding, onBeforeRelease, releaseCarried, settleIncome, updateProfile } from "./profile";
 import { clearKept, update, writeDropPending, writeHold } from "./transferLedger";
 import { pushRoster, refreshCity } from "./displayService";
 
@@ -102,6 +103,7 @@ interface Pose {
 
 /** One general out of its stand, carried by a thief. */
 interface Carry {
+	observation?: TheftObservation;
 	uid: string;
 	charId: string;
 	/** The lord whose city the general belongs to (the owner). */
@@ -716,6 +718,7 @@ function struggleHit(c: Carry, thiefRoot: BasePart, from: Vector3, look: Vector3
 	if (c.delivering) return;
 	remotes.StealHit.FireAllClients(c.holder.UserId, "thief", knockVelocity(from, thiefRoot.Position, look, THIEF_KNOCK_SPEED));
 	c.struggle = struggleAfterHit(c.struggle);
+	c.observation?.hit(c.struggle === 0);
 	drawStruggle(c);
 	if (c.struggle > 0) return;
 	const name = nameOf(c.charId);
@@ -758,6 +761,8 @@ function tryPick(model: Model, thief: Player): void {
 		thiefId: debugSelfSteal() ? -1 : thief.UserId,
 		victimId: ownerId,
 		victimOnline: owner.Parent === Players,
+		victimPlaySeconds: currentPlaySeconds(owner),
+		disableProtectionInStudio: game.GetService("RunService").IsStudio() && Workspace.GetAttribute("DebugDisableNewPlayerProtection") === true,
 		general,
 		inSlot: ownerProfile.city.slots.some((s) => s.uid === uid),
 		status,
@@ -790,6 +795,7 @@ function tryPick(model: Model, thief: Player): void {
 	task.spawn(() => clearKept(ownerId, uid));
 	model.Parent = carryFolder();
 	pickUp(c, thiefRoot, root);
+	c.observation = new TheftObservation(owner, ownerProfile.generals);
 }
 
 /** One check of every carry: lost owner (hold runs out), lost or dead thief, delivery, escort follow. */
@@ -809,6 +815,9 @@ function step(): void {
 		if (thiefRoot === undefined) {
 			giveBack(c, "info", `${nameOf(c.charId)} 已收回`, `你倒下了，${nameOf(c.charId)} 回到原主城池`);
 			continue;
+		}
+		if (c.owner !== c.holder && c.owner.Parent === Players) {
+			c.observation?.sample(aliveRootOf(c.owner)?.Position, thiefRoot.Position);
 		}
 		const plot = getPlotOf(c.holder.UserId);
 		if (plot !== undefined) {
@@ -886,6 +895,7 @@ ProximityPromptService.PromptTriggered.Connect((prompt, thief) => {
 	tryPick(model, thief);
 });
 
+Players.PlayerRemoving.Connect((player) => recordDeparture(player));
 onBeforeRelease(onRelease);
 
 task.spawn(() => {

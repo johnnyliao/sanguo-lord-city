@@ -175,3 +175,22 @@ EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
 	if (killer === undefined || charId === undefined) return;
 	recruit(killer, charId);
 });
+
+/**
+ * The boss camp of a zone for the teleport menu: name = the general out now; else respawnIn = seconds until the next one
+ * (undefined while it is about to appear, or when nothing is pending).
+ */
+export function wildCampStatus(zone: ZoneId): { name: string | undefined; respawnIn: number | undefined } {
+	let camp: WildCamp | undefined;
+	for (const c of camps) {
+		if (c.zone === zone) camp = c;
+	}
+	if (camp === undefined) return { name: undefined, respawnIn: undefined };
+	const charId = camp.charId;
+	if (camp.general !== undefined && charId !== undefined) {
+		return { name: RAW_CHARACTERS.find((d) => d.id === charId)?.name ?? charId, respawnIn: undefined };
+	}
+	const due = camp.respawnAt;
+	if (due === undefined || due <= os.clock()) return { name: undefined, respawnIn: undefined };
+	return { name: undefined, respawnIn: due - os.clock() };
+}

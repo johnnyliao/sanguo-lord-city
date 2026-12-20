@@ -166,6 +166,7 @@ export function attachEnemyPlate(model: Model, name: string, kind: EnemyKind, fa
 		shown = ratio;
 	};
 	hum.HealthChanged.Connect(refresh);
+	gui.AddTag("FieldEnemyPlate");
 	refresh();
 
 	// Death: the plate fades out quickly; the model itself fades and is removed by enemies.ts.
