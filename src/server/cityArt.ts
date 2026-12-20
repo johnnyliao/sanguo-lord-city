@@ -146,6 +146,12 @@ function gate(root: Instance, cf: CFrame) {
 	piece(root, at(cf,0,11.25,0), 23,0.33,3.3,gold);
 }
 
+export function decorateStand(root: Instance, cf: CFrame) {
+	piece(root, at(cf,0,0.74,0),9,0.86,7,tile,mat.Slate);
+	piece(root, at(cf,0,2.7,0),8.5,0.38,6.5,gold);
+	piece(root, at(cf,0,1.88,-3.1).mul(CFrame.Angles(0,0,math.pi/4)),1,1,0.3,gold);
+}
+
 function avenue(root: Instance, index: number) {
 	const cf = plotCFrame(index);
 	const entry = at(cf,0,0,-PLOT_DEPTH/2);
@@ -165,11 +171,7 @@ function avenue(root: Instance, index: number) {
 		piece(root, at(post,0,6.4,0),2.15,0.5,2.15,tile);
 		piece(root, at(post,0,6.88,0),0.84,0.48,0.84,gold);
 	}
-	for (const x of [-20,0,20]) {
-		piece(root, at(cf,x,0.74,8),9,0.86,7,tile,mat.Slate);
-		piece(root, at(cf,x,2.7,8),8.5,0.38,6.5,gold);
-		piece(root, at(cf,x,1.88,4.9).mul(CFrame.Angles(0,0,math.pi/4)),1,1,0.3,gold);
-	}
+	for (const x of [-20,0,20]) decorateStand(root, at(cf,x,0,8));
 	piece(root,at(cf,0,0.35,-17),10,0.14,42,red,mat.Fabric);
 	for (const s of sides) piece(root,at(cf,s*4.45,0.44,-17),0.22,0.06,42,gold);
 	// Open gallery behind the stands. Players can still enter from every side.

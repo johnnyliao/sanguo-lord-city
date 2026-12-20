@@ -2,8 +2,7 @@
 // dies with the model and follows the escort. Quality target: the three paid generals (inferno / violet lightning / gale).
 //   silver and gold share the original outfit textures, recoloured with distinct metallic finishes.
 //   thunder ice-blue armour, glowing eyes and arcs along the shoulders, arms, signature weapons and soles.
-//   holy    Tyrael-like wings of sharp light-feather blades (long/short layers with gaps) that sway, a rune halo, motes.
-//   demon   sculpted armour, violet eye trails, inferno flipbooks and rising sparks on counter-rotating sigils.
+//   demon   sculpted armour, emissive violet eyes, inferno flipbooks and rising sparks on counter-rotating sigils.
 // Everything is sized from the body itself (shoulder span, arm thickness, body height), so 許褚 gets bigger pieces than 諸葛亮.
 // Textures: tools/make-mutation-textures.mjs, tools/make-thunder-textures.mjs. LOD lives in mutationFx.client.ts.
 import { addRim, coat, equipMetal } from "./silverLook";
@@ -18,9 +17,7 @@ const TEX = {
 	crest: "rbxassetid://115446904736908",
 	quill: "rbxassetid://73011303706329",
 	plume: "rbxassetid://102564444695082",
-	halo: "rbxassetid://93042786339145",
 	rune: "rbxassetid://100684896170099",
-	eye: "rbxassetid://94717367928553",
 	arc: "rbxassetid://111905440683421",
 	bolt: "rbxassetid://99937071511361",
 	beams: ["rbxassetid://93661194264387", "rbxassetid://94730282789349", "rbxassetid://76818131344586"],
@@ -61,7 +58,7 @@ export interface Rig {
 	k: number;
 	/** Half the head width. */
 	hw: number;
-	/** Body height, head top to sole (studs): the size unit of wings, halo and horns. */
+	/** Body height, head top to sole (studs): the size unit of wings and horns. */
 	h: number;
 	/** Body mass size: the larger of the height and 2.9 shoulder spans. Drives aura, rune and glow. */
 	m: number;
@@ -153,10 +150,6 @@ const seq = (...p: [number, number][]) => new NumberSequence(p.map(([t, v]) => n
 const cseq = (...p: [number, Color3][]) => new ColorSequence(p.map(([t, c]) => new ColorSequenceKeypoint(t, c)));
 const rgb = (r: number, g: number, b: number) => Color3.fromRGB(r, g, b);
 const UP = new Vector3(0, 1, 0);
-/** A disc facing `n` at `pos` (a Cylinder's axis is its X). */
-const discCf = (pos: Vector3, n: Vector3) => CFrame.lookAt(pos, pos.add(n)).mul(CFrame.Angles(0, math.pi / 2, 0));
-const BALL = Enum.PartType.Ball;
-const CYL = Enum.PartType.Cylinder;
 const BLOCK = Enum.PartType.Block;
 const rng = new Random();
 const rand = (lo: number, hi: number) => rng.NextNumber(lo, hi);
@@ -201,13 +194,6 @@ export class Build {
 		w.C0 = body.CFrame.ToObjectSpace(cf);
 		w.Parent = p;
 		p.Parent = this.folder;
-		return p;
-	}
-
-	/** Gold plate: polished Metal (Foil's crinkled normal map read as crumpled paper), a touch of reflection. */
-	gold(name: string, shape: Enum.PartType, size: Vector3, cf: CFrame, body: BasePart, color: Color3): Part {
-		const p = this.part(name, shape, size, cf, body, color, Enum.Material.Metal);
-		p.Reflectance = 0;
 		return p;
 	}
 
@@ -346,38 +332,6 @@ const TH_OUT = rgb(60, 140, 255);
 const TH_SPARK = cseq([0, TH_CORE], [0.5, TH_MID], [1, TH_OUT]);
 const TH_BEAM = new ColorSequence(rgb(190, 232, 255), rgb(70, 150, 255));
 
-function eyeFrames(r: Rig) {
-	const head = r.head;
-	const result: { side: number; at: Vector3; ew: number; cf: CFrame; tiger: boolean }[] = [];
-	// Aim at the painted eyes below the brows. Keep each outer corner higher than its inner corner.
-	const hd = head.Size.X;
-	const mesh = head.IsA("MeshPart") ? head.MeshId : "";
-	// Per-mesh offsets from frontal A/B captures. The tiger eyes sit above the rig head centre.
-	const tiger = mesh === "rbxassetid://133787127484449";
-	const id = r.model.GetAttribute("CharId");
-	const guan = id === "guanyu";
-	const mask = id === "machao" ? r.model.FindFirstChild("FaceMask", true) : undefined;
-	const xRatio = guan ? 0.17 : tiger ? 0.215 : mesh === "rbxassetid://134576361191417" ? 0.161 : mesh === "rbxassetid://122399670216232" ? 0.196 : 0.18;
-	const eyeHeight = guan ? 0.061 : id === "zhouyu" ? -0.056 : id === "zhangfei" ? 0.045 : tiger ? 0.377 : id === "zhenji" ? -0.093 : -0.165;
-	const eyeCenter = head.Position.add(UP.mul(head.Size.Y * eyeHeight));
-	for (const side of [-1, 1]) {
-		if (mask?.IsA("BasePart")) {
-			const cf = mask.CFrame.mul(new CFrame(side * mask.Size.X * 0.16, mask.Size.Y * 0.092, -mask.Size.Z * 0.51))
-				.mul(CFrame.Angles(0, -side * 0.23, 0));
-			result.push({ side, at: cf.Position, ew: mask.Size.X * 0.23, cf, tiger });
-			continue;
-		}
-		const ep = eyeCenter.add(r.right.mul(side * hd * xRatio));
-		const [hit, nrm] = surface(r, ep.add(r.look.mul(hd * 2)), r.look.mul(-1), ep.add(r.look.mul(head.Size.Z * 0.5)));
-		const n = nrm.Dot(r.look) > 0.5 ? nrm : r.look;
-		const at = guan ? ep.add(r.look.mul(head.Size.Z * 0.476)) : tiger ? ep.add(r.look.mul(head.Size.Z * 0.85)) : hit.add(n.mul(mesh === "rbxassetid://122399670216232" ? 0.095 : 0.028));
-		const ew = hd * (guan ? 0.25 : tiger ? 0.235 : 0.3);
-		const cf = CFrame.lookAt(at, at.add(guan ? r.look.add(r.right.mul(side * 0.28)) : tiger ? r.look.add(r.right.mul(side * 0.28)) : n), UP);
-		result.push({ side, at, ew, cf, tiger });
-	}
-	return result;
-}
-
 // Use the original grip position, but present the broad face outwards in the idle pose.
 // Each mesh has its own local axes. The grip offset points away from the cutting end.
 function equipSignature(b: Build, finish: "silver" | "gold" | "thunder" | "demon",
@@ -460,47 +414,6 @@ function buildThunder(r: Rig): LookHandle {
 	const b = new Build(r);
 	const s = r.s;
 	const u = r.u;
-	// Ma Chao's painted eyes are on the raised mask, ahead of the skin.
-	const id = r.model.GetAttribute("CharId");
-	const sisters = id === "xiaoqiao" || id === "daqiao";
-	const lift = id === "zhangliao" ? 0.038 : id === "sunce" ? 0.032 : id === "xiaoqiao" ? -0.03
-		: id === "daqiao" ? 0.006 : id === "simayi" ? 0.044 : 0;
-	for (const frame of eyeFrames(r)) {
-		const { side, tiger, ew } = frame;
-		let cf = frame.cf;
-		if (lift !== 0) {
-			const inward = id === "xiaoqiao" ? 0.056 : id === "daqiao" ? 0.028 : id === "simayi" ? -0.018 : 0;
-			cf = cf.add(UP.mul(r.head.Size.X * lift)).sub(r.right.mul(side * inward * r.head.Size.X))
-				.add(r.look.mul(ew * (sisters ? 0.23 : 0.09)));
-		}
-		const [, , labels] = b.imagePart("ThunderEye", new Vector3(ew * 2.1, ew * 1.85, 0.012), cf, r.head,
-			[[Enum.NormalId.Front, TEX.mote]], 1.25, TH_CORE);
-		// Overlap soft white masks like the demon sockets so the original pupils cannot show through.
-		const layer = (name: string, texture: string, w: number, h: number, angle: number, tint: Color3, z: number, x = 0, y = 0) => {
-			const eye = new Instance("ImageLabel");
-			eye.Name = name;
-			eye.BackgroundTransparency = 1;
-			eye.AnchorPoint = new Vector2(0.5, 0.5);
-			eye.Position = UDim2.fromScale(0.5 + side * x, 0.5 + y);
-			eye.Rotation = side * angle;
-			eye.Size = UDim2.fromScale(w, h);
-			eye.Image = texture;
-			eye.ImageColor3 = tint;
-			eye.ZIndex = z;
-			eye.Parent = labels[0];
-		};
-		for (let i = 0; i < 3; i++) layer("WhiteShadow", TEX.mote, 1.21, lift !== 0 || tiger ? 0.79 : 1.05, 11, rgb(255, 255, 255), 2);
-		if (lift !== 0) {
-			// Cover the lower iris separately from the outer lash without washing out the eyebrows.
-			for (let i = 0; i < 3; i++) {
-				layer("LidMask", TEX.mote, 1.04, 0.63, 10, TH_CORE, 2, id === "simayi" ? 0.15 : 0.09, -0.018);
-				if (sisters) layer("IrisMask", TEX.mote, 0.93, 0.84, 0, TH_CORE, 2, -0.04, 0.07);
-			}
-		}
-		layer("StormRim", TEX.eye, 0.73, 1.04, 19, rgb(2, 65, 214), 3);
-		layer("IceGlow", TEX.eye, 0.62, 0.82, 19, rgb(8, 165, 255), 4);
-		layer("WhiteCore", TEX.eye, 0.48, 0.47, 19, TH_CORE, 5);
-	}
 	const arcFlip = (parent: Attachment, name: string, rate: number, lo: number, hi: number) =>
 		b.emitter(parent, name, rate, (e) => {
 			e.Texture = TEX.arc;
@@ -662,129 +575,6 @@ function buildThunder(r: Rig): LookHandle {
 	return b.handle();
 }
 
-// ---------------------------------------------------------------------------------------------------------- holy
-function buildHoly(r: Rig): LookHandle {
-	const b = new Build(r);
-	addRim(b, "holy");
-	coat(b, r.head, false, "gold");
-	for (const name of ["FaceMask", "TigerPelt"]) {
-		const piece = r.model.FindFirstChild(name);
-		if (piece?.IsA("BasePart")) coat(b, piece, false, "gold");
-	}
-	const { u, h } = r;
-	const cy = (r.shoulderL.Y + r.shoulderR.Y) * 0.5 - u * 0.12;
-	const probe = new Vector3(r.upper.Position.X, cy, r.upper.Position.Z);
-	const [back] = surface(r, probe.sub(r.look.mul(u * 3)), r.look, probe.sub(r.look.mul(r.upper.Size.Z * 0.5)));
-	// Wing profile in body heights. Keep the high points outside the head silhouette.
-	// Each row gives reach, lift, swept-back depth and width, from leading edge to tail.
-	const flights = [
-		[[0.91, 0.54, 0.34, 0.16], [1.06, 0.36, 0.39, 0.18], [1.01, 0.17, 0.42, 0.19],
-			[0.92, -0.03, 0.41, 0.18], [0.79, -0.21, 0.37, 0.17], [0.61, -0.39, 0.29, 0.14]],
-		[[0.76, 0.39, 0.22, 0.14], [0.81, 0.19, 0.26, 0.15], [0.72, -0.025, 0.24, 0.15], [0.54, -0.23, 0.19, 0.13]],
-		[[0.51, 0.27, 0.13, 0.12], [0.53, 0.08, 0.14, 0.13]],
-	];
-	const colors = [
-		cseq([0, rgb(183, 108, 38)], [0.48, rgb(255, 218, 142)], [1, rgb(255, 253, 244)]),
-		cseq([0, rgb(255, 208, 107)], [0.6, rgb(255, 255, 255)], [1, rgb(255, 234, 193)]),
-		new ColorSequence(rgb(255, 247, 212)),
-	];
-	const tendrils: { tip: Attachment; base: Vector3; amp: Vector3; ph: number }[] = [];
-	for (const side of [-1, 1]) {
-		const out = r.right.mul(side);
-		const rootBase = back.sub(r.look.mul(u * 0.12)).add(out.mul(u * 0.14));
-		const offset = (x: number, y: number, z: number) => out.mul(x).add(UP.mul(y)).sub(r.look.mul(z)).mul(h);
-		flights.forEach((layer, j) => layer.forEach(([x, y, z, width], i) => {
-			const station = i / (layer.size() - 1);
-			const start = rootBase.add(offset(0.015, 0.055 - station * 0.11, 0.035 * (2 - j)));
-			const tipPos = rootBase.add(offset(x, y, z));
-			const root = b.att(r.upper, start, offset(0.54, 0.93 - station * 0.84, 0.3));
-			const tip = b.att(r.upper, tipPos, offset(0.68, y * 1.55 - 0.49, 0.12));
-			const beam = b.beam(root, tip, TEX.quill, colors[j], false);
-			beam.Segments = 14;
-			beam.TextureSpeed = 0;
-			beam.Width0 = h * width * 1.16;
-			beam.Width1 = h * 0.003;
-			beam.Transparency = seq([0, 0.4], [0.32, 0], [0.94, 0], [1, 0.2]);
-			beam.CurveSize0 = h * x * 0.48;
-			beam.CurveSize1 = h * x * 0.35;
-			beam.Brightness = 1.4 + j * 0.18;
-			beam.LightEmission = 0.04 + j * 0.12;
-			// A shared slow wave keeps neighbouring tips in order.
-			const amp = offset(0.012, 0.045, 0.048).mul(x);
-			tendrils.push({ tip, base: tip.Position, amp: r.upper.CFrame.VectorToObjectSpace(amp), ph: station * 0.9 + j * 0.22 });
-		}));
-
-		// Overlapping gilt coverts with a luminous raised shaft on either face.
-		for (let i = 0; i < 4; i++) {
-			const axis = offset(0.39 - i * 0.025, 0.31 - i * 0.14, 0.13);
-			const mid = rootBase.add(axis.mul(0.5));
-			const cf = CFrame.lookAt(mid, mid.add(axis), UP);
-			b.gold("HolyCovert", BALL, new Vector3(h * 0.055, h * 0.096, axis.Magnitude), cf, r.upper, rgb(235, 158, 48));
-			b.part("HolyShaft", BALL, new Vector3(h * 0.061, h * 0.028, axis.Magnitude * 0.91), cf, r.upper, rgb(255, 241, 189), Enum.Material.Neon);
-		}
-		// soft glow where the wing grows from the back, and motes drifting off the tendril tips
-		b.emitter(b.att(r.upper, rootBase), "HolyRootGlow", 3, (e) => {
-			e.Texture = TEX.mote;
-			e.Color = new ColorSequence(rgb(255, 238, 190));
-			e.Lifetime = new NumberRange(0.6, 0.9);
-			e.Speed = new NumberRange(0, 0);
-			e.Size = seq([0, u * 0.5], [1, u * 0.7]);
-			e.Transparency = seq([0, 1], [0.4, 0.55], [1, 1]);
-			e.LightEmission = 1;
-			e.LockedToPart = true;
-		});
-	}
-	// A sun clasp bridges the two wing roots, facing away from the torso.
-	const clasp = back.sub(r.look.mul(u * 0.21));
-	const diameter = u * 0.54;
-	b.gold("HolySun", CYL, new Vector3(u * 0.14, diameter, diameter), discCf(clasp, r.look), r.upper, rgb(194, 111, 27));
-	const face = clasp.sub(r.look.mul(u * 0.075));
-	b.part("HolyPearl", BALL, new Vector3(diameter * 0.46, diameter * 0.46, u * 0.12), CFrame.lookAt(face, face.sub(r.look)), r.upper, rgb(255, 240, 175), Enum.Material.Neon);
-	b.imagePart("HolySeal", new Vector3(diameter, diameter, 0.02), CFrame.lookAt(face, face.sub(r.look)), r.upper, [[Enum.NormalId.Front, TEX.halo]], 1.6);
-	for (const i of [1, 3, 13, 15]) {
-		b.emitter(tendrils[i].tip, "HolyTipMote", 1.6, (e) => {
-			e.Texture = TEX.mote;
-			e.Color = new ColorSequence(rgb(255, 226, 150), rgb(255, 252, 230));
-			e.Lifetime = new NumberRange(1.2, 2);
-			e.Speed = new NumberRange(0.2, 0.6);
-			e.Acceleration = new Vector3(0, 0.8, 0);
-			e.Size = seq([0, 0], [0.3, r.h * 0.035], [1, 0]);
-			e.Transparency = seq([0, 1], [0.25, 0.05], [1, 1]);
-			e.LightEmission = 1;
-		});
-	}
-	b.anim.push((t) => {
-		for (const x of tendrils) {
-			const w = math.sin(t * 1.65 - x.ph);
-			x.tip.Position = x.base.add(x.amp.mul(w));
-		}
-	});
-	// halo: a rune ring tilted towards the city camera above the head, slowly turning and bobbing
-	const hd = math.max(r.head.Size.X, r.head.Size.Z);
-	const hs = hd * 1.48;
-	const hpos = new Vector3(r.head.Position.X, r.headTop + h * 0.14, r.head.Position.Z).sub(r.look.mul(hd * 0.05));
-	const [, hweld] = b.imagePart("HolyHalo", new Vector3(hs, 0.03, hs), CFrame.lookAt(hpos, hpos.add(r.look), UP), r.head, [[Enum.NormalId.Top, TEX.halo], [Enum.NormalId.Bottom, TEX.halo]], 2);
-	const hbase = hweld.C0.mul(CFrame.Angles(math.rad(-20), 0, 0));
-	hweld.C0 = hbase;
-	b.anim.push((t) => {
-		hweld.C0 = hbase.mul(new CFrame(0, math.sin(t * 1.3) * hs * 0.02, 0)).mul(CFrame.Angles(0, t * 0.3, 0));
-	});
-	b.floor("HolyGlow", TEX.mote, r.m * 1.1, rgb(255, 225, 140), 0.5, 1.4);
-	b.emitter(r.upper, "HolyMote", 5, (e) => {
-		e.Texture = TEX.mote;
-		e.Color = new ColorSequence(rgb(255, 226, 150), rgb(255, 252, 230));
-		e.Lifetime = new NumberRange(1.8, 2.8);
-		e.Speed = new NumberRange(0.2, 0.6);
-		e.Acceleration = new Vector3(0, 1.2, 0);
-		e.Size = seq([0, 0], [0.3, r.h * 0.04], [1, 0]);
-		e.Transparency = seq([0, 1], [0.25, 0.1], [1, 1]);
-		e.LightEmission = 1;
-		e.Shape = Enum.ParticleEmitterShape.Box;
-		e.ShapeStyle = Enum.ParticleEmitterShapeStyle.Surface;
-	});
-	return b.handle();
-}
-
 // --------------------------------------------------------------------------------------------------------- demon
 // GROUND4 is the private foot flipbook in infernoPreviewFx.ts.
 const GROUND4 = "rbxassetid://17703352839";
@@ -842,7 +632,7 @@ function violetWings(b: Build, r: Rig): void {
 
 function buildDemon(r: Rig): LookHandle {
 	const b = new Build(r);
-	const { k, s, u, head } = r;
+	const { k, s, u } = r;
 	addRim(b, "demon");
 	if (wearsDemonRobes(r)) coat(b, r.head, true, "demon");
 	equipDemonArmor(b, r);
@@ -859,7 +649,7 @@ function buildDemon(r: Rig): LookHandle {
 		if (lastBurst !== undefined && burst === lastBurst + 1) {
 			for (const e of b.emitters) {
 				if (e.Texture === FIRE4 || e.Texture === GROUND4) {
-					e.Emit(e.Name === "DemonEyeFire" ? 1 : 2);
+					e.Emit(2);
 				}
 			}
 		}
@@ -890,57 +680,6 @@ function buildDemon(r: Rig): LookHandle {
 			e.SpreadAngle = new Vector2(16, 16);
 			setup(e);
 		});
-
-	const hd = head.Size.X;
-	for (const { side, at, ew, cf, tiger } of eyeFrames(r)) {
-		// Composite both lids, light and brow on a single face. The shadows fade at the temples.
-		const [, , labels] = b.imagePart("DemonEye", new Vector3(ew * 2.1, ew * 1.85, 0.012), cf, head, [[Enum.NormalId.Front, TEX.mote]], 1.65, rgb(26, 6, 49));
-		const shade = labels[0];
-		function layer(id: string, w: number, h: number, y: number, angle: number, tint: Color3, z: number): ImageLabel {
-			const img = new Instance("ImageLabel");
-			img.BackgroundTransparency = 1;
-			img.AnchorPoint = new Vector2(0.5, 0.5);
-			img.Position = UDim2.fromScale(0.5, 0.5 + y);
-			img.Size = UDim2.fromScale(w, h);
-			img.Rotation = angle * side;
-			img.Image = id;
-			img.ImageColor3 = tint;
-			img.ZIndex = z;
-			img.Parent = shade;
-			return img;
-		}
-		// Separate sockets leave the bridge clear. A soft falloff hides the painted iris
-		// without a hard rim against the face.
-		for (let i = 0; i < 3; i++) layer(TEX.mote, 1.21, tiger ? 0.79 : 1.05, 0, 11, rgb(13, 3, 27), 2);
-		layer(TEX.eye, 0.71, 1.08, 0, 19, rgb(87, 16, 184), 3);
-		layer(TEX.eye, 0.59, 0.78, 0, 19, rgb(144, 33, 255), 4);
-		const iris = layer(TEX.eye, 0.51, 0.56, 0, 19, rgb(212, 146, 255), 5);
-		// A steeper upper lid cuts a pointed inner corner and narrows the incandescent core.
-		const lid = layer(TEX.eye, 0.79, 0.43, -0.068, 24, rgb(11, 3, 23), 6);
-		lid.ImageTransparency = 0.1;
-		b.anim.push((t) => { iris.ImageTransparency = 0.09 + math.sin(t * 3.8) * 0.09; });
-		const trailDir = r.right.mul(side).add(UP.mul(0.4)).sub(r.look.mul(0.18)).Unit;
-		const ea = b.att(head, at.add(r.right.mul(side * ew * 0.28)).add(UP.mul(0.09 * ew)), trailDir);
-		fire(ea, "DemonEyeFire", 3, (e) => {
-			e.EmissionDirection = Enum.NormalId.Right;
-			e.Lifetime = new NumberRange(0.34, 0.55);
-			e.Speed = new NumberRange(hd * 0.59, hd * 0.86);
-			e.Size = flameSize(hd * 0.065, hd * 0.17);
-			e.SpreadAngle = new Vector2(6, 6);
-			e.Acceleration = UP.mul(hd * 0.66);
-			e.ZOffset = 0.05;
-			e.LockedToPart = true;
-			e.LightEmission = 0.22;
-		});
-		const tail = b.att(head, ea.WorldPosition.add(trailDir.mul(hd * 0.34)), trailDir);
-		const streak = b.beam(ea, tail, GLOW_DOT, new ColorSequence(rgb(145, 49, 255), rgb(63, 9, 198)), true);
-		streak.Width0 = ew * 0.47;
-		streak.Width1 = ew * 0.04;
-		streak.Transparency = seq([0, 0.08], [0.45, 0.3], [1, 1]);
-		streak.LightEmission = 0.48;
-		b.onFull.push((full) => { streak.Enabled = full; });
-	}
-
 
 	for (const [pos, arm, side] of shoulders(r)) {
 		const top = pos.add(r.right.mul(side * k * 0.46)).add(UP.mul(k * 0.33));
@@ -1060,7 +799,7 @@ function buildDemon(r: Rig): LookHandle {
 /** Builds the look of a version on a general model; undefined for normal, an unknown id, or while body parts are missing. */
 export function buildLook(mutationId: string, model: Model): LookHandle | undefined {
 	// A streamed stand can have its torso before its hands. Retry on the next LOD tick.
-	if (mutationId !== "holy" && model.GetAttribute("CharId") !== undefined &&
+	if (model.GetAttribute("CharId") !== undefined &&
 		(!model.FindFirstChild("RightHand") || !model.FindFirstChild("LeftHand"))) return undefined;
 	const rig = readRig(model);
 	if (rig === undefined) return undefined;
@@ -1072,7 +811,6 @@ export function buildLook(mutationId: string, model: Model): LookHandle | undefi
 		return build.handle();
 	}
 	if (mutationId === "thunder") return buildThunder(rig);
-	if (mutationId === "holy") return buildHoly(rig);
 	if (mutationId === "demon") return buildDemon(rig);
 	return undefined;
 }

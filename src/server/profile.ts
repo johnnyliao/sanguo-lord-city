@@ -1,4 +1,5 @@
-// Server-side save data for player profiles. DataStore with in-memory fallback (Studio / unpublished place).
+import { settleOnJoin } from "./transferLedger";
+// Server-side save data for player profiles. Studio uses isolated, in-memory records.
 import { rarityOf } from "shared/mutationRules";
 import { ARMS, sanitizeArmory } from "shared/armory";
 import { defaultProfile, getProfileRemotes, parseLordWeapon, PROFILE_VERSION, type Country, type Profile } from "shared/profileTypes";
@@ -34,7 +35,7 @@ const Players = game.GetService("Players");
 const RunService = game.GetService("RunService");
 const Workspace = game.GetService("Workspace");
 
-const STORE_NAME = "SanguoProfile_v1";
+const STORE_NAME = "LordCityProfiles_v1";
 const ATTEMPTS = 3;
 const RETRY_WAIT = 1;
 const AUTOSAVE_INTERVAL = 60;
@@ -56,15 +57,16 @@ const loading = new Set<Player>();
 /** Load failed after retries: defaults are used and nothing is written back, so real data is not overwritten. */
 const readOnly = new Set<Player>();
 const memoryStore = new Map<string, Profile>();
-let memoryMode = false;
+const memoryMode = RunService.IsStudio();
+const sessions = new Map<Player, string>();
+const saving = new Set<Player>();
+const releasing = new Set<Player>();
+let closing = false;
 
-type StoreResult = { kind: "ok" } | { kind: "unavailable"; err: string } | { kind: "failed"; err: string };
-type ClaimResult =
-	| { kind: "ok"; value: unknown; busy: boolean }
-	| { kind: "unavailable"; err: string }
-	| { kind: "failed"; err: string };
+type StoreResult = { kind: "ok" } | { kind: "failed"; err: string };
+type ClaimResult = { kind: "ok"; value: unknown; busy: boolean } | { kind: "failed"; err: string };
 
-/** Session lock stored with the save: the server (game.JobId) that has the profile, and when its lock was last refreshed. */
+/** Session lock stored with the save: the login (unique even on a same-server rejoin) that has the profile, and when its lock was last refreshed. */
 interface SessionLock {
 	jobId: string;
 	time: number;
@@ -208,7 +210,7 @@ function sanitizeGenerals(raw: unknown, recruited: string[]): OwnedGeneral[] {
 		seen.add(uid);
 		const bound = e.bound === true && !hasBound;
 		if (bound) hasBound = true;
-		const mutationId = typeIs(e.mutationId, "string") && e.mutationId !== "" ? e.mutationId : "normal";
+		const mutationId = e.mutationId === "holy" ? "thunder" : typeIs(e.mutationId, "string") && e.mutationId !== "" ? e.mutationId : "normal";
 		const gotAt = wholeNumber(e.gotAt) ?? wholeNumber(e.acquiredAt) ?? 0;
 		const source = e.acquiredSource;
 		out.push({
@@ -227,16 +229,16 @@ function sanitizeGenerals(raw: unknown, recruited: string[]): OwnedGeneral[] {
 }
 
 /**
- * City: up to CITY_SLOTS slots, each a general the lord owns (no duplicates) with a whole settledAt and a remainder
+ * City: up to the unlocked number of slots, each a general the lord owns (no duplicates) with a whole settledAt and a remainder
  * below UNITS_PER_GOLD. A slot that does not fit is dropped.
  */
-function sanitizeCity(raw: unknown, generals: OwnedGeneral[]): CitySave {
+function sanitizeCity(raw: unknown, generals: OwnedGeneral[], capacity: number): CitySave {
 	const out: CitySave = { slots: [] };
 	if (!typeIs(raw, "table")) return out;
 	const list = (raw as { [key: string]: unknown }).slots;
 	if (!typeIs(list, "table")) return out;
 	for (const x of list as unknown[]) {
-		if (out.slots.size() >= CITY_SLOTS) break;
+		if (out.slots.size() >= capacity) break;
 		if (!typeIs(x, "table")) continue;
 		const e = x as { [key: string]: unknown };
 		const uid = e.uid;
@@ -295,17 +297,20 @@ function sanitizeProfile(raw: unknown): Profile {
 	const d = defaultProfile();
 	if (!typeIs(raw, "table")) return d;
 	const r = raw as { [key: string]: unknown };
+	const slotCapacity = r.version === 6 && r.slotCapacity === CITY_SLOTS + 1 ? CITY_SLOTS + 1 : CITY_SLOTS;
 	const starter = r.starter;
 	const owned = typeIs(r.owned, "table") ? (r.owned as { [key: string]: unknown }) : {};
 	const loadout = typeIs(r.loadout, "table") ? (r.loadout as { [key: string]: unknown }) : {};
 	const recruited = asStringArray(r.recruited);
 	const generals = sanitizeGenerals(r.generals, recruited);
 	const shards = sanitizeCounts(r.shards);
-	const companion = r.companionId;
+	const city = sanitizeCity(r.city, generals, slotCapacity);
+	const companion = generals.find((g) => g.instanceId === r.companionId);
 	const p: Profile = {
 		version: PROFILE_VERSION,
-		discovered: asStringArray(r.discovered),
-		companionId: typeIs(companion, "string") && generals.some((g) => g.instanceId === companion) ? companion : undefined,
+		discovered: asStringArray(r.discovered).map((key) => key.gsub(":holy$", ":thunder")[0])
+			.filter((key, i, all) => all.indexOf(key) === i),
+		companionId: companion && !city.slots.some((s) => s.uid === companion.uid) ? companion.instanceId : undefined,
 		capturePity: sanitizeCounts(r.capturePity),
 		nextLegendaryCaptureAt: wholeNumber(r.nextLegendaryCaptureAt) ?? 0,
 		dailyStealCount: wholeNumber(r.dailyStealCount) ?? 0,
@@ -332,7 +337,8 @@ function sanitizeProfile(raw: unknown): Profile {
 		armory: sanitizeArmory(r.armory),
 		gear: sanitizeGear(r.gear),
 		generals,
-		city: sanitizeCity(r.city, generals),
+		slotCapacity,
+		city,
 		mutationBars: sanitizeCounts(r.mutationBars),
 		fragments: sanitizeCounts(r.fragments),
 		playSeconds: asNumber(r.playSeconds, d.playSeconds, 0),
@@ -462,37 +468,26 @@ function recordCollection(p: Profile): void {
 	}
 }
 
-/**
- * Turns a loaded DataStore value into a profile: migrates it to the current version, then cleans it up. A failed
- * migration leaves the DataStore save alone: the old data is used read-only for this session and the session lock taken
- * for the load is cleared.
- */
+// Reject damaged current-format saves instead of writing sanitized defaults over them.
+function checkedProfile(key: string, raw: unknown): Profile {
+	const p = migrateProfile(key, raw, os.time());
+	if (typeIs(raw, "table") && (raw as Profile).version === PROFILE_VERSION) {
+		const data = raw as Profile;
+		assert(wholeNumber(data.coins) !== undefined && p.coins === data.coins, "invalid coins");
+		assert(typeIs(data.generals, "table") && p.generals.size() === data.generals.size(), "invalid generals");
+		assert(typeIs(data.city?.slots, "table") && p.city.slots.size() === data.city.slots.size(), "invalid city slots");
+		assert(typeIs(data.armory?.owned, "table") && p.armory.owned.size() === data.armory.owned.size(), "invalid armory");
+		assert((p.armory.potions ?? 0) === (data.armory.potions ?? 0), "invalid potions");
+		assert(typeIs(data.gear?.owned, "table") && p.gear.owned.size() === data.gear.owned.size(), "invalid gear");
+		assert(typeIs(data.outfits?.owned, "table") && p.outfits.owned.size() === data.outfits.owned.size(), "invalid outfits");
+	}
+	return p;
+}
+
 function loadSave(key: string, raw: unknown): { profile: Profile; readOnly: boolean } {
-	const [ok, migrated] = pcall(() => migrateProfile(key, raw, os.time()));
-	if (ok) return { profile: migrated, readOnly: false };
-	warn("[profile] migration failed, save kept unchanged (read-only this session): " + key + " " + tostring(migrated));
-	if (!memoryMode) unlockStore(key);
-	const [usable, fallback] = pcall(() => sanitizeProfile(raw));
-	return { profile: usable ? fallback : defaultProfile(), readOnly: true };
+	return { profile: checkedProfile(key, raw), readOnly: false };
 }
 
-/** Switches the session to in-memory profiles. Warns only on the first switch. */
-function enterMemoryMode(err: string): void {
-	if (memoryMode) return;
-	memoryMode = true;
-	warn("[profile] DataStore unavailable, using in-memory profiles: " + err);
-}
-
-function hasText(s: string, needle: string): boolean {
-	const [start] = string.find(s, needle, 1, true);
-	return start !== undefined;
-}
-
-function isUnavailableError(err: string): boolean {
-	return hasText(err, "API") || hasText(err, "Studio") || hasText(err, "publish");
-}
-
-/** Parses the lock out of a raw DataStore value. A malformed lock counts as no lock. */
 function readLock(v: unknown): SessionLock | undefined {
 	if (!typeIs(v, "table")) return undefined;
 	const r = v as { [key: string]: unknown };
@@ -537,38 +532,39 @@ function updateStore(key: string, transform: (old: unknown) => StoredSave | unde
 		});
 		if (ok) return { kind: "ok" };
 		lastErr = tostring(res);
-		if (attempt === 1 && isUnavailableError(lastErr)) return { kind: "unavailable", err: lastErr };
 		if (attempt < ATTEMPTS) task.wait(RETRY_WAIT);
 	}
 	return { kind: "failed", err: lastErr };
 }
 
 /** Reads the save and takes the session lock in one UpdateAsync. busy = another server's fresh lock blocked it (nothing written). */
-function claimOnce(key: string): ClaimResult {
+function claimOnce(key: string, jobId: string, store = updateStore): ClaimResult {
 	let seen: unknown = undefined;
 	let busy = false;
-	const jobId = game.JobId;
-	const r = updateStore(key, (old: unknown) => {
+
+	const r = store(key, (old: unknown) => {
+		if (old !== undefined && !typeIs(old, "table")) error("invalid profile record");
 		seen = old;
 		busy = false;
 		const now = os.time();
 		const cur = readLock(old);
+		if (old !== undefined && (old as StoredSave).sessionLock !== undefined && !cur) error("invalid session lock");
 		if (lockIsFresh(cur, now) && !lockIsOurs(cur, jobId)) {
 			busy = true;
 			return undefined;
 		}
-		return withLock(old, { jobId, time: now });
+		return withLock(old ?? defaultProfile(), { jobId, time: now });
 	});
 	if (r.kind !== "ok") return r;
 	return { kind: "ok", value: seen, busy };
 }
 
 /** claimOnce, retried every LOCK_WAIT seconds while another server's fresh lock blocks it (LOCK_TRIES in total). */
-function claimSession(key: string): ClaimResult {
-	let result = claimOnce(key);
+function claimSession(key: string, jobId: string): ClaimResult {
+	let result = claimOnce(key, jobId);
 	for (let t = 2; t <= LOCK_TRIES && result.kind === "ok" && result.busy; t++) {
 		task.wait(LOCK_WAIT);
-		result = claimOnce(key);
+		result = claimOnce(key, jobId);
 	}
 	return result;
 }
@@ -577,13 +573,13 @@ function claimSession(key: string): ClaimResult {
  * Writes the snapshot unless another server holds the lock (locked = true, nothing written). release = true writes
  * without a lock (the last save of this session); otherwise the lock is written with a refreshed time.
  */
-function writeSession(key: string, snapshot: Profile, release: boolean): { result: StoreResult; locked: boolean } {
+function writeSession(key: string, jobId: string, snapshot: Profile, release: boolean, store = updateStore): { result: StoreResult; locked: boolean } {
 	let locked = false;
-	const jobId = game.JobId;
-	const result = updateStore(key, (old: unknown) => {
+
+	const result = store(key, (old: unknown) => {
 		locked = false;
 		const cur = readLock(old);
-		if (cur !== undefined && !lockIsOurs(cur, jobId)) {
+		if (!lockIsOurs(cur, jobId)) {
 			locked = true;
 			return undefined;
 		}
@@ -594,29 +590,20 @@ function writeSession(key: string, snapshot: Profile, release: boolean): { resul
 }
 
 /** Clears our session lock and nothing else. Used when a load finishes after the player already left. */
-function unlockStore(key: string): void {
-	const jobId = game.JobId;
+function unlockStore(key: string, jobId: string): void {
+
 	const r = updateStore(key, (old: unknown) => (lockIsOurs(readLock(old), jobId) ? withLock(old, undefined) : undefined));
 	if (r.kind === "failed") warn("[profile] could not clear session lock: " + key + " " + r.err);
 }
 
-function fetchProfile(key: string): { profile: Profile; readOnly: boolean } {
-	if (game.PlaceId === 0) enterMemoryMode("game.PlaceId is 0 (place not published)");
-	if (!memoryMode) {
-		const result = claimSession(key);
-		if (result.kind === "ok") {
-			if (result.busy) warn("[profile] session locked by another server, profile is read-only this session: " + key);
-			const loaded = loadSave(key, result.value);
-			return { profile: loaded.profile, readOnly: result.busy || loaded.readOnly };
-		}
-		if (result.kind === "failed") {
-			warn("[profile] load failed after retries, profile is read-only this session: " + key + " " + result.err);
-			return { profile: defaultProfile(), readOnly: true };
-		}
-		enterMemoryMode(result.err);
+function fetchProfile(key: string, token: string): { profile: Profile; readOnly: boolean } {
+	if (memoryMode) return loadSave(key, memoryStore.get(key));
+	const result = claimSession(key, token);
+	if (result.kind === "failed" || result.busy) {
+		warn("[profile] cannot claim " + key + " " + (result.kind === "failed" ? result.err : "busy"));
+		return { profile: defaultProfile(), readOnly: true };
 	}
-	const m = memoryStore.get(key);
-	return loadSave(key, m);
+	return loadSave(key, result.value);
 }
 
 /** 把等級與流派同步成玩家屬性（LordLevel、LordClass），大廳頭銜（lobbyPlayers.server.ts）監聽這兩個屬性。 */
@@ -685,19 +672,9 @@ function applyDebugLordLevel(player: Player, p: Profile): void {
 	print(`[profile] debug lord level ${player.Name} -> ${p.lordLevel}`);
 }
 
-/** Whether this session keeps profiles in memory (Studio / unpublished place, or a DataStore failure). */
+/** Whether this session keeps profiles in memory (Studio only). */
 export function isMemoryMode(): boolean {
 	return memoryMode;
-}
-
-/**
- * Runs on a freshly loaded save before it is cached (transferLedger.ts settles the general moves here). Returns false when
- * the save could not be settled: the profile is then read-only this session. Set once by stealService.ts.
- */
-let loadHook: ((player: Player, p: Profile) => boolean) | undefined;
-
-export function setLoadHook(fn: (player: Player, p: Profile) => boolean): void {
-	loadHook = fn;
 }
 
 /** Runs before a player's save is released (PlayerRemoving and server close). May yield. Set by stealService.ts. */
@@ -835,21 +812,28 @@ export function loadProfile(player: Player): Profile {
 	const again = cache.get(player);
 	if (again !== undefined) return again;
 
+	if (closing || player.Parent !== Players || readOnly.has(player)) return defaultProfile();
 	loading.add(player);
-	const fetched = fetchProfile(keyFor(player));
+	const token = game.GetService("HttpService").GenerateGUID(false);
+	const key = keyFor(player);
+	const [ok, fetched] = pcall(() => {
+		const data = fetchProfile(key, token);
+		if (data.readOnly) return data;
+		if (!settleOnJoin(player, data.profile)) error("transfer ledger unavailable");
+		return data;
+	});
+	if (!ok || fetched.readOnly || closing || player.Parent !== Players) {
+		if (!ok) warn("[profile] load aborted", key, fetched);
+		if (player.Parent === Players) {
+			readOnly.add(player);
+			player.Kick("存檔暫時無法安全載入，請稍後重新加入。");
+		}
+		if (!memoryMode) unlockStore(key, token);
+		loading.delete(player);
+		return defaultProfile();
+	}
+	sessions.set(player, token);
 	loading.delete(player);
-	if (fetched.readOnly) readOnly.add(player);
-	// Generals moved to or from this save while it was away are settled before the save is cached (transferLedger.ts).
-	if (!fetched.readOnly && loadHook !== undefined && !loadHook(player, fetched.profile)) {
-		readOnly.add(player);
-		warn("[profile] transfer ledger could not be read, profile is read-only this session: " + player.Name);
-	}
-	// Player left while loading: hand back the data but do not cache it (nothing would release it).
-	// The lock taken by this load is given back here, otherwise other servers would wait for it to expire.
-	if (player.Parent === undefined) {
-		if (!fetched.readOnly && !memoryMode) unlockStore(keyFor(player));
-		return fetched.profile;
-	}
 	applyDebugQuickStart(player, fetched.profile);
 	recordCollection(fetched.profile);
 	cache.set(player, fetched.profile);
@@ -861,7 +845,7 @@ export function loadProfile(player: Player): Profile {
 	// the gold reach the save together and a relog cannot pay the same time twice.
 	const off = settleIncome(player);
 	if (off.gold > 0) offlineGain.set(player, off);
-	if (off.seconds > 0 && !fetched.readOnly) saveProfile(player);
+	if (off.seconds > 0) saveProfile(player);
 	return fetched.profile;
 }
 
@@ -872,28 +856,35 @@ export function getProfile(player: Player): Profile | undefined {
 
 /** Do not sell items when a failed load or lost lock has made the profile read-only. */
 export function canShop(player: Player): boolean {
-	return cache.has(player) && !readOnly.has(player);
+	return cache.has(player) && !readOnly.has(player) && !releasing.has(player) && !closing;
 }
 
 /** Mutates the cached profile, marks it dirty and notifies the client. Loads first if needed (yields). */
-export function updateProfile(player: Player, mutator: (p: Profile) => void): Profile {
+export function updateProfile(player: Player, mutator: (p: Profile) => void, preserveSalvage = false): Profile {
 	let p = cache.get(player);
 	if (p === undefined) p = loadProfile(player);
 	const before = p.generals;
+	if (readOnly.has(player) || cache.get(player) !== p) return p;
 	mutator(p);
+	if (p.companionId !== undefined) {
+		const active = p.generals.find((g) => g.instanceId === p!.companionId);
+		if (!active || p.city.slots.some((s) => s.uid === active.uid)) p.companionId = undefined;
+	}
 	if (before !== p.generals) {
 		const oldVersions = new Map<string, string>();
 		for (const g of before) oldVersions.set(g.uid, g.mutationId);
 		for (const g of p.generals) {
 			const old = oldVersions.get(g.uid);
-			if (old !== undefined && old !== g.mutationId) g.salvageValue = standardSalvage(g.mutationId);
+			if (!preserveSalvage && old !== undefined && old !== g.mutationId) g.salvageValue = standardSalvage(g.mutationId);
 		}
 		recordCollection(p);
 	}
 	if (cache.get(player) === p) {
 		dirty.add(player);
-		remotes.ProfileChanged.FireClient(player, p);
-		syncLordAttributes(player, p);
+		if (player.Parent === Players && !releasing.has(player)) {
+			remotes.ProfileChanged.FireClient(player, p);
+			syncLordAttributes(player, p);
+		}
 	}
 	return p;
 }
@@ -907,47 +898,68 @@ function persistProfile(player: Player, release: boolean): void {
 		return;
 	}
 	const key = keyFor(player);
+	const token = sessions.get(player);
+	if (!token) return;
 	const snapshot = copyProfile(p);
+	checkedProfile(key, snapshot);
 	dirty.delete(player);
-
-	if (!memoryMode) {
-		const written = writeSession(key, snapshot, release);
-		if (written.locked) {
-			readOnly.add(player);
-			warn("[profile] not saved (another server holds the session lock, read-only now): " + player.Name);
-			return;
-		}
-		const result = written.result;
-		if (result.kind === "failed") {
-			dirty.add(player);
-			warn("[profile] save failed for " + player.Name + ", will retry on next autosave: " + result.err);
-			return;
-		}
-		if (result.kind === "ok") {
-			print("[profile] saved", player.Name);
-			return;
-		}
-		enterMemoryMode(result.err);
+	if (memoryMode) {
+		memoryStore.set(key, snapshot);
+		return;
 	}
-	memoryStore.set(key, snapshot);
-	print("[profile] saved (memory)", player.Name);
+	const written = writeSession(key, token, snapshot, release);
+	if (written.locked) {
+		readOnly.add(player);
+		warn("[profile] lock lost", key);
+		if (player.Parent === Players) player.Kick("存檔連線已變更，請重新加入。");
+	} else if (written.result.kind === "failed") {
+		dirty.add(player);
+		warn("[profile] save failed", key, written.result.err);
+		// Disconnect after retries. PlayerRemoving makes a final attempt while we still own the lock.
+		if (!release && player.Parent === Players) player.Kick("存檔連線中斷，最近進度可能未保存。請稍後重新加入。");
+	}
 }
 
 /** Best-effort save of the cached profile. Yields. */
 export function saveProfile(player: Player): void {
-	persistProfile(player, false);
+	while (saving.has(player) && !releasing.has(player)) task.wait();
+	if (releasing.has(player) || !cache.has(player)) return;
+	saving.add(player);
+	const [ok, err] = pcall(() => persistProfile(player, false));
+	saving.delete(player);
+	if (!ok) {
+		warn("[profile] save error", err);
+		if (player.Parent === Players) player.Kick("無法安全保存進度，請稍後重新加入。");
+	}
 }
 
-/** Saves, clears the session lock, then drops the player's cached profile. Call on PlayerRemoving. Yields. */
 export function releaseProfile(player: Player): void {
-	for (const fn of releaseHooks) fn(player);
-	settleIncome(player);
-	persistProfile(player, true);
+	if (releasing.has(player)) {
+		while (releasing.has(player)) task.wait();
+		return;
+	}
+	if (!cache.has(player)) {
+		readOnly.delete(player);
+		return;
+	}
+	releasing.add(player);
+	while (saving.has(player)) task.wait();
+	for (const fn of releaseHooks) {
+		const [ok, err] = pcall(() => fn(player));
+		if (!ok) warn("[profile] release hook failed", err);
+	}
+	const [ok, err] = pcall(() => {
+		settleIncome(player);
+		persistProfile(player, true);
+	});
+	if (!ok) warn("[profile] final save error", err);
 	cache.delete(player);
+	sessions.delete(player);
 	dirty.delete(player);
 	readOnly.delete(player);
 	playMark.delete(player);
 	offlineGain.delete(player);
+	releasing.delete(player);
 }
 
 // Autosave every cached profile each AUTOSAVE_INTERVAL seconds (not only dirty ones: the save also refreshes
@@ -963,9 +975,10 @@ task.spawn(() => {
 
 // Save every cached profile on server shutdown, in parallel, waiting up to BIND_TO_CLOSE_TIMEOUT seconds.
 game.BindToClose(() => {
-	const list = Players.GetPlayers();
+	closing = true;
+	const list: Player[] = [];
+	for (const [p] of cache) list.push(p);
 	let pending = list.size();
-	if (pending === 0) return;
 	for (const p of list) {
 		task.spawn(() => {
 			releaseProfile(p);
@@ -973,7 +986,7 @@ game.BindToClose(() => {
 		});
 	}
 	const start = os.clock();
-	while (pending > 0 && os.clock() - start < BIND_TO_CLOSE_TIMEOUT) task.wait(0.2);
+	while ((pending > 0 || !loading.isEmpty()) && os.clock() - start < BIND_TO_CLOSE_TIMEOUT) task.wait(0.2);
 });
 
 /**
@@ -1057,6 +1070,15 @@ export function selfTestMigrate(): string[] {
 		"migrate: an old save has no mutation bars or fragments (both empty)",
 	);
 
+	expect(p1.slotCapacity === 3 && sanitizeProfile({ ...p1, slotCapacity: 99 }).slotCapacity === 3, "capacity: default and invalid");
+	const expanded = copyProfile(p1);
+	expanded.slotCapacity = 4;
+	expanded.city.slots.push({ uid: "g4", settledAt: now, remainder: 25 });
+	const reloaded = migrateProfile("qa", expanded, now + 60);
+	expect(reloaded.slotCapacity === 4 && reloaded.city.slots[3]?.remainder === 25, "capacity: reload preserves paid slot");
+	expanded.city.slots = [];
+	expect(sanitizeProfile(expanded).slotCapacity === 4, "capacity: recall keeps unlock");
+
 	// A version 5 save with broken slots is cleaned up and stays the same on a second run.
 	const v5bad: Record<string, unknown> = {
 		version: 5,
@@ -1101,13 +1123,21 @@ export function selfTestMigrate(): string[] {
 	expect(upgraded.version === 6 && upgraded.generals.size() === 103 && upgraded.shards.common === 7 &&
 		isEmptyCounts(upgraded.mutationBars) && isEmptyCounts(upgraded.fragments), "v6: full overflow conversion");
 	expect(upgraded.generals[0].isStarter && upgraded.generals[0].acquiredAt === 123 &&
-		upgraded.generals[0].salvageValue === 10 && upgraded.generals[1].salvageValue === 1250 &&
+		upgraded.generals[0].salvageValue === 50 && upgraded.generals[1].salvageValue === 1250 &&
 		upgraded.generals.filter((g) => g.charId === "guanyu" && g.mutationId === "normal").size() === 50 &&
 		upgraded.discovered.includes("zhaoyun:demon"), "v6: provenance, collection and values");
 	expect(upgraded.coins === 789 && upgraded.armory.equipped === arm && upgraded.tutorialGoldPaid &&
 		upgraded.cleared[0] === "tutorial", "v6: progress kept");
 	expect(same(upgraded, migrateProfile("test", legacy, now + 1)) &&
 		same(upgraded, migrateProfile("test", upgraded, now + 1)), "v6: deterministic conversion and reload");
+	const retired = copyProfile(upgraded);
+	retired.generals[0].mutationId = "holy";
+	retired.generals[0].salvageValue = 173;
+	retired.discovered = ["guanyu:holy", "guanyu:thunder"];
+	const restored = migrateProfile("test", retired, now);
+	expect(restored.generals[0].mutationId === "thunder" && restored.generals[0].salvageValue === 173 &&
+		!restored.discovered.includes("guanyu:holy") && restored.discovered.filter((key) => key === "guanyu:thunder").size() === 1 &&
+		same(restored, migrateProfile("test", restored, now)), "retired tier keeps value on reload");
 	upgraded.capturePity.rare = 8;
 	upgraded.dailyStealCount = 2;
 	upgraded.companionId = "other";
@@ -1122,5 +1152,48 @@ export function selfTestMigrate(): string[] {
 
 	expect(same(b1, migrateV4toV5(b1, now)), "migrate: a version 5 save gives the same result when migrated again");
 
+	return fails;
+}
+
+// Simulate two logins against one isolated record without connecting to a live DataStore.
+export function selfTestSessions(): string[] {
+	const fails: string[] = [];
+	let row: StoredSave = defaultProfile();
+	row.coins = 27;
+	const store: typeof updateStore = (_, transform) => {
+		const value = transform(row);
+		if (value) row = value;
+		return { kind: "ok" };
+	};
+	const valid = defaultProfile();
+	valid.coins = 189;
+	valid.armory.potions = 3;
+	valid.armory.owned = [ARMS[0].id];
+	valid.armory.equipped = ARMS[0].id;
+	valid.generals = ["xuchu", "zhangliao"].map((charId) => ({
+		charId, uid: charId, instanceId: charId, mutationId: "normal", bound: false, isStarter: false, gotAt: 1,
+	}));
+	valid.city.slots.push({uid: "xuchu", settledAt: 100, remainder: 1});
+	valid.companionId = "zhangliao";
+	const again = checkedProfile("test", copyProfile(valid));
+	if (again.coins !== 189 || again.armory.potions !== 3 || again.armory.equipped !== ARMS[0].id ||
+		again.companionId !== "zhangliao" || again.city.slots[0]?.uid !== "xuchu") fails.push("inventory round trip");
+	const damaged = defaultProfile();
+	damaged.coins = -1;
+	const [accepted] = pcall(() => checkedProfile("test", damaged));
+	if (accepted) fails.push("invalid balance");
+	const a = claimOnce("test", "a", store);
+	const b = claimOnce("test", "b", store);
+	if (a.kind !== "ok" || a.busy || b.kind !== "ok" || !b.busy) fails.push("collision");
+	const snapshot = defaultProfile();
+	snapshot.coins = 81;
+	if (!writeSession("test", "b", snapshot, false, store).locked || row.coins !== 27) fails.push("foreign write");
+	if (writeSession("test", "a", snapshot, true, store).locked || row.sessionLock || tonumber(row.coins) !== 81) fails.push("release");
+	if (!writeSession("test", "a", defaultProfile(), false, store).locked || tonumber(row.coins) !== 81) fails.push("late save");
+	row = withLock(row, { jobId: "a", time: os.time() - LOCK_TTL - 1 });
+	const takeover = claimOnce("test", "b", store);
+	if (takeover.kind !== "ok" || takeover.busy || !writeSession("test", "a", snapshot, true, store).locked) fails.push("expired lock");
+	const failed = writeSession("test", "b", snapshot, false, () => ({ kind: "failed", err: "API unavailable" }));
+	if (failed.result.kind !== "failed" || memoryMode !== RunService.IsStudio()) fails.push("store failure");
 	return fails;
 }

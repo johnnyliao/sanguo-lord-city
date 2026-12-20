@@ -4,7 +4,7 @@ import type { LordWeapon } from "shared/net";
 import type { CosmeticsSave } from "shared/cosmetics";
 import { emptyGear, type GearSave } from "shared/equipment";
 import { defaultOutfitsSave, type OutfitsSave } from "shared/outfits";
-import type { CitySave, OwnedGeneral, RaidEntry, RevengeToken } from "shared/city";
+import { CITY_SLOTS, type CitySave, type OwnedGeneral, type RaidEntry, type RevengeToken } from "shared/city";
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
 const RunService = game.GetService("RunService");
 
@@ -62,10 +62,11 @@ export interface Profile {
 	dailyStealCount: number;
 	shards: Record<import("shared/mutationRules").Rarity, number>;
 	/** The lord city: up to 3 general slots that produce gold. */
+	slotCapacity: number;
 	city: CitySave;
 	/** 變異條 per charId: duplicates counted toward the next upgrade of that general (mutationRules.ts). Never cleared by steals. */
 	mutationBars: Record<string, number>;
-	/** Fragments per charId: duplicates of a holy or higher general (mutationRules.ts). */
+	/** Fragments per charId: duplicates of a thunder or higher general (mutationRules.ts). */
 	fragments: Record<string, number>;
 	/** Online play time in seconds (counted at each settle; offline time is never counted). */
 	playSeconds: number;
@@ -108,6 +109,7 @@ export function defaultProfile(): Profile {
 		city: { slots: [] },
 		mutationBars: {},
 		fragments: {},
+		slotCapacity: CITY_SLOTS,
 		playSeconds: 0,
 		tutorialGoldPaid: false,
 		revenge: [],

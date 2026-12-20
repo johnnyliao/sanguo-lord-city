@@ -76,7 +76,7 @@ export function openInventoryService(shop: Model, origin: CFrame) {
 			if (count < 1) return reply("請到主城道具商店購買藥水");
 			if (hum.Health >= hum.MaxHealth) return reply("生命已滿");
 			ready.set(player, now + POTION.cooldown);
-			hum.Health = math.min(hum.MaxHealth, hum.Health + hum.MaxHealth * POTION.heal);
+			hum.Health = math.min(hum.MaxHealth, hum.Health + hum.MaxHealth * POTION.heal * (player.GetAttribute("CompanionChar") === "xiaoqiao" ? 1.2 : 1));
 			updateProfile(player, (profile) => { profile.armory.potions = count - 1; });
 			reply("已使用補血藥水");
 		}

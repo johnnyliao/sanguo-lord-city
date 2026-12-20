@@ -28,7 +28,7 @@ const ELITE_SIZE_MULT = 1.3;
 const ATTACK_STATS: Record<EnemyKind, { reach: number; damage: number; cooldown: number }> = {
 	normal: { reach: 5, damage: 8, cooldown: 1.6 },
 	elite: { reach: 5, damage: 12, cooldown: 1.3 },
-	general: { reach: 6, damage: 15, cooldown: 1.0 },
+	general: { reach: 6, damage: 15, cooldown: 0.85 },
 };
 /** Swing timing: the enemy stands still and faces its target for WINDUP (the telegraph), the swing animation starts, the blow lands IMPACT_AT later, and the swing ends SWING_TIME after it started. */
 const WINDUP = 0.2;
@@ -197,7 +197,7 @@ function loadTrack(animator: Animator, id: string, looped: boolean): AnimationTr
 }
 
 /** Loads the idle, run and swing clips on the server Animator and starts the idle one. */
-function playMoveAnims(humanoid: Humanoid, attackId: string): EnemyAnims {
+export function playMoveAnims(humanoid: Humanoid, attackId: string): EnemyAnims {
 	let animator = humanoid.FindFirstChildOfClass("Animator");
 	if (animator === undefined) {
 		animator = new Instance("Animator");
@@ -308,7 +308,19 @@ function strike(e: Enemy, target: BasePart): void {
 		const facing = new Vector3(look.X, 0, look.Z).Unit.Dot(to.Unit);
 		if (facing <= SWING_FRONT) return;
 	}
-	hum.TakeDamage(e.damage);
+	const player = Players.GetPlayerFromCharacter(target.Parent as Model);
+	const id = player?.GetAttribute("CompanionChar");
+	let damage = id === "xuchu" ? e.damage * 0.92 : e.damage;
+	if (player) {
+		player.SetAttribute("FieldCombatAt", os.clock());
+		if (id === "sunquan") {
+			const shield = (player.GetAttribute("GuardHP") as number | undefined) ?? 0;
+			const absorbed = math.min(damage, shield);
+			player.SetAttribute("GuardHP", shield - absorbed);
+			damage -= absorbed;
+		}
+	}
+	hum.TakeDamage(damage);
 }
 
 /** Advances the swing in progress: clip start, the blow, and the end (the idle clip comes back). */
@@ -527,6 +539,17 @@ export function knockEnemy(model: Model, velocity: Vector3, force: "light" | "he
 	const flat = new Vector3(velocity.X, 0, velocity.Z);
 	const impulse = flat.mul(heavy ? 0.82 : 0.29);
 	e.root.AssemblyLinearVelocity = new Vector3(impulse.X, math.clamp(e.root.AssemblyLinearVelocity.Y, -24, 0), impulse.Z);
+}
+
+/** Withdraw a living guard without a defeat event or loot. */
+export function withdrawGuard(model: Model): void {
+	const e = enemies.get(model);
+	if (!e) return;
+	e.dead = true;
+	enemies.delete(model);
+	cancelSwing(e);
+	CollectionService.RemoveTag(model, ENEMY_TAG);
+	fadeAndRemove(model);
 }
 
 /** Removes every living enemy at once (dev / test cleanup). */

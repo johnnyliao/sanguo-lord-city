@@ -1,24 +1,28 @@
+import { openMerge, closeMerge } from "./mergeUi";
+import { SUPPORT } from "shared/companionRules";
 import { styleMenu } from "./battleHud";
-// 武將庫 (lord city panel): the button next to 試衣間 (or the G key) opens it. Top: 3 slot cards where the generals stand.
+// 武將庫 (lord city panel): the roster button (or the G key) opens it. Top: 4 slot cards where the generals stand.
 // Bottom: the stock. Pick a stock general, then press a slot to put it there (a full city swaps the one in that slot back
 // to the stock); press 收回 on a slot general to take it back. Every change first shows 總收入：每分鐘 X → Y 金 and waits
 // for 確定. The client only sends intents (CityNet); the roster the server sends back is the truth.
-import { assignToSlot, CITY_SLOTS, goldPerMin, incomePerMin, landingIndex, recallFromSlot, type CitySave, type OwnedGeneral } from "shared/city";
+import { assignToSlot, CITY_SLOTS, FOURTH_SLOT_COST, goldPerMin, incomePerMin, landingIndex, recallFromSlot, type CitySave, type OwnedGeneral } from "shared/city";
 import { COUNTRY_INFO, RAW_CHARACTERS } from "shared/combat/data";
 import { getCityRemotes, type CityRoster } from "shared/cityNet";
 import { factionColor } from "shared/factionColor";
-import { BLACK, button, frame, GREY, text } from "./ui";
+import { portraitFor } from "./artIds";
+import { mutationDef } from "shared/mutationRules";
+import { button, frame, GREY, text } from "./ui";
 
 const Players = game.GetService("Players");
 const UserInputService = game.GetService("UserInputService");
 const Workspace = game.GetService("Workspace");
 
 /** Panel size in pixels; the slot cards and the stock box are laid out inside it. */
-const touch = UserInputService.TouchEnabled;
+let short = false;
 let compact = false;
 let panelWidth = 600;
 let slotWidth = 184;
-const SLOT_GAP = 10;
+let slotGap = 10;
 let slotTop = 84;
 let slotHeight = 150;
 let stockTop = 270;
@@ -28,17 +32,72 @@ const TOGGLE_KEY = Enum.KeyCode.G;
 /** Seconds the offline-income notice stays on screen. */
 const TOAST_SECONDS = 4;
 
-const PANEL_COLOR = Color3.fromRGB(26, 24, 32);
-const CARD = Color3.fromRGB(34, 30, 40);
-const ROW = Color3.fromRGB(52, 48, 60);
-const ROW_SELECTED = Color3.fromRGB(122, 94, 38);
+const PANEL_COLOR = Color3.fromHex("112238");
+const CARD = Color3.fromHex("203951");
+const ROW = Color3.fromHex("233e57");
+const INK = Color3.fromHex("0b192b");
+const EDGE = Color3.fromHex("42617c");
+const MUTED = Color3.fromHex("b7cee1");
+const MINT = Color3.fromHex("72efc6");
+const BRASS = Color3.fromHex("b69253");
+const JADE = Color3.fromHex("167d73");
+function offset(x: number, y: number) { return UDim2.fromOffset(x, y); }
+
+function trim(box: GuiObject, color: Color3, radius = 9) {
+	const corner = new Instance("UICorner");
+	corner.CornerRadius = new UDim(0, radius);
+	corner.Parent = box;
+	const border = new Instance("UIStroke");
+	border.ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
+	border.Color = color;
+	border.Parent = box;
+}
+function wash(box: GuiObject, top: Color3, bottom: Color3) {
+	box.BackgroundColor3 = Color3.fromRGB(255, 255, 255);
+	const grad = new Instance("UIGradient");
+	grad.Color = new ColorSequence(top, bottom);
+	grad.Rotation = 90;
+	grad.Parent = box;
+}
+function caption(parent: Instance, value: string, x: number, y: number, w: number, h: number, color: Color3, left = false) {
+	const t = text(parent, value, offset(w, h), offset(x, y));
+	t.TextColor3 = color;
+	t.TextStrokeTransparency = 1;
+	if (left) t.TextXAlignment = Enum.TextXAlignment.Left;
+	return t;
+}
+function command(parent: Instance, title: string, x: number, y: number, w: number, h: number, color: Color3, size = 17) {
+	const btn = button(parent, title, offset(w, h), offset(x, y), color);
+	btn.BackgroundTransparency = 0;
+	const cap = new Instance("UITextSizeConstraint");
+	cap.MaxTextSize = size;
+	cap.Parent = btn;
+	return btn;
+}
+function portrait(parent: Instance, g: OwnedGeneral, x: number, y: number, size: number) {
+	const country = charDef(g.charId)?.country;
+	const hue = country ? factionColor(country) : BRASS;
+	const icon = new Instance("ImageLabel");
+	icon.Size = offset(size, size);
+	icon.Position = offset(x, y);
+	icon.Image = portraitFor(g.charId) ?? "";
+	icon.ScaleType = Enum.ScaleType.Crop;
+	icon.BackgroundColor3 = INK.Lerp(hue, 0.36);
+	icon.BorderSizePixel = 0;
+	icon.Parent = parent;
+	trim(icon, hue.Lerp(GOLD_TEXT, 0.36), math.floor(size / 4));
+}
+function titleOf(g: OwnedGeneral) {
+	const rank = g.mutationId === "normal" ? "" : mutationDef(g.mutationId).name;
+	return rank + nameOfCharId(g.charId);
+}
 const BUTTON = Color3.fromRGB(40, 40, 48);
 const GOLD_TEXT = Color3.fromRGB(255, 214, 120);
 const CONFIRM = Color3.fromRGB(60, 110, 60);
 const CANCEL = Color3.fromRGB(110, 60, 60);
 
 /** A change waiting for 確定. */
-type Pending = { kind: "assign"; uid: string; slot: number } | { kind: "recall"; uid: string };
+type Pending = { kind: "unlock" } | { kind: "assign"; uid: string; slot: number } | { kind: "recall"; uid: string };
 
 const player = Players.LocalPlayer;
 const remotes = getCityRemotes();
@@ -47,14 +106,17 @@ const gui = new Instance("ScreenGui");
 gui.Name = "CityUi";
 gui.ResetOnSpawn = false;
 gui.DisplayOrder = 25;
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling;
 gui.Parent = player.WaitForChild("PlayerGui");
 
 const area = frame(gui, UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0), PANEL_COLOR, 1);
 area.Name = "RosterArea";
+area.BackgroundColor3 = Color3.fromHex("050c17");
 const panel = frame(area, UDim2.fromOffset(600, 400), UDim2.fromScale(0.5, 0.5), PANEL_COLOR, 0.05);
 panel.AnchorPoint = new Vector2(0.5, 0.5);
 panel.Visible = false;
 panel.Active = true;
+panel.BackgroundTransparency = 0;
 const scale = new Instance("UIScale");
 scale.Parent = panel;
 
@@ -62,6 +124,7 @@ let open = false;
 let roster: CityRoster | undefined;
 let selected: string | undefined;
 let pending: Pending | undefined;
+let scrollTop = 0;
 
 function charDef(charId: string) {
 	return RAW_CHARACTERS.find((d) => d.id === charId);
@@ -86,7 +149,11 @@ function stockOf(r: CityRoster): OwnedGeneral[] {
 }
 
 function setOpen(value: boolean): void {
+	closeMerge();
 	open = value;
+	scrollTop = 0;
+	area.BackgroundTransparency = open ? 0.38 : 1;
+	area.Active = open;
 	player.SetAttribute("RosterOpen", open);
 	selected = undefined;
 	pending = undefined;
@@ -101,22 +168,25 @@ function cityOf(r: CityRoster): CitySave {
 
 /** Income before and after a pending change; after is undefined when the change cannot be made. */
 function previewOf(r: CityRoster, action: Pending): { before: number; after: number | undefined } {
+	if (action.kind === "unlock") return { before: r.incomePerMin, after: r.gold >= FOURTH_SLOT_COST ? r.incomePerMin : undefined };
 	const city = cityOf(r);
-	const after = action.kind === "assign" ? assignToSlot(city, r.generals, action.uid, action.slot, 0) : recallFromSlot(city, r.generals, action.uid, 0);
+	const after = action.kind === "assign" ? assignToSlot(city, r.generals, action.uid, action.slot, 0, r.slotCapacity) : recallFromSlot(city, r.generals, action.uid, 0);
 	return { before: incomePerMin(city, r.generals), after: after !== undefined ? incomePerMin(after.city, r.generals) : undefined };
 }
 
 function confirmText(r: CityRoster, action: Pending): string {
+	if (action.kind === "unlock") return `花 ${FOURTH_SLOT_COST} 金永久解鎖第 4 格？`;
 	if (action.kind === "recall") return `${nameOfUid(r, action.uid)} 收回庫存`;
 	const occupant = r.slots[action.slot] as string | undefined;
-	const full = r.slots.size() >= CITY_SLOTS && !r.slots.includes(action.uid);
+	const full = r.slots.size() >= r.slotCapacity && !r.slots.includes(action.uid);
 	const swap = full && occupant !== undefined ? `（${nameOfUid(r, occupant)} 回庫存）` : "";
 	const landing = landingIndex(cityOf(r).slots, action.uid, action.slot);
 	return `${nameOfUid(r, action.uid)} 放到第 ${landing + 1} 格${swap}`;
 }
 
 function sendPending(action: Pending): void {
-	if (action.kind === "assign") remotes.Assign.FireServer(action.uid, action.slot);
+	if (action.kind === "unlock") remotes.UnlockFourth.FireServer();
+	else if (action.kind === "assign") remotes.Assign.FireServer(action.uid, action.slot);
 	else remotes.Recall.FireServer(action.uid);
 	pending = undefined;
 	selected = undefined;
@@ -124,104 +194,173 @@ function sendPending(action: Pending): void {
 }
 
 function buildSlotCard(r: CityRoster, index: number): void {
-	const x = 16 + index * (slotWidth + SLOT_GAP);
-	const card = frame(panel, UDim2.fromOffset(slotWidth, slotHeight), UDim2.fromOffset(x, slotTop), CARD, 0.05);
+	const x = 16 + index * (slotWidth + slotGap);
+	const card = frame(panel, offset(slotWidth, slotHeight), offset(x, slotTop), CARD, 0);
+	const locked = index >= r.slotCapacity;
 	const uid = r.slots[index] as string | undefined;
 	const general = uid !== undefined ? generalOf(r, uid) : undefined;
-	if (!compact) text(card, `第 ${index + 1} 格`, UDim2.fromOffset(slotWidth - 16, 22), UDim2.fromOffset(8, 6));
-
-	if (general === undefined) {
-		text(card, compact ? `第 ${index + 1} 格` : "空位", UDim2.fromOffset(slotWidth - 16, compact ? 26 : 46), UDim2.fromOffset(8, compact ? 2 : 34));
-	} else {
-		const def = charDef(general.charId);
-		const stroke = new Instance("UIStroke");
-		stroke.Color = def !== undefined ? factionColor(def.country) : BLACK;
-		stroke.Thickness = 2;
-		stroke.Parent = card;
-		text(card, nameOfCharId(general.charId), UDim2.fromOffset(slotWidth - 16, compact ? 26 : 46), UDim2.fromOffset(8, compact ? 2 : 34));
-		const country = def !== undefined ? COUNTRY_INFO[def.country].name : "";
-		text(card, `${country}${general.bound ? "・本命" : ""}　每分鐘 ${goldPerMin(general.mutationId)} 金`, UDim2.fromOffset(slotWidth - 16, 22), UDim2.fromOffset(8, compact ? 28 : 84));
+	const w = slotWidth;
+	const h = slotHeight;
+	const small = compact || short;
+	const bh = small ? 44 : 36;
+	const by = h - bh - (small ? 3 : 8);
+	trim(card, locked ? BRASS : selected ? MINT : general ? GOLD_TEXT : EDGE);
+	wash(card, locked ? Color3.fromHex("493b33") : general ? Color3.fromHex("365677") : CARD, INK);
+	if (locked) {
+		caption(card, "第 4 格", 4, small ? 4 : 14, w - 8, small ? 17 : 20, GOLD_TEXT);
+		caption(card, `${FOURTH_SLOT_COST} 金`, 4, small ? 26 : math.floor(by / 2), w - 8, small ? 20 : 27, GOLD_TEXT);
+		command(card, "解鎖", 4, by, w - 8, bh, Color3.fromHex("956023")).Activated.Connect(() => {
+			pending = { kind: "unlock" };
+			render();
+		});
+		return;
 	}
-
+	if (general) {
+		const size = math.min(w - 14, by - 55, 80);
+		if (size >= 32) {
+			portrait(card, general, math.floor((w - size) / 2), 5, size);
+			const country = charDef(general.charId)?.country;
+			if (country && w >= 122) {
+				const flag = frame(card, offset(26, 26), offset(6, 6), factionColor(country).Lerp(INK, 0.36), 0);
+				trim(flag, BRASS, 6);
+				caption(flag, COUNTRY_INFO[country].name, 1, 3, 24, 19, GOLD_TEXT);
+			}
+		}
+		caption(card, titleOf(general) + (general.bound ? "・本命" : ""), 3, by - 46, w - 6, 21, GOLD_TEXT);
+		caption(card, `+${goldPerMin(general.mutationId)} 金/分`, 3, by - 23, w - 6, 16, MINT);
+	} else {
+		caption(card, `第 ${index + 1} 格`, 3, small ? 4 : 14, w - 6, 17, MUTED);
+		if (by > 78) {
+			const mark = frame(card, offset(32, 32), offset(w / 2 - 16, by / 2 - 10), INK, 0.15);
+			trim(mark, EDGE, 5);
+			mark.Rotation = 45;
+			const plus = caption(mark, "+", 1, 1, 30, 28, MUTED);
+			plus.Rotation = -45;
+		}
+	}
 	const pick = selected;
-	let label = "空位";
-	let color = GREY;
+	let label = "";
 	let action: (() => void) | undefined;
 	if (pick !== undefined) {
-		label = general !== undefined ? "換成這位" : "放到這格";
-		color = general !== undefined ? BUTTON : CONFIRM;
+		label = general !== undefined ? "替換" : "放入";
 		action = () => {
 			pending = { kind: "assign", uid: pick, slot: index };
 			render();
 		};
 	} else if (general !== undefined) {
 		label = "收回";
-		color = BUTTON;
 		action = () => {
 			pending = { kind: "recall", uid: general.uid };
 			render();
 		};
 	}
-	const actionButton = button(card, label, UDim2.fromOffset(slotWidth - 16, compact ? 44 : 30), UDim2.fromOffset(8, compact ? 52 : 110), color);
-	actionButton.TextColor3 = GOLD_TEXT;
-	if (action !== undefined) actionButton.Activated.Connect(action);
+	if (!action) {
+		caption(card, "空位", 2, by + 7, w - 4, 20, MUTED);
+		return;
+	}
+	const split = general !== undefined;
+	if (general) {
+		const evolve = command(card, "異變", w / 2 + 1, by, w / 2 - 4, bh, Color3.fromHex("80499c"));
+		evolve.Activated.Connect(() => openMerge(area, general.uid, nameOfCharId(general.charId)));
+	}
+	const btn = command(card, label, 4, by, split ? w / 2 - 5 : w - 8, bh, pick ? JADE : ROW);
+	btn.Activated.Connect(action);
 }
 
 function buildStock(r: CityRoster): void {
 	const stock = stockOf(r);
+	const activeIndex = stock.findIndex((g) => g.instanceId === r.companionId);
+	if (activeIndex > 0) {
+		const buddy = stock[activeIndex];
+		stock.remove(activeIndex);
+		stock.insert(0, buddy);
+	}
 	const scroll = new Instance("ScrollingFrame");
 	scroll.Size = UDim2.fromOffset(panelWidth - 32, stockHeight);
 	scroll.Position = UDim2.fromOffset(16, stockTop);
 	scroll.BackgroundColor3 = CARD;
-	scroll.BackgroundTransparency = 0.05;
+	scroll.BackgroundTransparency = 1;
+	scroll.ScrollBarImageColor3 = BRASS;
 	scroll.BorderSizePixel = 0;
 	scroll.ScrollBarThickness = 6;
-	scroll.CanvasSize = new UDim2(0, 0, 0, 0);
-	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y;
+	const total = math.max(0, stock.size() * (rowHeight + 6) - 6);
+	scroll.CanvasSize = offset(0, total);
 	scroll.Parent = panel;
+	scroll.CanvasPosition = new Vector2(0, math.clamp(scrollTop, 0, math.max(0, total - stockHeight)));
+	scroll.GetPropertyChangedSignal("CanvasPosition").Connect(() => { scrollTop = scroll.CanvasPosition.Y; });
 	const layout = new Instance("UIListLayout");
-	layout.Padding = new UDim(0, 4);
+	layout.Padding = new UDim(0, 6);
 	layout.SortOrder = Enum.SortOrder.LayoutOrder;
 	layout.Parent = scroll;
 
 	if (stock.size() === 0) {
-		text(scroll, "庫存沒有武將", UDim2.fromOffset(panelWidth - 32, rowHeight), UDim2.fromOffset(0, 0));
+		caption(scroll, "暫無庫存武將，可收回駐城武將或出城收服", 6, 13, panelWidth - 52, 20, MUTED);
 		return;
 	}
 	for (let i = 0; i < stock.size(); i++) {
 		const g = stock[i];
 		const def = charDef(g.charId);
 		const country = def !== undefined ? COUNTRY_INFO[def.country].name : "";
-		const row = button(
-			scroll,
-			`${nameOfCharId(g.charId)}（${country}）${g.bound ? "・本命" : ""}`,
-			UDim2.fromOffset(panelWidth - 44, rowHeight),
-			UDim2.fromOffset(0, 0),
-			selected === g.uid ? ROW_SELECTED : ROW,
-		);
-		row.LayoutOrder = i;
-		row.Activated.Connect(() => {
-			selected = selected === g.uid ? undefined : g.uid;
+		const active = g.instanceId === r.companionId;
+		const w = panelWidth - 42;
+		const chosen = selected === g.uid;
+		const line = frame(scroll, offset(w, rowHeight), offset(0, 0), chosen ? Color3.fromHex("55452e") : active ? Color3.fromHex("16454c") : CARD, 0);
+		line.LayoutOrder = i;
+		const bh = 44;
+		const bw = compact ? math.clamp(math.floor((w - 120) / 3), 42, 60) : 76;
+		const y = (rowHeight - bh) / 2;
+		const icon = rowHeight - 12;
+		portrait(line, g, 6, 6, icon);
+		const start = icon + 15;
+		const space = w - start - 3 * bw - 24;
+		const title = titleOf(g) + (g.bound ? "・本命" : "");
+		caption(line, title, start, 5, space, compact ? 18 : 21, GOLD_TEXT, true);
+		const detail = SUPPORT[g.charId] ?? "普攻協戰";
+		caption(line, compact ? detail : active ? `${country}  ·  ${detail}  ·  不產金` : `${country}  ·  +${goldPerMin(g.mutationId)} 金/分   |   隨行：${detail}`, start, rowHeight - 24, space, 17, MUTED, true);
+		const bx = w - 2 * bw - 14;
+		const mx = bx - bw - 6;
+		const evolve = command(line, "異變", mx, y, bw, bh, Color3.fromHex("80499c"));
+		evolve.Name = "Merge";
+		evolve.Activated.Connect(() => openMerge(area, g.uid, nameOfCharId(g.charId)));
+		if (active) caption(line, "隨行中", bx, y + 12, bw, 19, MINT);
+		else {
+			const pick = () => {
+				selected = selected === g.uid ? undefined : g.uid;
+				pending = undefined;
+				render();
+			};
+			command(line, chosen ? "取消" : "駐城", bx, y, bw, bh, chosen ? CANCEL : Color3.fromHex("395e89")).Activated.Connect(pick);
+			const pickArea = command(line, "", 0, 0, mx - 2, rowHeight, CARD);
+			pickArea.BackgroundTransparency = 1;
+			pickArea.Activated.Connect(pick);
+		}
+		const follow = command(line, active ? "收回" : r.companionId ? "換將" : "隨行", w - bw - 7, y, bw, bh, active ? ROW : JADE);
+		follow.Activated.Connect(() => {
+			selected = undefined;
 			pending = undefined;
-			render();
+			scrollTop = 0;
+			remotes.Companion.FireServer(g.uid);
 		});
 	}
 }
 
 function buildConfirm(r: CityRoster, action: Pending): void {
-	const bar = frame(panel, UDim2.fromOffset(panelWidth - 32, stockHeight), UDim2.fromOffset(16, stockTop), ROW, 0);
+	const compact = stockHeight < 133 || panelWidth < 550;
+	const bar = frame(panel, offset(panelWidth - 32, stockHeight), offset(16, stockTop), ROW, 0);
+	trim(bar, BRASS);
 	bar.ZIndex = 2;
 	const preview = previewOf(r, action);
 	text(bar, confirmText(r, action), UDim2.fromOffset(panelWidth - 48, compact ? 21 : 28), UDim2.fromOffset(8, compact ? 1 : 8)).ZIndex = 3;
-	const incomeLine =
-		preview.after !== undefined
+	const incomeLine = action.kind === "unlock"
+		? (r.gold < FOURTH_SLOT_COST ? `還差 ${FOURTH_SLOT_COST - r.gold} 金` : `解鎖後剩下 ${r.gold - FOURTH_SLOT_COST} 金`)
+		: preview.after !== undefined
 			? `總收入：每分鐘 ${preview.before} → ${preview.after} 金`
 			: `總收入：每分鐘 ${preview.before} 金（放不下，無法放入）`;
 	text(bar, incomeLine, UDim2.fromOffset(panelWidth - 48, compact ? 21 : 30), UDim2.fromOffset(8, compact ? 24 : 44)).ZIndex = 3;
 	const confirmSize = compact ? UDim2.fromOffset(panelWidth / 2 - 28, 44) : UDim2.fromOffset(180, 36);
-	const ok = button(bar, "確定", confirmSize, UDim2.fromOffset(compact ? 8 : 120, compact ? 48 : 78), preview.after !== undefined ? CONFIRM : GREY);
+	const ok = button(bar, "確定", confirmSize, UDim2.fromOffset(compact ? 8 : panelWidth / 2 - 204, compact ? 48 : 78), preview.after !== undefined ? CONFIRM : GREY);
 	ok.ZIndex = 3;
-	const cancel = button(bar, "取消", confirmSize, UDim2.fromOffset(compact ? panelWidth / 2 - 12 : 308, compact ? 48 : 78), CANCEL);
+	const cancel = button(bar, "取消", confirmSize, UDim2.fromOffset(compact ? panelWidth / 2 - 12 : panelWidth / 2 - 16, compact ? 48 : 78), CANCEL);
 	cancel.ZIndex = 3;
 	if (preview.after !== undefined) ok.Activated.Connect(() => sendPending(action));
 	cancel.Activated.Connect(() => {
@@ -237,8 +376,15 @@ function render(): void {
 	panel.Visible = open;
 	if (!open) return;
 
-	text(panel, "武將庫", UDim2.fromOffset(compact ? 76 : 200, compact ? 24 : 34), UDim2.fromOffset(16, compact ? 12 : 8));
-	const close = button(panel, "×", compact ? UDim2.fromOffset(44, 44) : UDim2.fromOffset(36, 34), UDim2.fromOffset(panelWidth - 52, compact ? 2 : 8), BUTTON);
+	trim(panel, BRASS, 14);
+	wash(panel, Color3.fromHex("192f49"), INK);
+	const small = compact || short;
+	const head = small ? 44 : 66;
+	const titleW = small ? 65 : 124;
+	caption(panel, "武將庫", 15, small ? 10 : 15, titleW, small ? 23 : 34, GOLD_TEXT, true);
+	frame(panel, offset(panelWidth - 32, 1), offset(16, head), BRASS, 0.25);
+	const close = command(panel, "×", panelWidth - 48, (head - 44) / 2, 44, 44, ROW, 25);
+	close.BackgroundTransparency = 1;
 	close.Activated.Connect(() => setOpen(false));
 
 	const r = roster;
@@ -247,16 +393,26 @@ function render(): void {
 		return;
 	}
 	if (selected !== undefined && generalOf(r, selected) === undefined) selected = undefined;
-	if (selected !== undefined && r.slots.includes(selected)) selected = undefined;
+	if (selected !== undefined && (r.slots.includes(selected) || generalOf(r, selected)?.instanceId === r.companionId)) selected = undefined;
 
-	const income = incomePerMin(cityOf(r), r.generals);
-	if (compact) text(panel, `每分鐘 ${income} 金`, UDim2.fromOffset(panelWidth - 164, 20), UDim2.fromOffset(98, 25));
-	else text(panel, `總收入：每分鐘 ${income} 金`, UDim2.fromOffset(panelWidth - 32, 26), UDim2.fromOffset(16, 46));
-	const goldLabel = text(panel, `金幣 ${r.gold}`, UDim2.fromOffset(compact ? panelWidth - 164 : 200, compact ? 21 : 34), compact ? UDim2.fromOffset(98, 3) : UDim2.fromOffset(332, 8));
-	goldLabel.TextColor3 = GOLD_TEXT;
-	goldLabel.TextXAlignment = Enum.TextXAlignment.Right;
-	for (let i = 0; i < CITY_SLOTS; i++) buildSlotCard(r, i);
-	text(panel, compact ? (pending ? "確認調整" : selected ? "點格子放入武將" : "先選武將，再點格子") : "庫存（先點一位武將，再點上方的格子放入）", UDim2.fromOffset(panelWidth - 32, 22), UDim2.fromOffset(16, stockTop - 26));
+	const bankW = small ? math.min(256, panelWidth - 138) : 345;
+	const bank = frame(panel, offset(bankW, small ? 29 : 38), offset(panelWidth - bankW - 54, small ? 7 : 13), INK, 0);
+	trim(bank, EDGE, 18);
+	const half = math.floor(bankW / 2);
+	const ty = small ? 6 : 8;
+	const th = small ? 16 : 21;
+	caption(bank, `金幣 ${r.gold}`, 5, ty, half - 10, th, GOLD_TEXT);
+	frame(bank, offset(1, th), offset(half, ty), EDGE, 0);
+	caption(bank, `+${r.incomePerMin} 金/分`, half + 5, ty, half - 10, th, MINT);
+	if (!small) {
+		caption(panel, `駐城武將   ${r.slots.size()}/${r.slotCapacity}`, 17, 75, 143, 20, MUTED, true);
+		caption(panel, "駐城賺金幣，隨行幫你打怪", panelWidth - 232, 76, 216, 17, MUTED);
+	}
+	for (let i = 0; i <= CITY_SLOTS; i++) buildSlotCard(r, i);
+	const hint = pending ? "確認調整" : selected ? `請為${nameOfUid(r, selected)}選擇上方格子` : "隨行不產金";
+	caption(panel, "武將列表", 16, stockTop - (small ? 22 : 32), small ? 74 : 96, small ? 17 : 21, GOLD_TEXT, true);
+	const tip = caption(panel, hint, 104, stockTop - (small ? 22 : 30), panelWidth - 124, 17, selected ? MINT : MUTED);
+	tip.TextXAlignment = Enum.TextXAlignment.Right;
 	if (pending !== undefined) buildConfirm(r, pending);
 	else buildStock(r);
 }
@@ -265,17 +421,19 @@ function render(): void {
 function resizeRoster(): void {
 	const size = area.AbsoluteSize;
 	if (size.X <= 0 || size.Y <= 0) return;
-	compact = touch || size.X < 616 || size.Y < 416;
 	const factor = math.min(1, size.X / 320, size.Y / 288);
 	scale.Scale = factor;
-	panelWidth = math.min(600, math.floor(size.X / factor) - 12);
-	const height = compact ? math.min(400, math.floor(size.Y / factor) - 12) : 400;
-	slotWidth = math.floor((panelWidth - 32 - 2 * SLOT_GAP) / 3);
-	slotTop = compact ? 48 : 84;
-	slotHeight = compact ? 100 : 150;
-	stockTop = compact ? 176 : 270;
-	stockHeight = height - stockTop - (compact ? 6 : 12);
-	rowHeight = compact ? 44 : 30;
+	panelWidth = math.min(736, math.floor(size.X / factor) - 12);
+	const height = math.min(558, math.floor(size.Y / factor) - 12);
+	compact = panelWidth < 556;
+	short = height < 440;
+	slotGap = compact ? 6 : 12;
+	slotWidth = math.floor((panelWidth - 32 - CITY_SLOTS * slotGap) / (CITY_SLOTS + 1));
+	slotTop = compact || short ? 51 : 105;
+	slotHeight = short ? math.min(142, height - 179) : math.clamp(height - slotTop - 226, 137, 187);
+	stockTop = slotTop + slotHeight + (compact || short ? 27 : 44);
+	stockHeight = height - stockTop - (short ? 6 : 14);
+	rowHeight = compact || short ? 52 : math.clamp(math.floor((stockHeight - 12) / 3), 52, 64);
 	panel.Size = UDim2.fromOffset(panelWidth, height);
 	render();
 }
@@ -310,7 +468,7 @@ function ownPlotModel(): Model | undefined {
 // 鎖門 button (lord only): lock when open, 解鎖 while locked, a dim countdown while forced open. The state is read from
 // the plot model attributes GateKind / GateUntil (server clock) that gateService writes; the server checks every press.
 const gateButton = button(menuGui, "鎖門", UDim2.fromOffset(120, 44), UDim2.fromOffset(265, 68), CONFIRM);
-if (touch) {
+if (UserInputService.TouchEnabled) {
 	menuButton.Text = "武將庫";
 	menuButton.Size = UDim2.fromOffset(84, 44);
 	menuButton.Position = UDim2.fromOffset(100, 68);
@@ -370,8 +528,10 @@ UserInputService.InputBegan.Connect((input, processed) => {
 });
 
 // Roster pushes (the server also pushes one when online income lands) keep a pending confirmation: sendPending clears it.
-remotes.Roster.OnClientEvent.Connect((r: unknown) => {
+remotes.Roster.OnClientEvent.Connect((r: unknown, message: unknown) => {
 	roster = r as CityRoster;
+	if (pending?.kind === "unlock" && roster.slotCapacity > CITY_SLOTS) pending = undefined;
+	if (typeIs(message, "string")) showToast(message);
 	player.SetAttribute("HudIncome", roster.incomePerMin);
 	player.SetAttribute("HudGold", roster.gold);
 	render();
@@ -389,16 +549,24 @@ toast.BackgroundTransparency = 0.2;
 toast.TextColor3 = GOLD_TEXT;
 toast.Visible = false;
 let toastSeq = 0;
-remotes.OfflineIncome.OnClientEvent.Connect((gold: unknown) => {
-	const amount = typeIs(gold, "number") ? gold : 0;
+function showToast(message: string) {
 	toastSeq++;
 	const seq = toastSeq;
-	toast.Text = `離線期間收入 ${amount} 金`;
+	toast.Text = message;
 	toast.Visible = true;
 	task.delay(TOAST_SECONDS, () => {
 		if (seq === toastSeq) toast.Visible = false;
 	});
+}
+remotes.OfflineIncome.OnClientEvent.Connect((gold: unknown) => {
+	if (typeIs(gold, "number")) showToast(`離線期間收入 ${gold} 金`);
 });
 
 // Asks for the roster once at start: the server answers with it and with any offline income it kept for this player.
 remotes.RequestRoster.FireServer();
+
+task.spawn(() => {
+	const merge = game.GetService("ReplicatedStorage").WaitForChild("CityMerge");
+	const notice = merge.WaitForChild("Notice") as RemoteEvent;
+	notice.OnClientEvent.Connect((message: string) => showToast(message));
+});

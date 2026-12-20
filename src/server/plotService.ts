@@ -1,6 +1,7 @@
 // Server: city plot handout (主公城池). Each online player gets one plot (the lowest free number) once their Presence and
 // profile are ready, and gives it back on leave. Plot models come from worldMap.ts (Workspace.World.PlotNN).
 // The faction colour only goes on the flag and the gate sign; a plot whose lord has no faction yet is neutral grey.
+import { CITY_SLOTS } from "shared/city";
 import { factionColor } from "shared/factionColor";
 import { PLOT_COUNT } from "shared/mapLayout";
 import type { Country } from "shared/profileTypes";
@@ -22,8 +23,16 @@ const SIGN_SIZE = UDim2.fromOffset(236, 65);
 /** Studs above the gate lintel. */
 const SIGN_OFFSET_Y = 10;
 const SIGN_TEXT_COLOR = Color3.fromRGB(255, 255, 255);
-/** Second line of a plot sign that has an owner (城等級; the city level is 1 for now). */
-const CITY_LEVEL_TEXT = "城等級 1";
+export function cityLevel(userId: number): number {
+	const player = Players.GetPlayerByUserId(userId);
+	const capacity = player ? getProfile(player)?.slotCapacity : undefined;
+	return capacity !== undefined && capacity > CITY_SLOTS ? 2 : 1;
+}
+
+export function refreshPlotLevel(userId: number): void {
+	const plot = getPlotOf(userId);
+	if (plot !== undefined) paintPlot(plot);
+}
 
 interface Lord {
 	plot: number;
@@ -126,7 +135,7 @@ function paintPlot(index: number): void {
 	board.BackgroundColor3 = lord === undefined ? EMPTY_COLOR : color.Lerp(Color3.fromRGB(27, 32, 47), 0.58);
 	text.Text = lord === undefined ? EMPTY_TEXT : `${lord.name} 之城`;
 	const level = board.FindFirstChild("Level") as TextLabel;
-	level.Text = lord === undefined ? "" : CITY_LEVEL_TEXT;
+	level.Text = userId === undefined || lord === undefined ? "" : cityLevel(userId) === 2 ? "軍府 · 城等級 2" : "木柵軍營 · 城等級 1";
 }
 
 /**

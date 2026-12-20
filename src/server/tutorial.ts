@@ -428,11 +428,11 @@ function grantTutorialGold(player: Player): void {
 }
 
 /**
- * Studio only (never live): a player who owns nothing but the 本命 gets one ordinary general on stand 2, so stealing can
- * be tested before field recruiting exists. Live servers never run this.
+ * Studio only (never live): a player who owns nothing but the 本命 gets one ordinary general on stand 2, when explicitly
+ * enabled for stealing tests.
  */
 function studioTestGeneral(player: Player, starterId: string): void {
-	if (!game.GetService("RunService").IsStudio()) return;
+	if (!RunService.IsStudio() || Workspace.GetAttribute("DebugTestGeneral") !== true) return;
 	updateProfile(player, (p) => {
 		if (p.generals.some((g) => !g.isStarter)) return;
 		const pick = RAW_CHARACTERS.find((d) => d.id !== starterId && !p.generals.some((g) => g.charId === d.id));

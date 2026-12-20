@@ -1,8 +1,11 @@
 // Server: the city display stands (主公城池 展示台). Each owned plot shows the generals standing in the player's city slots
-// (ProfileSave city.slots) on Stand1..Stand3, with a name tag (name + gold per minute). The server owns the slots: a client
+// (ProfileSave city.slots) on Stand1..Stand4, with a name tag (name + gold per minute). The server owns the slots: a client
 // only sends intents (Assign / Recall / RequestRoster), every one is validated here and answered with the roster.
 // Plot owner: the Plot model attribute OwnerUserId, set by plotService.ts (its handout logic is not changed here).
-import { assignToSlot, CITY_SLOTS, goldPerMin, incomePerMin, recallFromSlot, SETTLE_INTERVAL_SEC, STEAL_HOLD_SECONDS, type CityChange, type CitySlot, type OwnedGeneral } from "shared/city";
+import { refreshPlotLevel } from "./plotService";
+import { decorateStand } from "./cityArt";
+import { recordSlotUpgrade } from "./retention";
+import { assignToSlot, buyFourthSlot, CITY_SLOTS, goldPerMin, incomePerMin, recallFromSlot, SETTLE_INTERVAL_SEC, STEAL_HOLD_SECONDS, type CityChange, type CitySlot, type OwnedGeneral } from "shared/city";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import { factionColor } from "shared/factionColor";
 import { getCityRemotes, type CityRoster } from "shared/cityNet";
@@ -13,7 +16,7 @@ import { STEAL_PROMPT } from "shared/stealRules";
 import type { Profile } from "shared/profileTypes";
 import { generalModel } from "./generalModel";
 import { CITY_PROPS_GROUP } from "./collisionGroups";
-import { getProfile, isCarried, isHolding, loadProfile, settleIncome, takeOfflineIncome, updateProfile } from "./profile";
+import { canShop, getProfile, isCarried, isHolding, loadProfile, settleIncome, takeOfflineIncome, updateProfile } from "./profile";
 
 const Players = game.GetService("Players");
 const Workspace = game.GetService("Workspace");
@@ -58,7 +61,7 @@ function nameOf(charId: string): string {
 /** Income counts only the generals that are not being stolen (a carried general earns nothing). */
 function rosterOf(p: Profile): CityRoster {
 	const standing = p.city.slots.filter((s) => !isCarried(s.uid));
-	return { generals: p.generals, slots: p.city.slots.map((s) => s.uid), incomePerMin: incomePerMin({ slots: standing }, p.generals), gold: p.coins };
+	return { companionId: p.companionId, slotCapacity: p.slotCapacity, generals: p.generals, slots: p.city.slots.map((s) => s.uid), incomePerMin: incomePerMin({ slots: standing }, p.generals), gold: p.coins };
 }
 
 /** Sends the roster to one player (for changes made by other services, e.g. a delivered general). */
@@ -71,7 +74,7 @@ export function pushRoster(player: Player): void {
 function touchesCarried(p: Profile, uid: string, slot: number): boolean {
 	if (isCarried(uid)) return true;
 	const occupant = p.city.slots[slot] as CitySlot | undefined;
-	const full = p.city.slots.size() >= CITY_SLOTS;
+	const full = p.city.slots.size() >= p.slotCapacity;
 	const inCity = p.city.slots.some((s) => s.uid === uid);
 	return full && !inCity && occupant !== undefined && isCarried(occupant.uid);
 }
@@ -234,6 +237,7 @@ function redraw(index: number): void {
 	const gen = (generation.get(index) ?? 0) + 1;
 	generation.set(index, gen);
 	plot.FindFirstChild(DISPLAY_FOLDER)?.Destroy();
+	plot.FindFirstChild("Stand4")?.Destroy();
 
 	const userId = plot.GetAttribute("OwnerUserId");
 	if (!typeIs(userId, "number")) return;
@@ -244,10 +248,19 @@ function redraw(index: number): void {
 		if (generation.get(index) !== gen) return;
 		if (plot.GetAttribute("OwnerUserId") !== userId) return;
 
+		// Leave the central carpet clear and keep the original three stands in place.
+		const right = plot.FindFirstChild("Stand3");
+		if (profile.slotCapacity > CITY_SLOTS && right?.IsA("BasePart")) {
+			const extra = right.Clone();
+			extra.Name = "Stand4";
+			extra.CFrame = right.CFrame.mul(new CFrame(0, 0, -18));
+			decorateStand(extra, extra.CFrame.mul(new CFrame(0, -extra.Size.Y / 2, 0)));
+			extra.Parent = plot;
+		}
 		const folder = new Instance("Folder");
 		folder.Name = DISPLAY_FOLDER;
 		folder.Parent = plot;
-		for (let i = 0; i < profile.city.slots.size() && i < CITY_SLOTS; i++) {
+		for (let i = 0; i < profile.city.slots.size() && i < profile.slotCapacity; i++) {
 			const general = profile.generals.find((g) => g.uid === profile.city.slots[i].uid);
 			const stand = plot.FindFirstChild(`Stand${i + 1}`) as BasePart | undefined;
 			// A general being carried is not put back on its stand: stealService.ts owns that model.
@@ -292,6 +305,45 @@ function commitCity(player: Player, change: CityChange | undefined, why: string)
 	remotes.Roster.FireClient(player, rosterOf(p));
 }
 
+remotes.UnlockFourth.OnServerEvent.Connect((player) => {
+	if (!allowIntent(player)) return;
+	const current = getProfile(player);
+	if (!current) return;
+	const before = current.slotCapacity;
+	const purchase = buyFourthSlot(before, current.coins);
+	if (!purchase || !canShop(player) || isHolding(player.UserId)) {
+		remotes.Roster.FireClient(player, rosterOf(current), !canShop(player) ? "存檔暫時無法寫入" : isHolding(player.UserId) ? "搬運中無法解鎖" : undefined);
+		return;
+	}
+	const saved = updateProfile(player, (p) => {
+		p.coins = purchase.coins;
+		p.slotCapacity = purchase.capacity;
+	});
+	refreshPlotLevel(player.UserId);
+	refreshCity(player.UserId);
+	remotes.Roster.FireClient(player, rosterOf(saved), "已解鎖第 4 格！");
+	recordSlotUpgrade(player, saved.generals, before, saved.slotCapacity);
+});
+
+// Editing another stand must not pay the income frozen during an escort.
+function cityForEdit(p: Profile, now: number) {
+	return { slots: p.city.slots.map((s) => isCarried(s.uid) ? { ...s, settledAt: math.max(s.settledAt, now) } : s) };
+}
+
+remotes.Companion.OnServerEvent.Connect((player, uid) => {
+	if (!typeIs(uid, "string") || !allowIntent(player) || !canShop(player)) return;
+	const p = getProfile(player);
+	const g = p?.generals.find((item) => item.uid === uid);
+	const hum = player.Character?.FindFirstChildOfClass("Humanoid");
+	if (!p || !g || !hum || hum.Health <= 0 || isHolding(player.UserId) || isCarried(uid) ||
+		p.city.slots.some((s) => s.uid === uid)) return;
+	const recall = g.instanceId === p.companionId;
+	const saved = updateProfile(player, (prof) => {
+		prof.companionId = recall ? undefined : g.instanceId;
+	});
+	remotes.Roster.FireClient(player, rosterOf(saved), recall ? "已收回武將" : nameOf(g.charId) + " 隨行中，不產金");
+});
+
 remotes.Assign.OnServerEvent.Connect((player, uid, slot) => {
 	if (!typeIs(uid, "string") || !typeIs(slot, "number")) {
 		warn(`[display] ${player.Name} sent a bad Assign, ignored`);
@@ -299,11 +351,13 @@ remotes.Assign.OnServerEvent.Connect((player, uid, slot) => {
 	}
 	if (!allowIntent(player)) return;
 	const p = getProfile(player) ?? loadProfile(player);
+	if (p.generals.some((g) => g.uid === uid && g.instanceId === p.companionId)) return;
 	if (isHolding(player.UserId) || touchesCarried(p, uid, slot)) {
 		warn(`[display] ${player.Name} assign ${uid} refused: a general is being stolen`);
 		return;
 	}
-	commitCity(player, assignToSlot(p.city, p.generals, uid, slot, os.time()), `assign ${uid} to slot ${slot}`);
+	const now = os.time();
+	commitCity(player, assignToSlot(cityForEdit(p, now), p.generals, uid, slot, now, p.slotCapacity), `assign ${uid} to slot ${slot}`);
 });
 
 remotes.Recall.OnServerEvent.Connect((player, uid) => {
@@ -317,7 +371,8 @@ remotes.Recall.OnServerEvent.Connect((player, uid) => {
 		warn(`[display] ${player.Name} recall ${uid} refused: a general is being stolen`);
 		return;
 	}
-	commitCity(player, recallFromSlot(p.city, p.generals, uid, os.time()), `recall ${uid}`);
+	const now = os.time();
+	commitCity(player, recallFromSlot(cityForEdit(p, now), p.generals, uid, now), `recall ${uid}`);
 });
 
 remotes.RequestRoster.OnServerEvent.Connect((player) => {

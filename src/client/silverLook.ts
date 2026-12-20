@@ -1,3 +1,4 @@
+import { paintEyes, type EyeLight } from "./mutationEyes";
 import { rimSpread } from "shared/mutationVisual";
 import { GLOW_DOT } from "./lightningPreviewFx";
 import type { Build } from "./mutationLooks";
@@ -35,7 +36,8 @@ const eyeBands = new Map<string, [number, number, number, number]>([
 interface Entry {
 	users: number;
 	image?: EditableImage;
-	waiters: ((image: EditableImage) => void)[];
+	light?: EyeLight;
+	waiters: ((image: EditableImage, light?: EyeLight) => void)[];
 }
 const cache = new Map<string, Entry>();
 const queue = new Array<() => void>();
@@ -49,7 +51,7 @@ interface AtlasBatch {
 }
 const batches = new Map<string, AtlasBatch>();
 
-function metalMap(uri: string, head: boolean, finish: Finish, batch: AtlasBatch): EditableImage | undefined {
+function metalMap(uri: string, head: boolean, finish: Finish, batch: AtlasBatch, regrade?: (image: EditableImage) => void): EditableImage | undefined {
 	let source: EditableImage | undefined;
 	let image: EditableImage | undefined;
 	const [ok] = pcall(() => {
@@ -76,6 +78,11 @@ function metalMap(uri: string, head: boolean, finish: Finish, batch: AtlasBatch)
 				batch.pixels = buffer.create(buffer.len(pixels));
 				buffer.copy(batch.pixels, 0, pixels);
 			}
+		}
+		if (regrade) {
+			image.WritePixelsBuffer(Vector2.zero, size, pixels);
+			regrade(image);
+			return;
 		}
 		const eyes = head ? eyeBands.get(uri) : undefined;
 		// Zhuge Liang's blue hair highlights share the face mesh. Keep them with the dark strands.
@@ -145,9 +152,9 @@ function metalMap(uri: string, head: boolean, finish: Finish, batch: AtlasBatch)
 	return undefined;
 }
 
-function request(build: Build, uri: string, head: boolean, finish: Finish, apply: (image: EditableImage) => void): void {
+function request(build: Build, uri: string, head: boolean, finish: Finish, meshId: string, regrade: ((image: EditableImage) => void) | undefined, apply: (image: EditableImage, light?: EyeLight) => void): void {
 	const sourceKey = (head ? "head:" : "body:") + uri;
-	const key = finish + sourceKey;
+	const key = finish + sourceKey + (head ? meshId : "");
 	const existing = cache.get(key);
 	const entry: Entry = existing ?? { users: 0, waiters: [] };
 	entry.users++;
@@ -156,29 +163,36 @@ function request(build: Build, uri: string, head: boolean, finish: Finish, apply
 		active = false;
 		if (--entry.users === 0) {
 			if (cache.get(key) === entry) cache.delete(key);
+			entry.light?.surface.Destroy();
+			entry.light?.mask.Destroy();
 			entry.image?.Destroy();
 		}
 	});
-	if (entry.image) return apply(entry.image);
-	entry.waiters.push((image) => { if (active) apply(image); });
+	if (entry.image) return apply(entry.image, entry.light);
+	entry.waiters.push((image, light) => { if (active) apply(image, light); });
 	if (existing) return;
 	cache.set(key, entry);
 	const waiting = batches.get(sourceKey);
 	const batch: AtlasBatch = waiting ?? { jobs: [] };
 	const job = () => {
 		if (entry.users === 0) return;
-		let image = metalMap(uri, head, finish, batch);
+		let image = metalMap(uri, head, finish, batch, regrade);
 		if (!image && head && entry.users > 0) {
 			task.wait(0.5);
-			if (entry.users > 0) image = metalMap(uri, head, finish, batch);
+			if (entry.users > 0) image = metalMap(uri, head, finish, batch, regrade);
 		}
+		const light = image && head && entry.users > 0 && (finish === "thunder" || finish === "demon")
+			? paintEyes(image, meshId, uri, finish === "demon") : undefined;
 		if (entry.users === 0) {
+			light?.surface.Destroy();
+			light?.mask.Destroy();
 			image?.Destroy();
 			return;
 		}
 		if (!image) cache.delete(key);
 		entry.image = image;
-		if (image) for (const use of entry.waiters) pcall(() => use(image));
+		entry.light = light;
+		if (image) for (const use of entry.waiters) pcall(() => use(image, light));
 		entry.waiters.clear();
 	};
 	batch.jobs.push(job);
@@ -211,8 +225,9 @@ export function scheduleAtlas(job: () => void, head: boolean): void {
 	});
 }
 
-export function coat(build: Build, part: BasePart, robes: boolean, finish: Finish): void {
-	const head = part === build.rig.head;
+export function coat(build: Build, part: BasePart, robes: boolean, finish: Finish, regrade?: (image: EditableImage) => void): void {
+	const head = part === build.rig.head || ((finish === "thunder" || finish === "demon") &&
+		(part.Name === "FaceMask" || part.Name === "TigerPelt"));
 	const cloth = robes && part.Parent === build.rig.model &&
 		["Torso", "Leg", "Arm"].some((region) => part.Name.find(region)[0] !== undefined);
 	const material = part.Material;
@@ -238,11 +253,16 @@ export function coat(build: Build, part: BasePart, robes: boolean, finish: Finis
 		part.Color = finish === "demon" ? Color3.fromRGB(113, 48, 177) : finish === "thunder" ? Color3.fromRGB(137, 211, 255) : finish === "gold" ? (cloth ? sunlight : amber) : (cloth ? white : steel);
 	}
 	if (!mesh || !uri || uri === "") return;
-	request(build, uri, head, finish, (image) => {
+	request(build, uri, head, finish, mesh.MeshId, regrade, (image, light) => {
 		if (!mesh.Parent) return;
 		mesh.TextureContent = Content.fromObject(image);
 		if (surface) surface.Parent = undefined;
 		mesh.Color = new Color3(1, 1, 1);
+		if (light) {
+			const glow = light.surface.Clone();
+			glow.Parent = mesh;
+			build.restore.push(() => glow.Destroy());
+		}
 	});
 }
 
@@ -291,7 +311,7 @@ export function addRim(build: Build, id: string): void {
 	const r = build.rig;
 	const spread = rimSpread(id);
 	const color = id === "silver" ? Color3.fromRGB(171, 220, 255) : id === "gold" ? Color3.fromRGB(255, 190, 35)
-		: id === "thunder" ? Color3.fromRGB(57, 196, 255) : id === "holy" ? Color3.fromRGB(255, 249, 171) : Color3.fromRGB(181, 70, 255);
+		: id === "thunder" ? Color3.fromRGB(57, 196, 255) : Color3.fromRGB(181, 70, 255);
 	const edge = new Instance("Highlight");
 	edge.Adornee = r.model;
 	edge.DepthMode = Enum.HighlightDepthMode.Occluded;

@@ -3,7 +3,6 @@ const tiers = new Map<string, [number, number]>([
 	["silver", [1.12, 2]],
 	["gold", [1.24, 3]],
 	["thunder", [1.36, 4]],
-	["holy", [1.48, 5]],
 	["demon", [1.60, 6]],
 ]);
 

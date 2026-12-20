@@ -1,5 +1,7 @@
 // Server side of the field combat: validates Attack / Ultimate requests, computes hits from server positions, applies damage and knockback.
 // The client only sends an aim direction; it never claims a hit. Plain server validation (no Server Authority).
+import { rechargeTime } from "shared/companionRules";
+import { focusEnemy } from "./companion";
 import { LORD_FAN_SPAWN_TICK } from "shared/combat/constants";
 import { TICK_RATE } from "shared/net";
 import { FAN_OFFSET, FAN_RELEASE_RADIUS, SPEAR_CONTACT, comboStep, ULT_OPENING, attackHits, ATTACKS, COOLDOWN_SLACK, flatDir, isFinite, knockbackVelocity, segmentHits, BODY_RADIUS, ULTIMATES, ultimateDelay, ultimateHits, type Target } from "shared/fieldCombat";
@@ -109,13 +111,20 @@ function hit(player: Player, model: Model, damage: number, knock: number, from: 
 	const hum = model.FindFirstChildOfClass("Humanoid");
 	const before = hum?.Health ?? 0;
 	const position = root?.Position;
-	damageEnemy(model, damage, player);
+	const buddy = player.GetAttribute("CompanionChar");
+	damageEnemy(model, count === 4 && buddy === "guanyu" ? damage * 1.2 : damage, player);
 	if (hum && position && before > hum.Health && player.Parent === Players) {
+		if (hum.Health > 0) {
+			focusEnemy(player, model);
+			if (buddy === "zhouyu" && count > 0) task.delay(1, () => {
+				if (player.Parent === Players && hum.Health > 0 && aliveRoot(player) && visibleTo(model, player)) damageEnemy(model, 3, player);
+			});
+		}
 		remotes.Hit.FireClient(player, model, before - hum.Health, position, armId, weapon, count, hum.Health <= 0);
 	}
 	if (root && hum && before > hum.Health && knock > 0) {
 		const power = count === 4 ? (weapon === "spear" ? 56 : 38) : knock;
-		knockEnemy(model, knockbackVelocity(from, root.Position, look, power), count === 0 || count === 4 ? "heavy" : "light");
+		knockEnemy(model, knockbackVelocity(from, root.Position, look, buddy === "zhangfei" ? power * 1.2 : power), count === 0 || count === 4 ? "heavy" : "light");
 	}
 }
 
@@ -133,7 +142,7 @@ remotes.Attack.OnServerEvent.Connect((player, aim) => {
 	const def = ATTACKS[weapon];
 	const item = activeArm(player, weapon);
 	const damage = armDamage(def.damage, item);
-	nextAttack.set(player, os.clock() + def.cooldown);
+	nextAttack.set(player, os.clock() + def.cooldown / (player.GetAttribute("CompanionChar") === "zhangliao" ? 1.08 : 1));
 	const origin = root.Position;
 	// The spear is attached to the moving character. Sample the extended thrust twice.
 	const seen = new Set<number>();
@@ -173,7 +182,7 @@ remotes.Ultimate.OnServerEvent.Connect((player, aim) => {
 	const def = ULTIMATES[weapon];
 	const item = activeArm(player, weapon);
 	const damage = armDamage(def.damage, item);
-	nextUltimate.set(player, os.clock() + def.cooldown);
+	nextUltimate.set(player, os.clock() + rechargeTime(player, def.cooldown));
 	const origin = root.Position;
 	combos.delete(player);
 	// Resolve against live positions at the wavefront. Each target takes at most one hit per phase.

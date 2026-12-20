@@ -66,7 +66,8 @@ EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
 	if (model.GetAttribute("TutorialOwner") !== undefined) return;
 	const kind = model.GetAttribute("EnemyKind");
 	if (kind === "general") return;
-	const gold = kind === "elite" ? ELITE_GOLD : BANDIT_GOLD;
+	const normal = kind === "elite" ? ELITE_GOLD : BANDIT_GOLD;
+	const gold = killer.GetAttribute("CompanionChar") === "caocao" ? normal + math.floor(normal * 0.1 + math.random()) : normal;
 	if (getProfile(killer) === undefined) return;
 	updateProfile(killer, (p) => {
 		p.coins += gold;

@@ -20,11 +20,11 @@ import {
 	settleOnLoad,
 	type TransferInfo,
 } from "shared/transferRules";
-import { isMemoryMode, setLoadHook } from "./profile";
+const memoryMode = game.GetService("RunService").IsStudio();
 
 const DataStoreService = game.GetService("DataStoreService");
 
-const STORE_NAME = "XferLedger_v1";
+const STORE_NAME = "LordCityTransfers_v1";
 const ATTEMPTS = 3;
 const RETRY_WAIT = 1;
 
@@ -41,8 +41,17 @@ function keyOf(userId: number): string {
  * Reads, transforms and writes one lord's ledger. transform gets the current ledger and returns the new one, or undefined to
  * write nothing. Returns the ledger as it now stands (the transform's result, or the current one when nothing was written).
  */
+function checkedLedger(raw: unknown): Ledger {
+	if (raw === undefined) return {};
+	assert(typeIs(raw, "table"), "invalid ledger");
+	const ledger = parseLedger(raw);
+	for (const [key] of pairs(raw as Record<string, unknown>))
+		assert(typeIs(key, "string") && ledger[key] !== undefined, "invalid transfer record");
+	return ledger;
+}
+
 export function update(userId: number, transform: (old: Ledger) => Ledger | undefined): LedgerResult {
-	if (isMemoryMode()) {
+	if (memoryMode) {
 		const cur = memory.get(userId) ?? {};
 		const nxt = transform(cur);
 		if (nxt !== undefined) memory.set(userId, copyLedger(nxt));
@@ -53,7 +62,7 @@ export function update(userId: number, transform: (old: Ledger) => Ledger | unde
 	for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
 		const [ok, res] = pcall(() => {
 			DataStoreService.GetDataStore(STORE_NAME).UpdateAsync<unknown, Ledger>(keyOf(userId), (old: unknown) => {
-				const cur = parseLedger(old);
+				const cur = checkedLedger(old);
 				const nxt = transform(cur);
 				latest = nxt ?? cur;
 				return nxt as unknown as LuaTuple<[Ledger]>;
@@ -68,14 +77,14 @@ export function update(userId: number, transform: (old: Ledger) => Ledger | unde
 
 /** Reads one lord's ledger (with retries). */
 export function read(userId: number): LedgerResult {
-	if (isMemoryMode()) return { kind: "ok", ledger: copyLedger(memory.get(userId) ?? {}) };
+	if (memoryMode) return { kind: "ok", ledger: copyLedger(memory.get(userId) ?? {}) };
 	let lastErr = "";
 	for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
 		const [ok, res] = pcall(() => {
 			const [value] = DataStoreService.GetDataStore(STORE_NAME).GetAsync<unknown>(keyOf(userId));
-			return value;
+			return checkedLedger(value);
 		});
-		if (ok) return { kind: "ok", ledger: parseLedger(res) };
+		if (ok) return { kind: "ok", ledger: res };
 		lastErr = tostring(res);
 		if (attempt < ATTEMPTS) task.wait(RETRY_WAIT);
 	}
@@ -110,7 +119,7 @@ export function writeDropPending(thiefId: number, instanceId: string, tid: strin
  * the givers' ledgers, the saves' general list follows the ledger. Returns false when a ledger could not be read or written
  * (the caller makes the profile read-only).
  */
-function settleOnJoin(player: Player, p: Profile): boolean {
+export function settleOnJoin(player: Player, p: Profile): boolean {
 	const userId = player.UserId;
 	const now = os.time();
 	const mine = read(userId);
@@ -133,12 +142,13 @@ function settleOnJoin(player: Player, p: Profile): boolean {
 	const settled = update(userId, (old) => settleOnLoad(old, now, confirmed));
 	if (settled.kind !== "ok") return false;
 	p.generals = applyLedger(p.generals, settled.ledger);
+	if (!p.generals.some((g) => g.instanceId === p.companionId)) p.companionId = undefined;
 	const kept = p.generals;
 	p.city = { slots: p.city.slots.filter((s) => kept.some((g) => g.uid === s.uid)) };
 	return true;
 }
 
-setLoadHook((player, p) => settleOnJoin(player, p));
+
 
 /**
  * Studio check of the transfer protocol on plain in-memory saves (no DataStore). It mirrors the pure part of

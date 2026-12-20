@@ -1,3 +1,4 @@
+import { rechargeTime } from "shared/companionRules";
 import { impact } from "./fieldImpact";
 import { armById } from "shared/armory";
 import { mountBattleHud, styleSkill } from "./battleHud";
@@ -68,7 +69,7 @@ function doAttack(): void {
 	const aim = aimDir();
 	if (aim === undefined || now < attackReady) return;
 	buffered = false;
-	attackReady = now + ATTACKS[weapon].cooldown;
+	attackReady = now + ATTACKS[weapon].cooldown / (player.GetAttribute("CompanionChar") === "zhangliao" ? 1.08 : 1);
 	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
 	fieldFx.play(player.UserId, "attack", weapon, root.Position, aim);
 	remotes.Attack.FireServer(aim);
@@ -83,7 +84,7 @@ function doUltimate(): void {
 	const now = os.clock();
 	const aim = aimDir();
 	if (aim === undefined || now < ultReady) return;
-	ultTotal = ULTIMATES[weapon].cooldown;
+	ultTotal = rechargeTime(player, ULTIMATES[weapon].cooldown);
 	ultReady = now + ultTotal;
 	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
 	fieldFx.play(player.UserId, "ultimate", weapon, root.Position, aim);

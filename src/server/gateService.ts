@@ -9,7 +9,7 @@ import { getCityRemotes } from "shared/cityNet";
 import { AUTO_LOCK_SECONDS } from "shared/city";
 import { GATE_OPEN, lockSecondsFor, selfTestGate, tick, tryLock, unlock, type GateState } from "shared/gateRules";
 import { PLOT_COUNT, PLOT_DEPTH, plotCFrame } from "shared/mapLayout";
-import { getPlotOf } from "./plotService";
+import { cityLevel, getPlotOf } from "./plotService";
 import { ENEMY_GROUP, ESCORT_GROUP, PLAYER_GROUP, TUTORIAL_GHOST_GROUP } from "./collisionGroups";
 
 const Players = game.GetService("Players");
@@ -78,8 +78,7 @@ for (let i = 1; i <= PLOT_COUNT; i++) {
 	PhysicsService.CollisionGroupSetCollidable(lordGroup(i), ENEMY_GROUP, false);
 }
 
-/** The city level of every plot for now (the plot sign shows it as text, plotService.ts). It sets the manual lock length. */
-const CITY_LEVEL = 1;
+
 
 function plotModel(index: number): Model | undefined {
 	const world = Workspace.FindFirstChild("World");
@@ -298,7 +297,7 @@ remotes.LockGate.OnServerEvent.Connect((player) => {
 	const rec = recordOf(player.UserId);
 	if (rec === undefined) return;
 	const now = Workspace.GetServerTimeNow();
-	const result = tryLock(rec.state, now, lockSecondsFor(CITY_LEVEL));
+	const result = tryLock(rec.state, now, lockSecondsFor(cityLevel(player.UserId)));
 	if (!result.ok) return;
 	rec.state = result.state;
 	applyState(rec, now);

@@ -734,7 +734,7 @@ function stunOwner(c: Carry, owner: Player, root: BasePart, from: Vector3, look:
 	const stun: Stun = { from: c.uid };
 	stuns.set(owner, stun);
 	refreshMove(owner);
-	task.delay(OWNER_STUN_SECONDS, () => {
+	task.delay(OWNER_STUN_SECONDS * (owner.GetAttribute("CompanionChar") === "daqiao" ? 0.8 : 1), () => {
 		if (stuns.get(owner) === stun) clearStun(owner);
 	});
 	alert(owner, "bad", "被小偷打中，暫時動不了", "-");
@@ -829,6 +829,14 @@ function step(): void {
 }
 
 /** Whether the player is stunned right now (attacks and ultimates are refused, stealService hits set it). */
+export function removeCompanionSpeed(player: Player, hum: Humanoid, speed: number) {
+	const plain = plainMoves.get(player);
+	if (plain && player.Character === hum.Parent) {
+		plain.walk -= speed;
+		refreshMove(player);
+	} else hum.WalkSpeed -= speed;
+}
+
 export function isStunned(player: Player): boolean {
 	return stuns.has(player);
 }

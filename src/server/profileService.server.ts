@@ -34,7 +34,7 @@ function resetProfile(player: Player): void {
 
 /** Debug hook: server-side attribute DebugResetProfile = true resets this player's profile to defaults. */
 function checkDebugReset(player: Player): void {
-	if (player.GetAttribute("DebugResetProfile") !== true) return;
+	if (!game.GetService("RunService").IsStudio() || player.GetAttribute("DebugResetProfile") !== true) return;
 	player.SetAttribute("DebugResetProfile", undefined);
 	resetProfile(player);
 }

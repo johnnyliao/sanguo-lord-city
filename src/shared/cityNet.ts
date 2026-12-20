@@ -10,11 +10,15 @@ export const CITY_NET_FOLDER = "CityNet";
 export interface CityRoster {
 	generals: OwnedGeneral[];
 	slots: string[];
+	companionId?: string;
+	slotCapacity: number;
 	incomePerMin: number;
 	gold: number;
 }
 
 export interface CityRemotes {
+	UnlockFourth: RemoteEvent;
+	Companion: RemoteEvent;
 	Assign: RemoteEvent; // client -> server: (uid: string, slotIndex: number) 0-based
 	Recall: RemoteEvent; // client -> server: (uid: string)
 	RequestRoster: RemoteEvent; // client -> server: ()
@@ -27,7 +31,7 @@ export interface CityRemotes {
 	RecruitShow: RemoteEvent; // server -> the killer only: (charId: string, mutationId: string, detail: string) a wild general recruited; mutationId is the rolled version, detail the line shown under the name
 }
 
-const NAMES = ["Assign", "Recall", "RequestRoster", "Roster", "OfflineIncome", "LockGate", "UnlockGate", "StealAlert", "StealHit", "RecruitShow"] as const;
+const NAMES = ["UnlockFourth", "Companion", "Assign", "Recall", "RequestRoster", "Roster", "OfflineIncome", "LockGate", "UnlockGate", "StealAlert", "StealHit", "RecruitShow"] as const;
 
 export function getCityRemotes(): CityRemotes {
 	const server = RunService.IsServer();
@@ -50,6 +54,8 @@ export function getCityRemotes(): CityRemotes {
 	}
 	const get = (n: string): RemoteEvent => (server ? folder!.FindFirstChild(n) : folder!.WaitForChild(n)) as RemoteEvent;
 	return {
+		UnlockFourth: get("UnlockFourth"),
+		Companion: get("Companion"),
 		Assign: get("Assign"),
 		Recall: get("Recall"),
 		RequestRoster: get("RequestRoster"),
