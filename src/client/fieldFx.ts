@@ -1,8 +1,8 @@
-// Field combat visuals: reuses the lord's existing effects. Basic attack = lordAttackFx strokes (+ the spear / fan body pose when the
-// rig supports it); ultimates = LordFx (旋風斬 / 龍騰 / 羽風陣), driven by synthetic events and zones instead of a match sim.
-import { LORD_DRAGON_WINDUP_TICKS, LORD_WHIRL_TICKS, LORD_FAN_SPAWN_TICK } from "shared/combat/constants";
+import { combatClock } from "./fieldImpact";
+import { ultimateFx } from "./fieldUltimate";
+import { LORD_FAN_SPAWN_TICK } from "shared/combat/constants";
 import { STUDS_PER_PX, TICK_RATE, type LordWeapon, type SimEventLite, type SnapZone } from "shared/net";
-import { ULTIMATES, ATTACKS } from "shared/fieldCombat";
+import { ATTACKS, FAN_OFFSET } from "shared/fieldCombat";
 import type { FieldFxKind } from "shared/fieldNet";
 import * as fx from "./fx";
 import { armById } from "shared/armory";
@@ -101,9 +101,6 @@ export function createFieldFx(): FieldFx {
 	};
 	const lordFx = new LordFx(ctx);
 	const fliers: Flier[] = [];
-	// A running whirl is kept alive by a "whirl" zone each frame (LordFx ends a whirl whose zone is gone): idx -> end time (os.clock).
-	const whirlUntil = new Map<number, number>();
-
 	RunService.RenderStepped.Connect((dt) => {
 		for (let i = fliers.size() - 1; i >= 0; i--) {
 			const f = fliers[i];
@@ -116,11 +113,6 @@ export function createFieldFx(): FieldFx {
 		}
 		const zones: SnapZone[] = [];
 		for (const f of fliers) zones.push(f.zone);
-		const now = os.clock();
-		for (const [idx, endAt] of whirlUntil) {
-			if (now >= endAt) whirlUntil.delete(idx);
-			else zones.push({ k: "whirl", x: 0, y: 0, r: 0, team: 0, dir: 0, idx });
-		}
 		lordFx.frame(dt, zones);
 	});
 
@@ -141,19 +133,23 @@ export function createFieldFx(): FieldFx {
 	const attackOf = (model: Model, weapon: LordWeapon) => {
 		const old = attackFx.get(model);
 		if (old && old.kind === weapon && old.held && old.held === model.FindFirstChild("Weapon")) return old;
-		equipFieldWeapon(model, weapon);
-		const strokes = createLordAttackFx(model, weapon);
+		// Trial swings have an explicit white-tier model before the server confirms a class.
+		if (!model.FindFirstChild("Weapon") || armById(model.GetAttribute("FieldWeapon"))?.kind !== weapon) {
+			equipFieldWeapon(model, weapon);
+		}
+		const clock = model === Players.LocalPlayer.Character ? combatClock : undefined;
+		const strokes = createLordAttackFx(model, weapon, clock);
 		const body = createLordBodyPose(model);
 		const held = model.FindFirstChild("Weapon");
-		const swing = createWeaponSwing(model, weapon);
+		const swing = createWeaponSwing(model, weapon, clock);
 		const entry = {
 			kind: weapon, held,
 			play: () => {
 				strokes.play();
 				swing.play();
 				if (weapon !== "sword" && body.canPlay(weapon)) {
-					const t0 = os.clock();
-					pcall(() => body.play(weapon, () => os.clock() - t0));
+					const t0 = clock?.time ?? os.clock();
+					pcall(() => body.play(weapon, () => (clock?.time ?? os.clock()) - t0));
 				}
 			},
 		};
@@ -179,28 +175,17 @@ export function createFieldFx(): FieldFx {
 					const arm = armById(model.GetAttribute("FieldWeapon"));
 					task.delay(LORD_FAN_SPAWN_TICK / TICK_RATE, () => {
 						if (arm?.kind === "fan") {
-							createFanProjectile(arm.tier, origin.add(aim.mul(1.5)), aim, def.speed, def.range);
+							createFanProjectile(arm.tier, origin.add(aim.mul(FAN_OFFSET)), aim, def.speed, def.range);
 							return;
 						}
 						fireEv("windpuffSpawn", idx, origin, aim);
-						launch("puff", origin.add(new Vector3(0, 0, 0)).add(aim.mul(1.5)), aim, def.speed, def.range);
+						launch("puff", origin.add(new Vector3(0, 0, 0)).add(aim.mul(FAN_OFFSET)), aim, def.speed, def.range);
 					});
 				}
 				return;
 			}
-			if (weapon === "sword") {
-				fireEv("whirlStart", idx, origin, aim);
-				whirlUntil.set(idx, os.clock() + math.min(LORD_WHIRL_TICKS / TICK_RATE, 2));
-			} else if (weapon === "spear") {
-				fireEv("dragonCharge", idx, origin, aim);
-				task.delay(LORD_DRAGON_WINDUP_TICKS / TICK_RATE, () => {
-					const o = footOf(idx);
-					fireEv("dragonFire", idx, o, aim);
-					launch("spear", o, aim, 192, ULTIMATES.spear.length);
-				});
-			} else {
-				fireEv("featherStart", idx, origin, aim, { angleDeg: 359, radius: ULTIMATES.fan.radius / STUDS_PER_PX });
-			}
+			ultimateFx(weapon, origin, aim, idx === 0);
+			attackOf(model, weapon).play();
 		},
 	};
 }

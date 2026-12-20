@@ -1,3 +1,4 @@
+import { equipStarterArm } from "shared/armory";
 // Server side of the first-minute tutorial: faction -> weapon -> one bandit -> recruit the first general (bound) -> own city.
 // A "new" player has no country or no generals. Every choice is validated here and saved through profile.ts.
 import { addGeneral, placeInSlot, TUTORIAL_GOLD, type CitySlot } from "shared/city";
@@ -9,7 +10,7 @@ import { clearedKey, TUTORIAL_STAGE_ID } from "shared/story";
 import { ADVISORS, getTutorialRemotes, isCountry, isLordWeapon, type TutorialPhase, type TutorialState } from "shared/tutorialNet";
 import { EnemyDefeated, spawnBandit } from "./enemies";
 import { generalModel } from "./generalModel";
-import { sendWeapon } from "./fieldCombatService";
+import { resetCityUltimate, sendWeapon } from "./fieldCombatService";
 import { getPlotOf, refreshPlotFaction } from "./plotService";
 import { refreshCity } from "./displayService";
 import { loadProfile, updateProfile } from "./profile";
@@ -362,7 +363,10 @@ remotes.ConfirmWeapon.OnServerEvent.Connect((player, weapon) => {
 	const s = sessions.get(player);
 	if (s === undefined || s.phase !== "weapon" || s.country === undefined) return;
 	if (!isLordWeapon(weapon)) return;
-	updateProfile(player, (p) => chooseClassGear(p, CLASS_OF_WEAPON[weapon]));
+	updateProfile(player, (p) => {
+		chooseClassGear(p, CLASS_OF_WEAPON[weapon]);
+		equipStarterArm(p.armory, weapon);
+	});
 	sendWeapon(player);
 	const root = player.Character?.FindFirstChild("HumanoidRootPart");
 	if (root === undefined || !root.IsA("BasePart")) return;
@@ -467,6 +471,7 @@ remotes.CityGo.OnServerEvent.Connect((player) => {
 	s.bandit = undefined;
 	s.arenaIndex = undefined;
 	root.CFrame = landing;
+	resetCityUltimate(player);
 	s.npc?.Destroy();
 	s.npc = undefined;
 	// PlayerGui replicates only to this player. Keep the template through respawns.

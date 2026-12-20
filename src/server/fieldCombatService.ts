@@ -1,6 +1,8 @@
 // Server side of the field combat: validates Attack / Ultimate requests, computes hits from server positions, applies damage and knockback.
 // The client only sends an aim direction; it never claims a hit. Plain server validation (no Server Authority).
-import { attackHits, ATTACKS, COOLDOWN_SLACK, flatDir, isFinite, knockbackVelocity, segmentHits, BODY_RADIUS, ULTIMATES, ultimateDelay, ultimateHits, type Target } from "shared/fieldCombat";
+import { LORD_FAN_SPAWN_TICK } from "shared/combat/constants";
+import { TICK_RATE } from "shared/net";
+import { FAN_OFFSET, FAN_RELEASE_RADIUS, SPEAR_CONTACT, comboStep, ULT_OPENING, attackHits, ATTACKS, COOLDOWN_SLACK, flatDir, isFinite, knockbackVelocity, segmentHits, BODY_RADIUS, ULTIMATES, ultimateDelay, ultimateHits, type Target } from "shared/fieldCombat";
 import { armById, armDamage } from "shared/armory";
 import { getFieldRemotes } from "shared/fieldNet";
 import type { LordWeapon } from "shared/net";
@@ -17,7 +19,21 @@ const remotes = getFieldRemotes();
 const nextAttack = new Map<Player, number>();
 const nextUltimate = new Map<Player, number>();
 
+const combos = new Map<Player, { weapon: LordWeapon; at: number; count: number; character: Instance }>();
+function advance(player: Player, weapon: LordWeapon): number {
+	const now = os.clock();
+	const prev = combos.get(player);
+	const character = player.Character;
+	if (!character) return 1;
+	const count = prev && prev.weapon === weapon && prev.character === character ? comboStep(prev.count, now - prev.at) : 1;
+	combos.set(player, { weapon, count, at: now, character });
+	return count;
+}
+
 interface Shot {
+	origin: Vector3;
+	seen: Set<number>;
+	count?: number;
 	armId?: string;
 	damage: number;
 	owner: Player;
@@ -88,16 +104,19 @@ function targets(attacker: Player): { list: Target[]; byId: Map<number, Model>; 
 	return { list, byId, steal: steal.hits };
 }
 
-function hit(player: Player, model: Model, damage: number, knock: number, from: Vector3, look: Vector3, armId?: string): void {
+function hit(player: Player, model: Model, damage: number, knock: number, from: Vector3, look: Vector3, weapon: LordWeapon, count: number, armId?: string): void {
 	const root = model.FindFirstChild("HumanoidRootPart") as BasePart | undefined;
 	const hum = model.FindFirstChildOfClass("Humanoid");
 	const before = hum?.Health ?? 0;
 	const position = root?.Position;
 	damageEnemy(model, damage, player);
 	if (hum && position && before > hum.Health && player.Parent === Players) {
-		remotes.Hit.FireClient(player, model, before - hum.Health, position, armId);
+		remotes.Hit.FireClient(player, model, before - hum.Health, position, armId, weapon, count, hum.Health <= 0);
 	}
-	if (root !== undefined) knockEnemy(model, knockbackVelocity(from, root.Position, look, knock));
+	if (root && hum && before > hum.Health && knock > 0) {
+		const power = count === 4 ? (weapon === "spear" ? 56 : 38) : knock;
+		knockEnemy(model, knockbackVelocity(from, root.Position, look, power), count === 0 || count === 4 ? "heavy" : "light");
+	}
 }
 
 function broadcast(player: Player, kind: "attack" | "ultimate", weapon: LordWeapon, origin: Vector3, dir: Vector3): void {
@@ -116,17 +135,31 @@ remotes.Attack.OnServerEvent.Connect((player, aim) => {
 	const damage = armDamage(def.damage, item);
 	nextAttack.set(player, os.clock() + def.cooldown);
 	const origin = root.Position;
-	if (def.shape === "arc") {
-		const t = targets(player);
-		for (const id of attackHits(weapon, origin, dir, t.list)) {
-			const m = t.byId.get(id);
-			if (m !== undefined) hit(player, m, damage, def.knockback, origin, dir, item?.id);
-			const steal = t.steal.get(id);
-			if (steal !== undefined) steal(origin, dir, def.knockback);
+	// The spear is attached to the moving character. Sample the extended thrust twice.
+	const seen = new Set<number>();
+	let count: number | undefined;
+	const contact = () => {
+		if (player.Parent !== Players || aliveRoot(player) !== root || isStunned(player)) return;
+		if (def.shape === "projectile") {
+			shots.push({ armId: item?.id, damage, owner: player, origin, pos: origin, dir, travelled: 0, seen });
+			return;
 		}
-	} else {
-		shots.push({ armId: item?.id, damage, owner: player, pos: origin, dir, travelled: 0 });
-	}
+		const point = weapon === "spear" ? root.Position : origin;
+		const facing = weapon === "spear" ? flatDir(root.CFrame.LookVector) ?? dir : dir;
+		const t = targets(player);
+		for (const id of attackHits(weapon, point, facing, t.list)) {
+			if (seen.has(id)) continue;
+			seen.add(id);
+			const model = t.byId.get(id);
+			if (model) {
+				count ??= advance(player, weapon);
+				hit(player, model, damage, def.knockback, point, facing, weapon, count, item?.id);
+			}
+			t.steal.get(id)?.(point, facing, def.knockback);
+		}
+	};
+	task.delay(weapon === "fan" ? LORD_FAN_SPAWN_TICK / TICK_RATE : weapon === "spear" ? SPEAR_CONTACT : 0.095, contact);
+	if (weapon === "spear") task.delay(SPEAR_CONTACT + 0.05, contact);
 	broadcast(player, "attack", weapon, origin, dir);
 });
 
@@ -142,22 +175,48 @@ remotes.Ultimate.OnServerEvent.Connect((player, aim) => {
 	const damage = armDamage(def.damage, item);
 	nextUltimate.set(player, os.clock() + def.cooldown);
 	const origin = root.Position;
-	const t = targets(player);
-	// Who is hit is decided now (server positions); the damage lands when the effect reaches each target.
-	for (const id of ultimateHits(weapon, origin, dir, t.list)) {
-		const steal = t.steal.get(id);
-		if (steal !== undefined) {
-			steal(origin, dir, def.knockback);
-			continue;
+	combos.delete(player);
+	// Resolve against live positions at the wavefront. Each target takes at most one hit per phase.
+	const started = os.clock();
+	const first = math.floor(damage * 0.35);
+	const character = player.Character;
+	const seen = new Set<number>();
+	const split = weapon === "sword";
+	const wave = (opening: boolean) => {
+		if (player.Parent !== Players || player.Character !== character || !aliveRoot(player)) return;
+		const t = targets(player);
+		const age = os.clock() - started;
+		for (const id of ultimateHits(weapon, origin, dir, t.list, opening)) {
+			if (!opening && seen.has(id)) continue;
+			const model = t.byId.get(id);
+			if (opening) {
+				if (!model) continue;
+				if (split) hit(player, model, first, 0, origin, dir, weapon, 0, item?.id);
+				else {
+					const center = model.FindFirstChild("HumanoidRootPart");
+					if (!center?.IsA("BasePart")) continue;
+					const inward = flatDir(origin.sub(center.Position));
+					if (inward && origin.sub(center.Position).Magnitude > 4) knockEnemy(model, inward.mul(27), "heavy", origin);
+				}
+				continue;
+			}
+			const pos = t.list.find((v) => v.id === id)?.pos;
+			if (!pos || age < ultimateDelay(weapon, origin, dir, pos)) continue;
+			seen.add(id);
+			if (model) hit(player, model, split ? damage - first : damage, def.knockback, origin, dir, weapon, 0, item?.id);
+			else t.steal.get(id)?.(origin, dir, def.knockback);
 		}
-		const m = t.byId.get(id);
-		const root = m?.FindFirstChild("HumanoidRootPart");
-		if (m === undefined || root === undefined || !root.IsA("BasePart")) continue;
-		task.delay(ultimateDelay(weapon, origin, dir, root.Position), () => {
-			const hum = m.FindFirstChildOfClass("Humanoid");
-			if (m.Parent !== undefined && hum !== undefined && hum.Health > 0) hit(player, m, damage, def.knockback, origin, dir, item?.id);
-		});
-	}
+	};
+	if (weapon !== "spear") task.delay(ULT_OPENING, () => wave(true));
+	task.spawn(() => {
+		const duration = ultimateDelay(weapon, origin, dir, origin.add(dir.mul(weapon === "fan" ? FAN_RELEASE_RADIUS : math.max(def.length + BODY_RADIUS, def.radius))));
+		task.wait(ultimateDelay(weapon, origin, dir, origin));
+		while (os.clock() - started < duration) {
+			wave(false);
+			task.wait(0.03);
+		}
+		wave(false);
+	});
 	broadcast(player, "ultimate", weapon, origin, dir);
 });
 
@@ -167,32 +226,31 @@ RunService.Heartbeat.Connect((dt) => {
 		const s = shots[i];
 		const def = ATTACKS.fan;
 		const step = math.min(def.speed * dt, def.range - s.travelled);
-		const to = s.pos.add(s.dir.mul(step));
-		let done = s.travelled + step >= def.range;
-		for (const e of livingEnemies()) {
-			if (!visibleTo(e.model, s.owner)) continue;
-			if (segmentHits(s.pos, to, def.width, { id: e.id, pos: e.pos, radius: BODY_RADIUS })) {
-				hit(s.owner, e.model, s.damage, def.knockback, s.pos, s.dir, s.armId);
-				done = true;
-				break;
+		// Sweep the muzzle gap too, then track the same 40 studs as the visible wave.
+		const to = s.pos.add(s.dir.mul(step + (s.travelled === 0 ? FAN_OFFSET : 0)));
+		const t = targets(s.owner);
+		for (const target of t.list) {
+			if (s.seen.has(target.id) || !segmentHits(s.pos, to, def.width, target)) continue;
+			if (target.pos.sub(s.origin).Dot(s.dir) < 0) continue;
+			s.seen.add(target.id);
+			const model = t.byId.get(target.id);
+			if (model) {
+				s.count ??= advance(s.owner, "fan");
+				hit(s.owner, model, s.damage, def.knockback, s.pos, s.dir, "fan", s.count, s.armId);
 			}
-		}
-		if (!done) {
-			const steal = stealTargets(s.owner);
-			for (const t of steal.list) {
-				if (segmentHits(s.pos, to, def.width, t)) {
-					const hitSteal = steal.hits.get(t.id);
-					if (hitSteal !== undefined) hitSteal(s.pos, s.dir, def.knockback);
-					done = true;
-					break;
-				}
-			}
+			t.steal.get(target.id)?.(s.pos, s.dir, def.knockback);
 		}
 		s.pos = to;
 		s.travelled += step;
-		if (done) shots.remove(i);
+		if (s.travelled >= def.range) shots.remove(i);
 	}
 });
+
+/** Called only after an accepted recruit/cityPrompt -> city transition. */
+export function resetCityUltimate(player: Player): void {
+	nextUltimate.delete(player);
+	remotes.Ultimate.FireClient(player);
+}
 
 // Tell each client which weapon the server uses (for its local visuals and cooldown ring).
 export function sendWeapon(player: Player): void {
@@ -213,6 +271,8 @@ Players.PlayerAdded.Connect((p) => {
 });
 Players.PlayerRemoving.Connect((p) => {
 	nextAttack.delete(p);
+	combos.delete(p);
+	for (let i = shots.size() - 1; i >= 0; i--) if (shots[i].owner === p) shots.remove(i);
 	nextUltimate.delete(p);
 });
 

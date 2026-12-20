@@ -8,9 +8,9 @@ export const FIELD_NET_FOLDER = "FieldNet";
 export type FieldFxKind = "attack" | "ultimate";
 
 export interface FieldRemotes {
-	Hit: RemoteEvent; // server -> attacker (target, actual damage, impact position, arm id at launch)
+	Hit: RemoteEvent; // server -> attacker (target, actual damage, impact position, arm id at launch, weapon, combo (0 for ultimate), lethal)
 	Attack: RemoteEvent; // client -> server: (aimDir: Vector3)
-	Ultimate: RemoteEvent; // client -> server: (aimDir: Vector3)
+	Ultimate: RemoteEvent; // client -> server: aim. Server -> client: city arrival, clear cooldown. // client -> server: (aimDir: Vector3)
 	Fx: RemoteEvent; // server -> client: (userId: number, kind: FieldFxKind, weapon: LordWeapon, origin: Vector3, aimDir: Vector3)
 	Weapon: RemoteEvent; // server -> client: (weapon: LordWeapon, id: string) the weapon the server will use for this player
 }

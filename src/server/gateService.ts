@@ -10,7 +10,7 @@ import { AUTO_LOCK_SECONDS } from "shared/city";
 import { GATE_OPEN, lockSecondsFor, selfTestGate, tick, tryLock, unlock, type GateState } from "shared/gateRules";
 import { PLOT_COUNT, PLOT_DEPTH, plotCFrame } from "shared/mapLayout";
 import { getPlotOf } from "./plotService";
-import { ESCORT_GROUP, PLAYER_GROUP, TUTORIAL_GHOST_GROUP } from "./collisionGroups";
+import { ENEMY_GROUP, ESCORT_GROUP, PLAYER_GROUP, TUTORIAL_GHOST_GROUP } from "./collisionGroups";
 
 const Players = game.GetService("Players");
 const PhysicsService = game.GetService("PhysicsService");
@@ -75,6 +75,7 @@ for (let i = 1; i <= PLOT_COUNT; i++) {
 	PhysicsService.CollisionGroupSetCollidable(gateGroup(i), PLAYER_GROUP, true);
 	PhysicsService.CollisionGroupSetCollidable(gateGroup(i), ESCORT_GROUP, false);
 	PhysicsService.CollisionGroupSetCollidable(lordGroup(i), TUTORIAL_GHOST_GROUP, false);
+	PhysicsService.CollisionGroupSetCollidable(lordGroup(i), ENEMY_GROUP, false);
 }
 
 /** The city level of every plot for now (the plot sign shows it as text, plotService.ts). It sets the manual lock length. */

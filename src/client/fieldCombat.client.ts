@@ -1,4 +1,4 @@
-import { armImpact } from "./armoryFx";
+import { impact } from "./fieldImpact";
 import { armById } from "shared/armory";
 import { mountBattleHud, styleSkill } from "./battleHud";
 // Field combat input + HUD. InputContext / InputAction (not ContextActionService): Attack = left mouse / J / gamepad R2 / touch button,
@@ -23,6 +23,7 @@ let attackReady = 0;
 let ultReady = 0;
 let ultTotal = ULTIMATES.sword.cooldown;
 let attackHeld = false;
+let buffered = false;
 
 function watchEquipment(p: Player) {
 	const sync = () => {
@@ -48,7 +49,7 @@ remotes.Weapon.OnClientEvent.Connect((w: LordWeapon, id: string) => {
 	weapon = w;
 	if (player.Character) equipFieldWeapon(player.Character, w, id);
 });
-remotes.Hit.OnClientEvent.Connect((_target: Model | undefined, _damage: number, point: Vector3, id?: string) => armImpact(id, point));
+remotes.Hit.OnClientEvent.Connect((target: Model | undefined, _damage: number, point: Vector3, id: string | undefined, kind: LordWeapon, count: number, kill: boolean) => impact(target, point, id, kind, count, kill));
 remotes.Fx.OnClientEvent.Connect((userId: number, kind: "attack" | "ultimate", w: LordWeapon, origin: Vector3, aim: Vector3) => {
 	fieldFx.play(userId, kind, w, origin, aim);
 });
@@ -66,11 +67,17 @@ function doAttack(): void {
 	const now = os.clock();
 	const aim = aimDir();
 	if (aim === undefined || now < attackReady) return;
+	buffered = false;
 	attackReady = now + ATTACKS[weapon].cooldown;
 	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
 	fieldFx.play(player.UserId, "attack", weapon, root.Position, aim);
 	remotes.Attack.FireServer(aim);
 }
+
+// Only the server's city arrival acknowledgement clears the cooldown.
+remotes.Ultimate.OnClientEvent.Connect(() => {
+	ultReady = 0;
+});
 
 function doUltimate(): void {
 	const now = os.clock();
@@ -221,7 +228,7 @@ RunService.RenderStepped.Connect(() => {
 		}
 	}
 	// Hold the attack key: swing again as soon as the cooldown ends.
-	if (attackHeld) doAttack();
+	if (attackHeld || buffered) doAttack();
 });
 
 // ---------- Input Action System ----------
@@ -252,6 +259,7 @@ const ultAction = makeAction("Ultimate", [Enum.KeyCode.L, Enum.KeyCode.ButtonY],
 
 attackAction.Pressed.Connect(() => {
 	attackHeld = true;
+	buffered = attackReady > os.clock() && attackReady - os.clock() <= 0.16;
 	doAttack();
 });
 attackAction.Released.Connect(() => {
@@ -268,7 +276,7 @@ const syncContext = (): void => {
 		player.GetAttribute("ArmoryOpen") !== true &&
 		player.GetAttribute("RosterOpen") !== true;
 	gui.Enabled = context.Enabled;
-	if (!context.Enabled) attackHeld = false;
+	if (!context.Enabled) attackHeld = buffered = false;
 };
 player.GetAttributeChangedSignal("InventoryOpen").Connect(syncContext);
 player.GetAttributeChangedSignal("ArmoryOpen").Connect(syncContext);

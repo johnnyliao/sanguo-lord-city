@@ -1,3 +1,4 @@
+import { ENEMY_GROUP } from "./collisionGroups";
 // Field enemies: 黃巾賊 and 黃巾精英賊 (R15 bandits with a spear) and wild generals. They run at the nearest lord and swing at it
 // when it is in reach (a short wind-up, then the blow lands). Damage to players goes through the player's Humanoid. Damage to enemies
 // goes through damageEnemy so the killer is remembered.
@@ -39,7 +40,7 @@ const SWING_FRONT = 0.3;
 const RETARGET_EVERY = 0.3;
 const FADE_TIME = 1.5;
 const CLEANUP_AFTER = 2;
-const KNOCK_STUN = 0.35;
+const RECOIL = 0.085;
 
 /** Fired as (enemy: Model, killer: Player | undefined) when an enemy dies. Server side only (ServerStorage.EnemyDefeated). */
 export const EnemyDefeated: BindableEvent = (() => {
@@ -72,6 +73,9 @@ interface Enemy {
 	/** os.clock() time before which this enemy may not start another swing. */
 	nextAttack: number;
 	stunUntil: number;
+	recoverUntil: number;
+	pullCenter?: Vector3;
+	kind: EnemyKind;
 	target: BasePart | undefined;
 	dead: boolean;
 	/** Camp centre: when set, the bandit only chases lords within BANDIT_LEASH of it and walks back otherwise. */
@@ -162,6 +166,7 @@ function prepareNpc(model: Model): void {
 	for (const d of model.GetDescendants()) {
 		if (d.IsA("BasePart")) {
 			d.Anchored = false;
+			d.CollisionGroup = ENEMY_GROUP;
 			d.CanCollide = d.Name === "HumanoidRootPart";
 			d.CanQuery = true;
 			d.CanTouch = true;
@@ -297,7 +302,7 @@ function strike(e: Enemy, target: BasePart): void {
 	if (hum === undefined || hum.Health <= 0) return;
 	const to = new Vector3(target.Position.X - e.root.Position.X, 0, target.Position.Z - e.root.Position.Z);
 	const dist = to.Magnitude;
-	if (dist > e.reach + REACH_SLACK) return;
+	if (math.abs(target.Position.Y - e.root.Position.Y) > 5 || dist > e.reach + REACH_SLACK) return;
 	if (dist > 0.01) {
 		const look = e.root.CFrame.LookVector;
 		const facing = new Vector3(look.X, 0, look.Z).Unit.Dot(to.Unit);
@@ -312,6 +317,10 @@ function updateSwing(e: Enemy, now: number): void {
 	if (s === undefined) return;
 	if (!s.played && now >= s.playAt) {
 		s.played = true;
+		// Commit to the direction shown during windup. Sidestepping still dodges.
+		if (e.kind !== "normal" && s.target.Parent && s.target.Position.sub(e.root.Position).Magnitude > e.reach - 1) {
+			e.humanoid.MoveTo(e.root.Position.add(e.root.CFrame.LookVector.mul(3.5)));
+		}
 		e.anims.attack?.Play(0.05);
 	}
 	if (!s.resolved && now >= s.impactAt) {
@@ -329,8 +338,24 @@ function step(): void {
 	const now = os.clock();
 	for (const [, e] of enemies) {
 		if (e.dead || e.humanoid.Health <= 0) continue;
+		if (e.pullCenter && now < e.stunUntil) {
+			const offset = e.pullCenter.sub(e.root.Position);
+			const flat = new Vector3(offset.X, 0, offset.Z);
+			// Ease to a stop outside the lord. Physics still blocks the slide at walls.
+			if (flat.Magnitude > 3.3) {
+				const speed = math.min(29, (flat.Magnitude - 3.3) * 12);
+				const y = math.clamp(e.root.AssemblyLinearVelocity.Y, -24, 0);
+				e.root.AssemblyLinearVelocity = flat.Unit.mul(speed).add(Vector3.yAxis.mul(y));
+			}
+		}
 		if (now < e.stunUntil) continue;
-		if (e.humanoid.PlatformStand) e.humanoid.PlatformStand = false;
+		e.pullCenter = undefined;
+		if (e.humanoid.PlatformStand || e.root.CFrame.UpVector.Y < 0.65) {
+			e.humanoid.PlatformStand = false;
+			e.root.AssemblyAngularVelocity = Vector3.zero;
+			e.root.CFrame = new CFrame(e.root.Position);
+			e.humanoid.ChangeState(Enum.HumanoidStateType.GettingUp);
+		}
 		if (e.swing !== undefined) {
 			updateSwing(e, now);
 			continue;
@@ -338,13 +363,25 @@ function step(): void {
 		if (now >= e.nextRetarget) {
 			e.nextRetarget = now + RETARGET_EVERY;
 			e.target = e.owner !== undefined ? ownerRoot(e.owner) : nearestLord(e.root.Position, e.home);
-			if (e.target !== undefined) e.humanoid.MoveTo(e.target.Position);
-			else e.humanoid.MoveTo(e.home ?? e.root.Position);
+			const target = e.target;
+			if (!target) e.humanoid.MoveTo(e.home ?? e.root.Position);
+			else {
+				const delta = target.Position.sub(e.root.Position);
+				const planar = new Vector3(delta.X, 0, delta.Z);
+				const toward = planar.Magnitude > 0.05 ? planar.Unit : Vector3.zAxis;
+				const side = toward.Cross(Vector3.yAxis).mul(e.id % 2 === 0 ? 1 : -1);
+				const v = target.AssemblyLinearVelocity;
+				const lead = new Vector3(v.X, 0, v.Z).mul(e.kind === "normal" ? 0 : 0.22);
+				const flank = e.owner !== undefined || planar.Magnitude <= e.reach ? 0 : planar.Magnitude > 9 ? 2.6 : 1.4;
+				const goal = target.Position.add(side.mul(flank)).sub(toward.mul(3.3));
+				e.humanoid.MoveTo(lead.Magnitude < 5 ? goal.add(lead) : goal);
+			}
 		}
 		const t = e.target;
 		if (t === undefined || t.Parent === undefined) continue;
 		const dist = t.Position.sub(e.root.Position).Magnitude;
-		if (dist <= e.reach && now >= e.nextAttack) startSwing(e, t, now);
+		const rush = e.kind !== "normal" && dist <= e.reach + 3;
+		if ((dist <= e.reach || rush) && now >= e.nextAttack) startSwing(e, t, now);
 	}
 }
 
@@ -377,7 +414,8 @@ function spawnEnemy(
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None;
 	humanoid.MaxHealth = hp;
 	humanoid.Health = hp;
-	humanoid.WalkSpeed = BANDIT_SPEED;
+	humanoid.WalkSpeed = kind === "general" ? 18 : kind === "elite" ? 16 : BANDIT_SPEED;
+	for (const state of [Enum.HumanoidStateType.FallingDown, Enum.HumanoidStateType.Ragdoll]) humanoid.SetStateEnabled(state, false);
 	const anims = playMoveAnims(humanoid, attackId);
 	attachEnemyPlate(model, name, kind, faction);
 	model.PivotTo(new CFrame(position));
@@ -392,7 +430,7 @@ function spawnEnemy(
 		lastAttacker: undefined,
 		nextRetarget: 0,
 		nextAttack: 0,
-		stunUntil: 0,
+		stunUntil: 0, recoverUntil: 0, kind,
 		target: undefined,
 		dead: false,
 		home,
@@ -471,14 +509,24 @@ export function damageEnemy(model: Model, amount: number, attacker: Player): voi
 	e.humanoid.TakeDamage(amount);
 }
 
-/** Launches the enemy (server owns the NPC): it stops chasing for a moment and flies with `velocity` (studs/s). */
-export function knockEnemy(model: Model, velocity: Vector3): void {
+/** Keep the humanoid upright. A committed swing resists light taps. */
+export function knockEnemy(model: Model, velocity: Vector3, force: "light" | "heavy" = "light", pullCenter?: Vector3): void {
+	const heavy = force !== "light";
 	const e = enemies.get(model);
-	if (e === undefined || e.dead || e.humanoid.Health <= 0) return;
-	e.stunUntil = os.clock() + KNOCK_STUN;
-	cancelSwing(e);
-	e.humanoid.PlatformStand = true;
-	e.root.AssemblyLinearVelocity = velocity;
+	if (!e || e.dead || e.humanoid.Health <= 0) return;
+	const now = os.clock();
+	if (now < e.recoverUntil || (!heavy && e.swing && (e.owner === undefined || e.swing.played))) return;
+	if (e.swing) cancelSwing(e);
+	e.stunUntil = now + (heavy ? 0.24 : RECOIL);
+	// The fan's release follows the pull by 0.48s. Let the burst displace its victims.
+	e.pullCenter = pullCenter;
+	e.recoverUntil = e.stunUntil + (heavy && !pullCenter ? 0.38 : 0.08);
+	e.nextRetarget = e.stunUntil;
+	e.humanoid.Move(Vector3.zero);
+	e.root.AssemblyAngularVelocity = Vector3.zero;
+	const flat = new Vector3(velocity.X, 0, velocity.Z);
+	const impulse = flat.mul(heavy ? 0.82 : 0.29);
+	e.root.AssemblyLinearVelocity = new Vector3(impulse.X, math.clamp(e.root.AssemblyLinearVelocity.Y, -24, 0), impulse.Z);
 }
 
 /** Removes every living enemy at once (dev / test cleanup). */

@@ -1,3 +1,4 @@
+import { starterArm } from "shared/armory";
 // First-minute tutorial screens (繁中). The server says which phase to show (TutorialNet.State); the client draws it and sends the choices.
 // faction cards -> weapon cards with a trial swing -> "打倒黃巾賊！" banner -> recruit moment -> 回城.
 import { COUNTRY_INFO, RAW_CHARACTERS } from "shared/combat/data";
@@ -31,10 +32,10 @@ const FLAVOUR: Record<Country, string> = {
 	shu: "仁義為本，同心同德！",
 	wu: "江東水師，火燒赤壁！",
 };
-const WEAPONS: { id: LordWeapon; name: string; sub: string }[] = [
-	{ id: "sword", name: "劍", sub: "快攻連擊" },
-	{ id: "spear", name: "長兵", sub: "範圍大、擊飛強" },
-	{ id: "fan", name: "扇", sub: "遠程" },
+const WEAPONS: { id: LordWeapon; sub: string }[] = [
+	{ id: "sword", sub: "快攻連擊" },
+	{ id: "spear", sub: "範圍大、擊飛強" },
+	{ id: "fan", sub: "遠程" },
 ];
 
 let layer: Frame | undefined;
@@ -117,7 +118,7 @@ function showWeapon(country: Country): void {
 		card.Parent = root;
 		round(card);
 		const line = stroke(card, color, 5);
-		text(card, w.name, UDim2.fromScale(0.8, 0.5), UDim2.fromScale(0.1, 0.04));
+		text(card, starterArm(w.id).name, UDim2.fromScale(0.8, 0.5), UDim2.fromScale(0.1, 0.04));
 		const sub = text(card, w.sub, UDim2.fromScale(0.9, 0.3), UDim2.fromScale(0.05, 0.62));
 		sub.TextColor3 = Color3.fromRGB(235, 225, 200);
 		cards.push({ id: w.id, card, line });
@@ -140,7 +141,7 @@ function trialSwing(weapon: LordWeapon): void {
 	const ch = player.Character;
 	const root = ch?.FindFirstChild("HumanoidRootPart");
 	if (ch === undefined || root === undefined || !root.IsA("BasePart")) return;
-	equipFieldWeapon(ch, weapon);
+	equipFieldWeapon(ch, weapon, starterArm(weapon).id);
 	const look = root.CFrame.LookVector;
 	const flat = new Vector3(look.X, 0, look.Z);
 	getFieldFx().play(player.UserId, "attack", weapon, root.Position, flat.Magnitude > 0.01 ? flat.Unit : new Vector3(0, 0, -1));

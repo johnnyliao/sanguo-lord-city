@@ -39,6 +39,17 @@ export interface ArmorySave {
 export function armById(id: unknown) {
 	return ARMS.find((item) => item.id === id);
 }
+export function starterArm(kind: LordWeapon): Arm {
+	return armById(kind + "_1")!;
+}
+
+/** Tutorial reward. Retrying the choice never charges coins or duplicates ownership. */
+export function equipStarterArm(inventory: ArmorySave, kind: LordWeapon): void {
+	const id = starterArm(kind).id;
+	if (!inventory.owned.includes(id)) inventory.owned.push(id);
+	inventory.equipped = id;
+}
+
 export function sanitizeArmory(raw: unknown): ArmorySave {
 	const data = typeIs(raw, "table") ? raw as Partial<ArmorySave> : {};
 	const list = data.owned;

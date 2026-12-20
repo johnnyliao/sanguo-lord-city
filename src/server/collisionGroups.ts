@@ -20,7 +20,10 @@ function ensureGroup(name: string): void {
 	if (!PhysicsService.IsCollisionGroupRegistered(name)) PhysicsService.RegisterCollisionGroup(name);
 }
 
+export const ENEMY_GROUP = "FieldEnemies";
+ensureGroup(ENEMY_GROUP);
 ensureGroup(PLAYER_GROUP);
+for (const group of [PLAYER_GROUP, ENEMY_GROUP]) PhysicsService.CollisionGroupSetCollidable(ENEMY_GROUP, group, false);
 ensureGroup(TUTORIAL_GHOST_GROUP);
 ensureGroup(ESCORT_GROUP);
 ensureGroup(CITY_PROPS_GROUP);

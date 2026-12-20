@@ -2,7 +2,10 @@
 // The server calls these with server-side positions; the client only uses the numbers for its cooldown ring.
 import type { LordWeapon } from "shared/net";
 
-export type AttackShape = "arc" | "projectile";
+export type AttackShape = "arc" | "thrust" | "projectile";
+export const FAN_OFFSET = 1.5;
+export const FAN_RELEASE_RADIUS = 16;
+export const SPEAR_CONTACT = 0.145;
 
 export interface AttackDef {
 	shape: AttackShape;
@@ -32,8 +35,8 @@ export interface UltimateDef {
 /** All three weapons land about 34 damage per second with their basic attack; only the feel differs. */
 export const ATTACKS: Record<LordWeapon, AttackDef> = {
 	sword: { shape: "arc", range: 7, arcDeg: 100, speed: 0, width: 0, cooldown: 0.35, damage: 12, knockback: 20 },
-	spear: { shape: "arc", range: 11, arcDeg: 50, speed: 0, width: 0, cooldown: 0.5, damage: 17, knockback: 45 },
-	fan: { shape: "projectile", range: 40, arcDeg: 0, speed: 80, width: 3, cooldown: 0.6, damage: 20, knockback: 15 },
+	spear: { shape: "thrust", range: 11, arcDeg: 0, speed: 0, width: 5, cooldown: 0.5, damage: 17, knockback: 45 },
+	fan: { shape: "projectile", range: 40, arcDeg: 0, speed: 80, width: 4.5, cooldown: 0.6, damage: 20, knockback: 15 },
 };
 
 export const ULTIMATES: Record<LordWeapon, UltimateDef> = {
@@ -108,39 +111,45 @@ export function segmentHits(from: Vector3, to: Vector3, width: number, target: T
 	return rel.sub(closest).Magnitude <= width / 2 + target.radius;
 }
 
-/** Ids hit by a melee arc attack. Projectile weapons return an empty list (they hit through segmentHits as they fly). */
+/** Ids hit by a melee sweep or thrust. Projectile weapons return an empty list (they hit through segmentHits as they fly). */
 export function attackHits(weapon: LordWeapon, origin: Vector3, look: Vector3, targets: Target[]): number[] {
 	const def = ATTACKS[weapon];
 	const out: number[] = [];
-	if (def.shape !== "arc") return out;
-	for (const t of targets) if (inArc(origin, look, t, def.range, def.arcDeg)) out.push(t.id);
+	if (def.shape === "projectile") return out;
+	for (const t of targets) {
+		const connected = def.shape === "thrust"
+			? flatDelta(origin, t.pos).Dot(look) >= 0 && inLine(origin, look, t, def.range, def.width)
+			: inArc(origin, look, t, def.range, def.arcDeg);
+		if (connected) out.push(t.id);
+	}
 	return out;
 }
 
 /** Ids hit by the ultimate of a weapon. */
-export function ultimateHits(weapon: LordWeapon, origin: Vector3, look: Vector3, targets: Target[]): number[] {
+export function ultimateHits(weapon: LordWeapon, origin: Vector3, look: Vector3, targets: Target[], opening = false): number[] {
 	const def = ULTIMATES[weapon];
 	const out: number[] = [];
 	for (const t of targets) {
-		const hit = def.shape === "radius" ? inRadius(origin, t, def.radius) : inLine(origin, look, t, def.length, def.width);
+		const hit = def.shape === "radius" ? inRadius(origin, t, weapon === "fan" && !opening ? FAN_RELEASE_RADIUS : def.radius) : inLine(origin, look, t, def.length, def.width);
 		if (hit) out.push(t.id);
 	}
 	return out;
 }
 
-/** Ultimate hit timing: damage lands when the existing visual reaches the target, not at the cast (LORD_* timings of the effects). */
-export const ULT_SWORD_DELAY = 0.25; // 旋風斬: the blades are out and spinning after about a quarter second
-export const ULT_SPEAR_WINDUP = 12 / 60; // LORD_DRAGON_WINDUP_TICKS: the dragon is released after the windup
-export const ULT_SPEAR_SPEED = 192; // studs/s: LORD_DRAGON_STEP 16 px/tick x 60 x 0.2 studs/px
-export const ULT_FAN_BURST = 0.1; // the wind blades start fanning out
-export const ULT_FAN_WAVE = 0.5; // ... and reach the full radius after about this long (ARC_LIFE 0.55)
+/** Ultimate hit timing: shared by the live wavefront and client visuals. */
+export const ULT_OPENING = 0.18;
+export const ULT_SWORD_DELAY = 0.48;
+export const ULT_SPEAR_WINDUP = 0.32;
+export const ULT_SPEAR_SPEED = 85;
+export const ULT_FAN_BURST = 0.66;
+export const ULT_FAN_WAVE = 0.16;
 
 /** Seconds after the cast at which the ultimate's damage reaches a target at `pos`. */
 export function ultimateDelay(weapon: LordWeapon, origin: Vector3, look: Vector3, pos: Vector3): number {
 	if (weapon === "sword") return ULT_SWORD_DELAY;
 	const d = flatDelta(origin, pos);
 	if (weapon === "spear") return ULT_SPEAR_WINDUP + math.max(0, d.Dot(look)) / ULT_SPEAR_SPEED;
-	return ULT_FAN_BURST + ULT_FAN_WAVE * math.min(1, d.Magnitude / ULTIMATES.fan.radius);
+	return ULT_FAN_BURST + ULT_FAN_WAVE * math.min(1, d.Magnitude / FAN_RELEASE_RADIUS);
 }
 
 /** Knockback velocity (studs/s): away from `from` along the ground, with a small lift so ground friction does not eat it. */
@@ -150,7 +159,11 @@ export function knockbackVelocity(from: Vector3, target: Vector3, look: Vector3,
 	return new Vector3(dir.X * strength, strength * 0.25, dir.Z * strength);
 }
 
-/** Damage per second of a weapon's basic attack against one target. */
+/** Count connected attacks, including the fourth finishing blow. */
+export function comboStep(previous: number, gap: number): number {
+	return gap > 1.05 ? 1 : previous % 4 + 1;
+}
+
 export function dps(weapon: LordWeapon): number {
 	const d = ATTACKS[weapon];
 	return d.damage / d.cooldown;
@@ -171,7 +184,10 @@ export function selfTestFieldCombat(): string[] {
 	check("sword misses outside the 100deg arc", attackHits("sword", o, fwd, [at(1, 7, 0)]).size() === 0);
 	check("sword hits inside the arc edge", attackHits("sword", o, fwd, [at(1, 4, -4)]).size() === 1);
 	check("spear reaches farther than sword", attackHits("spear", o, fwd, [at(1, 0, -10)]).size() === 1 && attackHits("sword", o, fwd, [at(1, 0, -10)]).size() === 0);
-	check("spear arc is narrower than sword", attackHits("spear", o, fwd, [at(1, 5, -3)]).size() === 0 && attackHits("sword", o, fwd, [at(1, 5, -3)]).size() === 1);
+	check("spear thrust is narrower than sword", attackHits("spear", o, fwd, [at(1, 5, -3)]).size() === 0 && attackHits("sword", o, fwd, [at(1, 5, -3)]).size() === 1);
+	check("spear covers near and far along the shaft", attackHits("spear", o, fwd, [at(1, 3.5, -2), at(2, 3.5, -11)]).size() === 2);
+	check("spear excludes rear, wide flank and beyond the tip", attackHits("spear", o, fwd, [at(1, 0, -13), at(2, 0, 1), at(3, 5, -10)]).size() === 0);
+	check("fan release reaches past its suction", ultimateHits("fan", o, fwd, [at(1, 15, 0)], true).size() === 0 && ultimateHits("fan", o, fwd, [at(1, 15, 0), at(2, 18, 0)]).size() === 1);
 	check("fan has no melee hit", attackHits("fan", o, fwd, [at(1, 0, -3)]).size() === 0);
 	check("projectile segment hits a target on the path", segmentHits(o, new Vector3(0, 3, -10), 3, at(1, 0.5, -5)));
 	check("projectile segment misses a target to the side", !segmentHits(o, new Vector3(0, 3, -10), 3, at(1, 6, -5)));
@@ -179,6 +195,7 @@ export function selfTestFieldCombat(): string[] {
 	check("spear ultimate is a line 25 long 6 wide", ultimateHits("spear", o, fwd, [at(1, 0, -24), at(2, 0, -30), at(3, 6, -10), at(4, 0, 5)]).size() === 1);
 	check("spear ultimate edge: 4 studs aside hits, 6 misses", ultimateHits("spear", o, fwd, [at(5, 4, -10), at(3, 6, -10)]).size() === 1);
 	check("dps of the three weapons within 5 percent", math.abs(dps("sword") - dps("spear")) / dps("sword") < 0.05 && math.abs(dps("sword") - dps("fan")) / dps("sword") < 0.05);
+	check("combo resets and wraps", comboStep(3, 0.7) === 4 && comboStep(4, 0.5) === 1 && comboStep(2, 1.2) === 1);
 	check("flatDir rejects zero", flatDir(new Vector3(0, 5, 0)) === undefined);
 	check("flatDir rejects NaN", flatDir(new Vector3(0 / 0, 0, 1)) === undefined);
 	check("flatDir normalises", math.abs((flatDir(new Vector3(3, 9, 4)) as Vector3).Magnitude - 1) < 1e-6);
