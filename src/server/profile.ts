@@ -1,5 +1,6 @@
 // Server-side save data for player profiles. DataStore with in-memory fallback (Studio / unpublished place).
-import { sanitizeArmory } from "shared/armory";
+import { rarityOf } from "shared/mutationRules";
+import { ARMS, sanitizeArmory } from "shared/armory";
 import { defaultProfile, getProfileRemotes, parseLordWeapon, PROFILE_VERSION, type Country, type Profile } from "shared/profileTypes";
 import { isSpecialId, isWeaponId, parseLordClass, settleLoadout } from "shared/loadout";
 import { RAW_CHARACTERS } from "shared/combat/data";
@@ -13,7 +14,7 @@ import { clearedKey, isStarterFor, LAST_STAGE_ID, STARTERS, TUTORIAL_STAGE_ID } 
 import {
 	CITY_SLOTS,
 	isCharId,
-	MAX_GENERALS,
+	standardSalvage,
 	MAX_RAIDS,
 	MAX_REVENGE,
 	OFFLINE_CAP_SEC,
@@ -88,6 +89,11 @@ function copyOutfitQuest(quest: OutfitsSave["quest"]): OutfitsSave["quest"] {
 function copyProfile(p: Profile): Profile {
 	return {
 		...p,
+		discovered: [...p.discovered],
+		capturePity: { ...p.capturePity },
+		shards: { ...p.shards },
+		mutationBars: { ...p.mutationBars },
+		fragments: { ...p.fragments },
 		armory: { ...p.armory, owned: [...p.armory.owned] },
 		recruited: [...p.recruited],
 		cleared: [...p.cleared],
@@ -182,7 +188,7 @@ function sanitizeCounts(raw: unknown): Record<string, number> {
 
 /**
  * Owned generals: a valid charId and a unique non-empty uid per entry, at most one bound (a second bound entry is kept
- * as unbound), at most MAX_GENERALS. A save with no generals list (v3 or older) gets each recruited charId as an
+ * as unbound). Capacity only limits new acquisitions, never loading. A save with no generals list (v3 or older) gets each recruited charId as an
  * unbound general.
  */
 function sanitizeGenerals(raw: unknown, recruited: string[]): OwnedGeneral[] {
@@ -190,19 +196,32 @@ function sanitizeGenerals(raw: unknown, recruited: string[]): OwnedGeneral[] {
 		? (raw as unknown[])
 		: recruited.map((charId) => ({ uid: "legacy_" + charId, charId, bound: false, gotAt: 0 }));
 	const out: OwnedGeneral[] = [];
+	const seen = new Set<string>();
 	let hasBound = false;
 	for (const x of entries) {
-		if (out.size() >= MAX_GENERALS) break;
 		if (!typeIs(x, "table")) continue;
 		const e = x as { [key: string]: unknown };
 		const uid = e.uid;
 		const charId = e.charId;
 		if (!typeIs(uid, "string") || uid === "" || !typeIs(charId, "string") || !isCharId(charId)) continue;
-		if (out.some((g) => g.uid === uid)) continue;
+		if (seen.has(uid)) continue;
+		seen.add(uid);
 		const bound = e.bound === true && !hasBound;
 		if (bound) hasBound = true;
 		const mutationId = typeIs(e.mutationId, "string") && e.mutationId !== "" ? e.mutationId : "normal";
-		out.push({ uid, instanceId: uid, charId, mutationId, bound, isStarter: bound, gotAt: wholeNumber(e.gotAt) ?? 0 });
+		const gotAt = wholeNumber(e.gotAt) ?? wholeNumber(e.acquiredAt) ?? 0;
+		const source = e.acquiredSource;
+		out.push({
+			uid, instanceId: uid, charId, mutationId, bound, isStarter: bound, gotAt,
+			acquiredAt: wholeNumber(e.acquiredAt) ?? gotAt,
+			acquiredSource: bound ? "starter" : source === "steal" || source === "capture" || source === "merge" ? source : "legacy",
+			previousOwnerId: wholeNumber(e.previousOwnerId),
+			stolenAt: wholeNumber(e.stolenAt),
+			mergeUnlockAt: wholeNumber(e.mergeUnlockAt),
+			salvageValue: wholeNumber(e.salvageValue) ?? standardSalvage(mutationId),
+			preTheftSalvageValue: wholeNumber(e.preTheftSalvageValue),
+			isLocked: e.isLocked === true,
+		});
 	}
 	return out;
 }
@@ -281,8 +300,16 @@ function sanitizeProfile(raw: unknown): Profile {
 	const loadout = typeIs(r.loadout, "table") ? (r.loadout as { [key: string]: unknown }) : {};
 	const recruited = asStringArray(r.recruited);
 	const generals = sanitizeGenerals(r.generals, recruited);
+	const shards = sanitizeCounts(r.shards);
+	const companion = r.companionId;
 	const p: Profile = {
 		version: PROFILE_VERSION,
+		discovered: asStringArray(r.discovered),
+		companionId: typeIs(companion, "string") && generals.some((g) => g.instanceId === companion) ? companion : undefined,
+		capturePity: sanitizeCounts(r.capturePity),
+		nextLegendaryCaptureAt: wholeNumber(r.nextLegendaryCaptureAt) ?? 0,
+		dailyStealCount: wholeNumber(r.dailyStealCount) ?? 0,
+		shards: { common: shards.common ?? 0, rare: shards.rare ?? 0, legendary: shards.legendary ?? 0 },
 		country: parseCountry(r.country),
 		starter: typeIs(starter, "string") ? starter : undefined,
 		lordLevel: asNumber(r.lordLevel, d.lordLevel, 1),
@@ -378,17 +405,75 @@ export function migrateV4toV5(raw: unknown, now: number): unknown {
 	return out;
 }
 
+/** Legacy bars are materialized once. Stable ids must also be unique across owners for the transfer ledger. */
+function migrateProfile(key: string, raw: unknown, now: number): Profile {
+	if (raw === undefined) return defaultProfile();
+	assert(typeIs(raw, "table"), "invalid save");
+	const r = raw as Record<string, unknown>;
+	const version = r.version === undefined ? 1 : wholeNumber(r.version);
+	assert(version !== undefined && version <= PROFILE_VERSION, "unsupported save version");
+	const p = sanitizeProfile(version < 6 ? migrateV4toV5(raw, now) : raw);
+	if (version < 6) {
+		for (const rawCounts of [r.mutationBars, r.fragments]) {
+			if (rawCounts === undefined) continue;
+			assert(typeIs(rawCounts, "table"), "invalid legacy counts");
+			for (const [id, value] of pairs(rawCounts as Record<string, unknown>)) {
+				assert(typeIs(id, "string") && wholeNumber(value) !== undefined, "invalid legacy count");
+			}
+		}
+		const ids = new Set<string>();
+		for (const g of p.generals) ids.add(g.uid);
+		const names: string[] = [];
+		for (const [id] of pairs(p.mutationBars)) names.push(id as string);
+		names.sort();
+		for (const charId of names) {
+			const count = p.mutationBars[charId];
+			// Avoid an unbounded expansion of corrupt data. Fail read-only instead of clipping.
+			assert(count === 0 || (isCharId(charId) && p.generals.size() + count <= 10000), "invalid legacy bars");
+			for (let i = 1; i <= count; i++) {
+				const uid = `v6_${key}_${charId}_${i}`;
+				assert(!ids.has(uid), "legacy id collision");
+				ids.add(uid);
+				p.generals.push({
+					uid, instanceId: uid, charId, mutationId: "normal", bound: false, isStarter: false,
+					gotAt: 0, acquiredAt: 0, acquiredSource: "legacy", salvageValue: standardSalvage("normal"), isLocked: false,
+				});
+			}
+		}
+		for (const [id, count] of pairs(p.fragments)) {
+			assert(count === 0 || isCharId(id as string), "invalid legacy fragments");
+			p.shards[rarityOf(id as string)] += count;
+		}
+		p.mutationBars = {};
+		p.fragments = {};
+	}
+	recordCollection(p);
+	return p;
+}
+
+function recordCollection(p: Profile): void {
+	for (const g of p.generals) {
+		g.acquiredAt ??= g.gotAt;
+		g.acquiredSource ??= g.bound ? "starter" : "capture";
+		g.salvageValue ??= standardSalvage(g.mutationId);
+		g.isLocked ??= false;
+		const entry = g.charId + ":" + g.mutationId;
+		if (!p.discovered.includes(entry)) p.discovered.push(entry);
+	}
+}
+
 /**
  * Turns a loaded DataStore value into a profile: migrates it to the current version, then cleans it up. A failed
  * migration leaves the DataStore save alone: the old data is used read-only for this session and the session lock taken
  * for the load is cleared.
  */
 function loadSave(key: string, raw: unknown): { profile: Profile; readOnly: boolean } {
-	const [ok, migrated] = pcall(() => migrateV4toV5(raw, os.time()));
-	if (ok) return { profile: sanitizeProfile(migrated), readOnly: false };
+	const [ok, migrated] = pcall(() => migrateProfile(key, raw, os.time()));
+	if (ok) return { profile: migrated, readOnly: false };
 	warn("[profile] migration failed, save kept unchanged (read-only this session): " + key + " " + tostring(migrated));
 	if (!memoryMode) unlockStore(key);
-	return { profile: sanitizeProfile(raw), readOnly: true };
+	const [usable, fallback] = pcall(() => sanitizeProfile(raw));
+	return { profile: usable ? fallback : defaultProfile(), readOnly: true };
 }
 
 /** Switches the session to in-memory profiles. Warns only on the first switch. */
@@ -531,7 +616,7 @@ function fetchProfile(key: string): { profile: Profile; readOnly: boolean } {
 		enterMemoryMode(result.err);
 	}
 	const m = memoryStore.get(key);
-	return { profile: m !== undefined ? sanitizeProfile(m) : defaultProfile(), readOnly: false };
+	return loadSave(key, m);
 }
 
 /** 把等級與流派同步成玩家屬性（LordLevel、LordClass），大廳頭銜（lobbyPlayers.server.ts）監聽這兩個屬性。 */
@@ -766,6 +851,7 @@ export function loadProfile(player: Player): Profile {
 		return fetched.profile;
 	}
 	applyDebugQuickStart(player, fetched.profile);
+	recordCollection(fetched.profile);
 	cache.set(player, fetched.profile);
 	syncLordAttributes(player, fetched.profile);
 	applyCreatorGrant(player, fetched.profile);
@@ -793,7 +879,17 @@ export function canShop(player: Player): boolean {
 export function updateProfile(player: Player, mutator: (p: Profile) => void): Profile {
 	let p = cache.get(player);
 	if (p === undefined) p = loadProfile(player);
+	const before = p.generals;
 	mutator(p);
+	if (before !== p.generals) {
+		const oldVersions = new Map<string, string>();
+		for (const g of before) oldVersions.set(g.uid, g.mutationId);
+		for (const g of p.generals) {
+			const old = oldVersions.get(g.uid);
+			if (old !== undefined && old !== g.mutationId) g.salvageValue = standardSalvage(g.mutationId);
+		}
+		recordCollection(p);
+	}
 	if (cache.get(player) === p) {
 		dirty.add(player);
 		remotes.ProfileChanged.FireClient(player, p);
@@ -933,7 +1029,7 @@ export function selfTestMigrate(): string[] {
 	expect(migrateV4toV5(undefined, now) === undefined, "migrate: a nil save stays nil");
 
 	const p1 = sanitizeProfile(m1);
-	expect(p1.version === 5 && p1.coins === 77 && p1.playSeconds === 0, "migrate: version 5, gold (coins) kept, playSeconds 0");
+	expect(p1.version === PROFILE_VERSION && p1.coins === 77 && p1.playSeconds === 0, "migrate: current version, gold (coins) kept, playSeconds 0");
 	expect(
 		p1.city.slots.size() === 3 &&
 			p1.city.slots[0].uid === "g2" &&
@@ -992,6 +1088,38 @@ export function selfTestMigrate(): string[] {
 	expect(bp.playSeconds + elapsedPlaySeconds(9000, 9557) === 599, "rejoin: saved time plus session");
 	expect(elapsedPlaySeconds(9000, 8999) === 0, "play time: clock moved back");
 	expect(bp.playSeconds === 42, "clean-up: playSeconds kept");
+	const arm = ARMS[0].id;
+	const legacy = {
+		...v5bad, generals: [
+			{ uid: "base", charId: "guanyu", bound: true, gotAt: 123, mutationId: "gold" },
+			{ uid: "other", charId: "zhaoyun", bound: false, gotAt: 456, mutationId: "demon" },
+		],
+		armory: { owned: [arm], equipped: arm }, coins: 789, tutorialGoldPaid: true, cleared: ["tutorial"],
+		mutationBars: { guanyu: 50, zhaoyun: 51 }, fragments: { guanyu: 3, zhaoyun: 4 },
+	};
+	const upgraded = migrateProfile("test", legacy, now);
+	expect(upgraded.version === 6 && upgraded.generals.size() === 103 && upgraded.shards.common === 7 &&
+		isEmptyCounts(upgraded.mutationBars) && isEmptyCounts(upgraded.fragments), "v6: full overflow conversion");
+	expect(upgraded.generals[0].isStarter && upgraded.generals[0].acquiredAt === 123 &&
+		upgraded.generals[0].salvageValue === 10 && upgraded.generals[1].salvageValue === 1250 &&
+		upgraded.generals.filter((g) => g.charId === "guanyu" && g.mutationId === "normal").size() === 50 &&
+		upgraded.discovered.includes("zhaoyun:demon"), "v6: provenance, collection and values");
+	expect(upgraded.coins === 789 && upgraded.armory.equipped === arm && upgraded.tutorialGoldPaid &&
+		upgraded.cleared[0] === "tutorial", "v6: progress kept");
+	expect(same(upgraded, migrateProfile("test", legacy, now + 1)) &&
+		same(upgraded, migrateProfile("test", upgraded, now + 1)), "v6: deterministic conversion and reload");
+	upgraded.capturePity.rare = 8;
+	upgraded.dailyStealCount = 2;
+	upgraded.companionId = "other";
+	upgraded.nextLegendaryCaptureAt = 10000;
+	upgraded.generals[1] = { ...upgraded.generals[1], acquiredSource: "steal", previousOwnerId: 5,
+		stolenAt: 456, mergeUnlockAt: 1056, preTheftSalvageValue: 1250, salvageValue: 625, isLocked: true };
+	expect(same(upgraded, migrateProfile("test", copyProfile(upgraded), now)), "v6: snapshot roundtrip");
+	const bad = { ...legacy, mutationBars: { invalid: 1 } };
+	const [ok] = pcall(() => migrateProfile("test", bad, now));
+	expect(!ok && bad.generals.size() === 2 && bad.fragments.guanyu === 3 && bad.mutationBars.invalid === 1,
+		"v6: failed conversion leaves input intact");
+
 	expect(same(b1, migrateV4toV5(b1, now)), "migrate: a version 5 save gives the same result when migrated again");
 
 	return fails;

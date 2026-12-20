@@ -15,6 +15,21 @@ export interface OwnedGeneral {
 	bound: boolean;
 	isStarter: boolean;
 	gotAt: number;
+	// Optional on legacy inputs. The profile boundary fills in the v6 defaults.
+	acquiredAt?: number;
+	acquiredSource?: "starter" | "capture" | "steal" | "merge" | "legacy";
+	previousOwnerId?: number;
+	stolenAt?: number;
+	mergeUnlockAt?: number;
+	salvageValue?: number;
+	preTheftSalvageValue?: number;
+	isLocked?: boolean;
+}
+
+const SALVAGE_VALUES: Record<string, number> = { normal: 1, gold: 10, thunder: 50, holy: 250, demon: 1250 };
+
+export function standardSalvage(mutationId: string): number {
+	return SALVAGE_VALUES[mutationId] ?? 1;
 }
 
 /**
@@ -87,7 +102,7 @@ export const CARRY_SPEED_MULT = 0.65;
 export const STRUGGLE_HITS = 3;
 /** A thief's hit on the owner stuns the owner for this long: no attack, no ultimate, no walking. */
 export const OWNER_STUN_SECONDS = 1;
-export const MAX_GENERALS = 30;
+export const MAX_GENERALS = 100;
 export const MAX_REVENGE = 5;
 export const MAX_RAIDS = 10;
 

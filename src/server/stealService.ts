@@ -16,7 +16,7 @@ import { PLOT_DEPTH, PLOT_WIDTH, plotCFrame } from "shared/mapLayout";
 import { canSteal, selfTestSteal, STEAL_PROMPT, struggleAfterHit, type StealStatus } from "shared/stealRules";
 import { getPlotOf } from "./plotService";
 import { ESCORT_GROUP } from "./collisionGroups";
-import { addIn, claimOut, type TransferInfo } from "shared/transferRules";
+import { addIn, claimOut, receivedGeneral, type TransferInfo } from "shared/transferRules";
 import { currentPlaySeconds, freezeCarried, getProfile, isHolding, onBeforeRelease, releaseCarried, settleIncome, updateProfile } from "./profile";
 import { clearKept, update, writeDropPending, writeHold } from "./transferLedger";
 import { pushRoster, refreshCity } from "./displayService";
@@ -686,7 +686,7 @@ function deliver(c: Carry, thief: Player, plot: number): boolean {
 	const thiefNow = getProfile(thief);
 	if (thiefNow !== undefined && !thiefNow.generals.some((g) => g.uid === uid)) {
 		updateProfile(thief, (p) => {
-			p.generals = [...p.generals, { uid, instanceId: uid, charId, mutationId: c.mutationId, bound: false, isStarter: false, gotAt: now }];
+			p.generals = [...p.generals, receivedGeneral(uid, charId, c.mutationId, c.owner.UserId, now)];
 		});
 	}
 	endCarry(c);

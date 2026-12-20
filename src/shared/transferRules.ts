@@ -24,6 +24,14 @@ export interface LedgerEntry {
 	mutationId?: string;
 }
 
+/** Both live delivery and recovery must preserve the same provenance. */
+export function receivedGeneral(uid: string, charId: string, mutationId: string, from: number, at: number): OwnedGeneral {
+	return {
+		uid, instanceId: uid, charId, mutationId, bound: false, isStarter: false, gotAt: at,
+		acquiredAt: at, acquiredSource: "steal", previousOwnerId: from, stolenAt: at,
+	};
+}
+
 export type Ledger = Record<string, LedgerEntry>;
 
 /** The fields a new entry takes from the transfer. */
@@ -161,15 +169,7 @@ export function applyLedger(generals: OwnedGeneral[], ledger: Ledger): OwnedGene
 		const e = ledger[id];
 		if (e.dir !== "in" || e.stage !== "done") continue;
 		if (out.some((g) => g.instanceId === id)) continue;
-		out.push({
-			uid: id,
-			instanceId: id,
-			charId: e.charId,
-			mutationId: e.mutationId ?? "normal",
-			bound: false,
-			isStarter: false,
-			gotAt: e.at,
-		});
+		out.push(receivedGeneral(id, e.charId, e.mutationId ?? "normal", e.from, e.at));
 	}
 	return out;
 }

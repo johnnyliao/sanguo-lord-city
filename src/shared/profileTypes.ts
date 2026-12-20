@@ -15,8 +15,9 @@ export type Country = "shu" | "wei" | "wu";
  *  Version 4: lord city (城池): owned generals, city slots, revenge tokens and raid log. A v3 save with no generals gets
  *  its recruited charIds converted to unbound generals (see profile.ts sanitizeProfile).
  *  Version 5: generals get instanceId, mutationId and isStarter; city slots are CitySlot (settledAt, remainder) and lastCollect
- *  is gone; playSeconds (online time). Gold is the existing coins field. Converted by profile.ts migrateV4toV5. */
-export const PROFILE_VERSION = 5;
+ *  is gone; playSeconds (online time). Gold is the existing coins field. Converted by profile.ts migrateV4toV5.
+ *  Version 6: collection, capture progress, general provenance and universal shards. */
+export const PROFILE_VERSION = 6;
 
 /** Items the lord owns: weapon ids (lord_* or a general charId) and special ids (whirl / dragonspear / featherfan or a general charId). */
 export interface OwnedItems {
@@ -53,6 +54,13 @@ export interface Profile {
 	gear: GearSave;
 	/** Owned generals (城池): each one may be bound (本命, never stolen). */
 	generals: OwnedGeneral[];
+	/** Ever obtained, keyed by charId:mutationId. */
+	discovered: string[];
+	companionId?: string;
+	capturePity: Record<string, number>;
+	nextLegendaryCaptureAt: number;
+	dailyStealCount: number;
+	shards: Record<import("shared/mutationRules").Rarity, number>;
 	/** The lord city: up to 3 general slots that produce gold. */
 	city: CitySave;
 	/** 變異條 per charId: duplicates counted toward the next upgrade of that general (mutationRules.ts). Never cleared by steals. */
@@ -92,6 +100,11 @@ export function defaultProfile(): Profile {
 		outfits: defaultOutfitsSave(),
 		gear: emptyGear(),
 		generals: [],
+		discovered: [],
+		capturePity: {},
+		nextLegendaryCaptureAt: 0,
+		dailyStealCount: 0,
+		shards: { common: 0, rare: 0, legendary: 0 },
 		city: { slots: [] },
 		mutationBars: {},
 		fragments: {},
