@@ -1,3 +1,4 @@
+import { play as cue } from "./sfx";
 import { goldPerMin } from "shared/city";
 import type { Quote } from "shared/merge";
 import { mutationDef } from "shared/mutationRules";
@@ -161,6 +162,7 @@ export function openMerge(area: Frame, uid: string, name: string) {
 		apply.Text = "異變中…";
 		const [sent, response] = pcall(() => remote.InvokeServer("merge", uid, q.from) as unknown);
 		if (!overlay.Parent) return;
+		cue(sent && response === "ok" ? "reward" : "knock");
 		if (sent && response === "ok") {
 			title.Text = name + "  ·  異變成功！";
 			cost.Text = `已使用 ${q.cost} 片${rarity}碎片`;

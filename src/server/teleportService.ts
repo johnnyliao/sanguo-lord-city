@@ -274,6 +274,7 @@ function refusalOf(player: Player, pad: PadDef, dest: DestDef): string | undefin
 	const root = rootOf(player);
 	if (root === undefined) return "現在不能傳送";
 	if (offMap(root)) return "新手教學中不能傳送";
+	if (player.GetAttribute("Capturing")) return "捕捉中不能傳送";
 	if (isHolding(player.UserId)) return "搬運中不能傳送";
 	const hurt = lastHurt.get(player);
 	if (hurt !== undefined && os.clock() - hurt < DAMAGE_LOCK_SECONDS) return "剛被攻擊，5 秒後才能傳送";
@@ -447,7 +448,7 @@ function interrupted(ch: Channel): boolean {
 	if (humanoid === undefined || humanoid.Health <= 0) return true;
 	const hurt = lastHurt.get(ch.player);
 	if (hurt !== undefined && hurt >= ch.startedAt) return true;
-	if (isHolding(ch.player.UserId)) return true;
+	if (ch.player.GetAttribute("Capturing") || isHolding(ch.player.UserId)) return true;
 	return !nearPad(ch.player, ch.pad, PAD_STAND_SLACK);
 }
 

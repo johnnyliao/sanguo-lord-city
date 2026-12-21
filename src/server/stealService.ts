@@ -730,6 +730,7 @@ function struggleHit(c: Carry, thiefRoot: BasePart, from: Vector3, look: Vector3
  * the server is overwritten there. The owner is stunned for OWNER_STUN_SECONDS.
  */
 function stunOwner(c: Carry, owner: Player, root: BasePart, from: Vector3, look: Vector3): void {
+	if (owner.GetAttribute("Capturing")) return;
 	remotes.StealHit.FireAllClients(owner.UserId, "owner", knockVelocity(from, root.Position, look, OWNER_KNOCK_SPEED));
 	const stun: Stun = { from: c.uid };
 	stuns.set(owner, stun);
@@ -742,6 +743,7 @@ function stunOwner(c: Carry, owner: Player, root: BasePart, from: Vector3, look:
 
 /** The thief pressed 綁走 on a general standing in a city: validate, then take it. */
 function tryPick(model: Model, thief: Player): void {
+	if (thief.GetAttribute("Capturing")) return;
 	const uid = model.GetAttribute("GeneralUid");
 	const ownerId = model.GetAttribute("OwnerUserId");
 	const charId = model.GetAttribute("CharId");

@@ -125,7 +125,7 @@ export function impact(target: Model | undefined, point: Vector3, id: string | u
 		freeze(me.Character, resumeAt);
 		armImpact(id, point, count === 0);
 		if (count !== 0) {
-			if (!id) play("hit_" + weapon);
+			if (!id) play(weapon === "spear" ? "armor" : "hit_" + weapon);
 			play(heavy ? "heavy" : "punch");
 		}
 	}

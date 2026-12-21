@@ -338,18 +338,22 @@ function equipSignature(b: Build, finish: "silver" | "gold" | "thunder" | "demon
 	arc?: (neck: Attachment, tip: Attachment, side: number) => void): void {
 	const r = b.rig;
 	const id = r.model.GetAttribute("CharId");
-	if (!typeIs(id, "string") || r.model.FindFirstChild("Weapon")) return;
-	const source = game.GetService("ReplicatedStorage").FindFirstChild("MutationWeapons")?.FindFirstChild(id);
+	if (!typeIs(id, "string")) return;
+	const held = r.model.FindFirstChild("Weapon");
+	const source = held ?? game.GetService("ReplicatedStorage").FindFirstChild("MutationWeapons")?.FindFirstChild(id);
 	if (!source?.IsA("Model")) return;
-	const weapon = source.Clone();
-	weapon.Name = "Weapon";
+	const weapon = held ? source : source.Clone();
 	const dual = weapon.FindFirstChild("LeftGrip", true) !== undefined && weapon.FindFirstChild("RightGrip", true) !== undefined;
 	const pole = ["guanyu", "machao", "zhangfei", "zhaoyun"].includes(id);
 	const fan = ["simayi", "daqiao", "xiaoqiao", "zhugeliang"].includes(id);
 	const heavy = id === "xuchu" || id === "sunce";
 	// Zhang Fei grips his long shaft lower than the other spear users. Keep the butt off the floor.
 	const fit = heavy ? 0.81 : id === "zhangfei" ? 0.88 : 1;
-	weapon.ScaleTo(weapon.GetScale() * r.model.GetScale() * fit);
+	// Companions already have a server-scaled weapon and an animated grip.
+	if (!held) {
+		weapon.Name = "Weapon";
+		weapon.ScaleTo(weapon.GetScale() * r.model.GetScale() * fit);
+	}
 	for (const grip of weapon.GetDescendants()) {
 		if (!grip.IsA("Attachment") || (grip.Name !== "RightGrip" && grip.Name !== "LeftGrip")) continue;
 		const side = grip.Name === "RightGrip" ? 1 : -1;
@@ -359,33 +363,41 @@ function equipSignature(b: Build, finish: "silver" | "gold" | "thunder" | "demon
 		const hand = palm ?? r.model.FindFirstChild(prefix + "Hand");
 		const p = grip.Parent;
 		if (!p?.IsA("BasePart") || !hand?.IsA("BasePart")) continue;
-		const socket = hand.FindFirstChild(grip.Name + "Attachment");
-		const origin = palm ? hand.Position.add(r.look.mul(hand.Size.Z * 0.31))
-			: socket?.IsA("Attachment") ? socket.WorldPosition : hand.Position;
-		const outward = r.right.mul(side);
-		const axis = UP.add(outward.mul(pole ? 0.41 : fan ? 0.91 : 0.74)).add(r.look.mul(0.32)).Unit;
-		const width = r.look.Cross(axis).Unit;
 		const across = math.abs(grip.Position.X) > math.abs(grip.Position.Y);
 		const alongZ = math.abs(grip.Position.Z) > math.max(math.abs(grip.Position.X), math.abs(grip.Position.Y));
-		const frame = alongZ ? CFrame.fromMatrix(origin, width, axis.Cross(width))
-			: across ? CFrame.fromMatrix(origin, axis.mul(-1), width)
-			: CFrame.fromMatrix(origin, width, grip.Position.Y > 0 ? axis.mul(-1) : axis);
-		// Slide only the cloned grip along the shaft. The lowered gauntlets otherwise bury the butt.
-		if (palm && pole) {
-			const slide = (id === "guanyu" ? 1.13 : 0.23) * r.model.GetScale();
-			grip.Position = grip.Position.sub(frame.VectorToObjectSpace(axis.mul(slide)));
+		let origin: Vector3;
+		let axis: Vector3;
+		if (held) {
+			origin = grip.WorldPosition;
+			const localAxis = alongZ ? Vector3.zAxis : across ? Vector3.xAxis : Vector3.yAxis;
+			axis = p.CFrame.VectorToWorldSpace(localAxis.mul(grip.Position.Dot(localAxis) > 0 ? -1 : 1));
+		} else {
+			const socket = hand.FindFirstChild(grip.Name + "Attachment");
+			origin = palm ? hand.Position.add(r.look.mul(hand.Size.Z * 0.31))
+				: socket?.IsA("Attachment") ? socket.WorldPosition : hand.Position;
+			const outward = r.right.mul(side);
+			axis = UP.add(outward.mul(pole ? 0.41 : fan ? 0.91 : 0.74)).add(r.look.mul(0.32)).Unit;
+			const width = r.look.Cross(axis).Unit;
+			const frame = alongZ ? CFrame.fromMatrix(origin, width, axis.Cross(width))
+				: across ? CFrame.fromMatrix(origin, axis.mul(-1), width)
+				: CFrame.fromMatrix(origin, width, grip.Position.Y > 0 ? axis.mul(-1) : axis);
+			// Slide only the cloned grip along the shaft. The lowered gauntlets otherwise bury the butt.
+			if (palm && pole) {
+				const slide = (id === "guanyu" ? 1.13 : 0.23) * r.model.GetScale();
+				grip.Position = grip.Position.sub(frame.VectorToObjectSpace(axis.mul(slide)));
+			}
+			p.CFrame = frame.mul(new CFrame(grip.Position.mul(-1)));
+			p.Anchored = false;
+			p.CanCollide = p.CanTouch = p.CanQuery = p.CastShadow = false;
+			p.Massless = true;
+			const weld = new Instance("Weld");
+			weld.Name = "WeaponGrip";
+			weld.Part0 = hand;
+			weld.Part1 = p;
+			weld.C0 = hand.CFrame.ToObjectSpace(frame);
+			weld.C1 = new CFrame(grip.Position);
+			weld.Parent = p;
 		}
-		p.CFrame = frame.mul(new CFrame(grip.Position.mul(-1)));
-		p.Anchored = false;
-		p.CanCollide = p.CanTouch = p.CanQuery = p.CastShadow = false;
-		p.Massless = true;
-		const weld = new Instance("Weld");
-		weld.Name = "WeaponGrip";
-		weld.Part0 = hand;
-		weld.Part1 = p;
-		weld.C0 = hand.CFrame.ToObjectSpace(frame);
-		weld.C1 = new CFrame(grip.Position);
-		weld.Parent = p;
 		coat(b, p, false, finish);
 		const reach = grip.Position.Magnitude + (alongZ ? p.Size.Z : across ? p.Size.X : p.Size.Y) * 0.5;
 		const tip = b.att(p, origin.add(axis.mul(reach * 0.95)));
@@ -395,6 +407,16 @@ function equipSignature(b: Build, finish: "silver" | "gold" | "thunder" | "demon
 			continue;
 		}
 		const dark = finish === "demon";
+		if (dark) {
+			const veil = b.beam(neck, tip, TEX.quill, new ColorSequence(rgb(96, 24, 204), rgb(225, 138, 255)), true);
+			veil.Name = "DemonWeapon";
+			veil.TextureSpeed = 0.8;
+			veil.LightEmission = 0.68;
+			veil.Transparency = new NumberSequence(0.18);
+			veil.Width1 = 0.28 * r.s;
+			b.onFull.push((full) => { veil.Enabled = full; });
+			b.anim.push((t) => { veil.Width0 = (0.68 + 0.18 * math.sin(t * 5)) * r.s; });
+		}
 		const tint = dark ? rgb(181, 74, 255) : finish === "gold" ? rgb(255, 204, 75) : rgb(210, 239, 255);
 		b.emitter(tip, "WeaponGleam", dark ? (dual ? 3.5 : 7) : 2, (e) => {
 			e.Texture = dark ? TEX.mote : TEX.star;
@@ -407,7 +429,7 @@ function equipSignature(b: Build, finish: "silver" | "gold" | "thunder" | "demon
 			e.LockedToPart = true;
 		});
 	}
-	weapon.Parent = b.folder;
+	if (!held) weapon.Parent = b.folder;
 }
 
 function buildThunder(r: Rig): LookHandle {
@@ -514,7 +536,8 @@ function buildThunder(r: Rig): LookHandle {
 	addRim(b, "thunder");
 	equipMetal(b, wearsDemonRobes(r), TEX.star, "thunder");
 	equipSignature(b, "thunder", (neck, tip, side) => {
-		arcFlip(neck, "ThunderWeapon", 2.25, 0.85, 1.6);
+		arcFlip(neck, "ThunderWeapon", 3, 0.85, 1.6);
+		arcFlip(tip, "ThunderTip", 2, 0.55, 1.12);
 		slot(wrists[side > 0 ? 1 : 0], neck, s);
 		slot(neck, tip, 1.35 * s);
 	});

@@ -21,7 +21,7 @@ const layers = {
 	},
 	spear: {
 		cut: ["swing", "sunquan_volley", "zhaoyun_lunge", "zhenji_ice"],
-		hit: ["hit_spear", "hit_whip", "punch", "zhenji_pulse"],
+		hit: ["armor", "hit_whip", "punch", "zhenji_pulse"],
 		idle: "zhugeliang_charge",
 	},
 	fan: {
@@ -39,7 +39,7 @@ const trim: Record<string, [number, number]> = {
 	swing_glaive: [0.83, 1.15], sunquan_volley: [0.89, 1.8], xiaoqiao_gust: [0.31, 0.7],
 	zhaoyun_lunge: [0.05, 0.48], zhenji_ice: [0.24, 0.4], zhenji_pulse: [0.09, 0.92],
 	caocao_wave: [0.72, 0.72], zhouyu_wind: [0.23, 1.1], hit_hammer: [0, 0.37],
-	simayi_land: [0, 1.9], punch: [0.16, 1], heavy: [0, 0.74],
+	simayi_land: [0, 3.2], punch: [0.16, 1], heavy: [0, 1.05], daqiao_summon: [0.075, 0.85], zhugeliang_hit: [0, 0.8],
 };
 
 function note(key: string, gain: number, pitch: number, duration: number, tag: string) {
@@ -83,7 +83,7 @@ const ultimateScore: Record<LordWeapon, Cue[]> = {
 };
 for (const i of [1,3,5]) {
 	const at = ULT_SPEAR_WINDUP + ULTIMATES.spear.length*i/5/ULT_SPEAR_SPEED;
-	ultimateScore.spear.push([at, i === 3 ? "hit_axe" : "hit_glaive", 0.67, 1.35-i*0.11, 0.24]);
+	ultimateScore.spear.push([at, i === 3 ? "hit_sword" : "armor", 0.67, 1.35-i*0.11, 0.24]);
 	if (i === 5) ultimateScore.spear.push([at, "heavy", 0.95, 0.68, 0.62]);
 }
 

@@ -4,6 +4,7 @@ import { ENEMY_GROUP } from "./collisionGroups";
 // goes through damageEnemy so the killer is remembered.
 import { COUNTRY_INFO, RAW_CHARACTERS } from "shared/combat/data";
 import { factionColor } from "shared/factionColor";
+import { applyBlow, recordHit, startFight } from "./contribution";
 import { attachEnemyPlate } from "./enemyPlate";
 import { attachEnemyWeapon } from "./enemyWeapon";
 import { generalModel } from "./generalModel";
@@ -309,18 +310,21 @@ function strike(e: Enemy, target: BasePart): void {
 		if (facing <= SWING_FRONT) return;
 	}
 	const player = Players.GetPlayerFromCharacter(target.Parent as Model);
+	if (player?.GetAttribute("Capturing")) return;
 	const id = player?.GetAttribute("CompanionChar");
+	let absorbed = 0;
 	let damage = id === "xuchu" ? e.damage * 0.92 : e.damage;
 	if (player) {
 		player.SetAttribute("FieldCombatAt", os.clock());
 		if (id === "sunquan") {
 			const shield = (player.GetAttribute("GuardHP") as number | undefined) ?? 0;
-			const absorbed = math.min(damage, shield);
+			absorbed = math.min(damage, shield);
 			player.SetAttribute("GuardHP", shield - absorbed);
 			damage -= absorbed;
 		}
 	}
-	hum.TakeDamage(damage);
+	if (player) applyBlow(e.model, player, hum, damage, absorbed);
+	else hum.TakeDamage(damage);
 }
 
 /** Advances the swing in progress: clip start, the blow, and the end (the idle clip comes back). */
@@ -426,6 +430,7 @@ function spawnEnemy(
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None;
 	humanoid.MaxHealth = hp;
 	humanoid.Health = hp;
+	if (kind === "general") startFight(model, hp);
 	humanoid.WalkSpeed = kind === "general" ? 18 : kind === "elite" ? 16 : BANDIT_SPEED;
 	for (const state of [Enum.HumanoidStateType.FallingDown, Enum.HumanoidStateType.Ragdoll]) humanoid.SetStateEnabled(state, false);
 	const anims = playMoveAnims(humanoid, attackId);
@@ -464,7 +469,11 @@ function spawnEnemy(
 		}
 	});
 	enemies.set(model, e);
-	humanoid.Died.Connect(() => onDied(e));
+	humanoid.Died.Connect(() => {
+		// Finish recording the lethal hit even with immediate signal dispatch.
+		if (kind === "general") task.defer(() => onDied(e));
+		else onDied(e);
+	});
 	if (loop === undefined) loop = RunService.Heartbeat.Connect(step);
 	return model;
 }
@@ -517,8 +526,12 @@ export function livingEnemies(): EnemyView[] {
 export function damageEnemy(model: Model, amount: number, attacker: Player): void {
 	const e = enemies.get(model);
 	if (e === undefined || e.dead) return;
+	const before = e.humanoid.Health;
+	if (before <= 0 || amount <= 0) return;
 	e.lastAttacker = attacker;
 	e.humanoid.TakeDamage(amount);
+	// TakeDamage can leave Health negative until the next simulation step.
+	if (e.kind === "general") recordHit(model, attacker, before - math.max(0, e.humanoid.Health));
 }
 
 /** Keep the humanoid upright. A committed swing resists light taps. */

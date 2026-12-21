@@ -1,3 +1,4 @@
+import { play as cue } from "./sfx";
 import { starterArm } from "shared/armory";
 // First-minute tutorial screens (繁中). The server says which phase to show (TutorialNet.State); the client draws it and sends the choices.
 // faction cards -> weapon cards with a trial swing -> "打倒黃巾賊！" banner -> recruit moment -> 回城.
@@ -208,6 +209,10 @@ function showCityPrompt(state: TutorialState): void {
 	tour.Activated.Connect(() => enterCity(true));
 }
 
+remotes.Guide.OnClientEvent.Connect((kind: string) => {
+	if (kind === "gold") cue("coin");
+	else if (kind === "camp" || kind === "boss" || kind === "plot" || kind === "market") cue("travel");
+});
 const guide = createWorldGuide(gui, remotes.Guide);
 let startTour = false;
 
@@ -220,6 +225,7 @@ function showCity(state: TutorialState): void {
 remotes.State.OnClientEvent.Connect((state: TutorialState) => {
 	// The lord-city menu buttons (試衣間, 武將庫, 鎖門) stay hidden only during the tutorial steps themselves.
 	// A returning player (cityPrompt) or anyone past the tutorial (city) sees them.
+	player.SetAttribute("TutorialFight", state.phase === "fight");
 	player.SetAttribute("InTutorial", state.phase === "faction" || state.phase === "weapon" || state.phase === "fight" || state.phase === "recruit");
 	if (state.phase !== "city") {
 		startTour = state.phase === "recruit";
@@ -228,7 +234,7 @@ remotes.State.OnClientEvent.Connect((state: TutorialState) => {
 	if (state.phase === "faction") showFaction();
 	else if (state.phase === "weapon") showWeapon(state.country ?? "shu");
 	else if (state.phase === "fight") showFight();
-	else if (state.phase === "recruit") showRecruit(state);
+	else if (state.phase === "recruit") { cue("reward"); showRecruit(state); }
 	else if (state.phase === "cityPrompt") showCityPrompt(state);
 	else showCity(state);
 });

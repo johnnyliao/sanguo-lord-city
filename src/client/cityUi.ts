@@ -1,3 +1,4 @@
+import { play as cue } from "./sfx";
 import { openMerge, closeMerge } from "./mergeUi";
 import { SUPPORT } from "shared/companionRules";
 import { styleMenu } from "./battleHud";
@@ -150,6 +151,7 @@ function stockOf(r: CityRoster): OwnedGeneral[] {
 
 function setOpen(value: boolean): void {
 	closeMerge();
+	if (open !== value) cue("click");
 	open = value;
 	scrollTop = 0;
 	area.BackgroundTransparency = open ? 0.38 : 1;
@@ -488,6 +490,7 @@ gateButton.Activated.Connect(() => {
 	else if (kind !== "forcedOpen") remotes.LockGate.FireServer();
 });
 
+let previousGate: string | undefined;
 function refreshGateButton(): void {
 	const model = ownPlotModel();
 	if (model === undefined || inTutorial()) {
@@ -496,6 +499,9 @@ function refreshGateButton(): void {
 	}
 	gateButton.Visible = true;
 	const kind = model.GetAttribute("GateKind");
+	const gate = typeIs(kind, "string") ? kind : "open";
+	if (previousGate !== undefined && gate !== previousGate) cue(gate === "forcedOpen" ? "alarm" : gate === "locked" ? "chain" : "knock");
+	previousGate = gate;
 	const rawUntil = model.GetAttribute("GateUntil");
 	const endsAt = typeIs(rawUntil, "number") ? rawUntil : 0;
 	const left = math.max(0, math.ceil(endsAt - Workspace.GetServerTimeNow()));
@@ -529,7 +535,14 @@ UserInputService.InputBegan.Connect((input, processed) => {
 
 // Roster pushes (the server also pushes one when online income lands) keep a pending confirmation: sendPending clears it.
 remotes.Roster.OnClientEvent.Connect((r: unknown, message: unknown) => {
+	const before = roster;
 	roster = r as CityRoster;
+	if (before) {
+		if (roster.slotCapacity > before.slotCapacity) cue("reward");
+		else if (before.companionId !== roster.companionId || before.slots.join(",") !== roster.slots.join(",")) cue("equip");
+		else if (roster.gold > before.gold && open) cue("coin");
+		else if (message !== undefined) cue("knock");
+	}
 	if (pending?.kind === "unlock" && roster.slotCapacity > CITY_SLOTS) pending = undefined;
 	if (typeIs(message, "string")) showToast(message);
 	player.SetAttribute("HudIncome", roster.incomePerMin);
@@ -559,6 +572,7 @@ function showToast(message: string) {
 	});
 }
 remotes.OfflineIncome.OnClientEvent.Connect((gold: unknown) => {
+	if (typeIs(gold, "number") && gold > 0) cue("coin");
 	if (typeIs(gold, "number")) showToast(`離線期間收入 ${gold} 金`);
 });
 

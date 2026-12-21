@@ -1,3 +1,4 @@
+import { play as cue } from "./sfx";
 import { itemIcon } from "./inventoryIcons";
 import { ARMS, ARMORY_RANGE, POTION, type ArmorySave } from "shared/armory";
 import { getProfileRemotes, type Profile } from "shared/profileTypes";
@@ -245,6 +246,7 @@ function blocked() {
 		game.Workspace.GetAttribute("LookPreviewActive") === true;
 }
 function show(open: boolean, anchor?: Vector3) {
+	if (panel.Visible !== open) cue("click");
 	shop = anchor;
 	panel.Visible = shade.Visible = open;
 	bar.Visible = !open;
@@ -282,6 +284,10 @@ remote.OnClientEvent.Connect((message: string, data: number | Vector3) => {
 		if (!blocked()) show(true, data);
 		return;
 	}
+	if (message === "已使用補血藥水") cue("heal");
+	else if (message === "補血藥水 +1") cue("coin");
+	else if (message.find("已裝備 ", 1, true)[0] === 1) cue("equip");
+	else cue("knock");
 	ready = data;
 	toast.Text = message;
 	toast.Visible = true;

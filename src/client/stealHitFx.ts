@@ -153,7 +153,8 @@ remotes.StealHit.OnClientEvent.Connect((victimUserId: unknown, kind: unknown, ve
 	const root = char.FindFirstChild("HumanoidRootPart");
 	if (root === undefined || !root.IsA("BasePart")) return;
 	hitSpark(root.Position.add(new Vector3(0, 1, 0)), SPARK_COLOR, 1);
-	sfx.play("punch");
+	const listener = player.Character?.FindFirstChild("HumanoidRootPart");
+	if (victim === player || (listener?.IsA("BasePart") && listener.Position.sub(root.Position).Magnitude < 48)) sfx.play("punch");
 	flash(char);
 	// Only the victim's own client plays the clip: a player's animations replicate from their own client to everyone, so
 	// playing it on every client too would stack a second, unstoppable copy on the other screens.

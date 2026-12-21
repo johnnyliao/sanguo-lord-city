@@ -1,3 +1,4 @@
+import { play as cue } from "./sfx";
 // Shared UI helpers (colours, frame / text / button builders). Extracted from the football HUD.
 export const WHITE = Color3.fromRGB(255, 255, 255);
 export const BLACK = Color3.fromRGB(0, 0, 0);
@@ -47,5 +48,6 @@ export function button(parent: Instance, content: string, size: UDim2, pos: UDim
 	corner.CornerRadius = new UDim(0.12, 0);
 	corner.Parent = b;
 	b.Parent = parent;
+	b.Activated.Connect(() => cue("click"));
 	return b;
 }

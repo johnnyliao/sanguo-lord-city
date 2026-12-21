@@ -345,6 +345,15 @@ remotes.Companion.OnServerEvent.Connect((player, uid) => {
 });
 
 remotes.Assign.OnServerEvent.Connect((player, uid, slot) => {
+	const auto = slot === "vacant";
+	if (auto) {
+		const profile = getProfile(player);
+		if (!profile || profile.city.slots.size() >= profile.slotCapacity) {
+			remotes.StealAlert.FireClient(player, "info", "展示台已滿，武將已留在武將庫", "-");
+			return;
+		}
+		slot = profile.city.slots.size();
+	}
 	if (!typeIs(uid, "string") || !typeIs(slot, "number")) {
 		warn(`[display] ${player.Name} sent a bad Assign, ignored`);
 		return;

@@ -32,7 +32,7 @@ const eyeBands = new Map<string, [number, number, number, number]>([
 	["rbxassetid://131511534054551", [0, 4, 14, 9]], // Sun Quan
 ]);
 
-// Decode one full atlas at a time, prioritizing faces over cloth. Share textures between identical stands and release on last removal.
+// Decode one full atlas at a time, prioritizing faces and weapons over cloth. Share textures between identical stands and release on last removal.
 interface Entry {
 	users: number;
 	image?: EditableImage;
@@ -111,7 +111,10 @@ function metalMap(uri: string, head: boolean, finish: Finish, batch: AtlasBatch,
 			const plume = r > g * 1.65 && r > b * 1.45 && r > 65;
 			const trim = (g > r * 1.16 && g > b * 1.06 && g > 36) ||
 				(r > 96 && g > r * 0.61 && b < g * 0.65);
-			if (head && !plume && !trim && (peak < shadowLimit || (r >= g && r > b && g >= r * 0.5 && b >= r * 0.31))) continue;
+			// Saturated enamel, gems and ribbons can be darker than the hair cutoff.
+			const ornament = peak > 58 && (b > math.max(r, g) * 1.24 || (r > g * 1.38 && b > g * 1.16));
+			// Only face atlases have eye bands. The separate mask and pelt have no skin.
+			if (eyes && !ornament && !plume && !trim && (peak < shadowLimit || (r >= g && r > b && g >= r * 0.5 && b >= r * 0.31))) continue;
 			if (finish === "demon") {
 				// Obsidian recesses, amethyst facets and lilac cutting edges.
 				const v = (peak * 0.7 + g * 0.3) / 255;
@@ -152,7 +155,7 @@ function metalMap(uri: string, head: boolean, finish: Finish, batch: AtlasBatch,
 	return undefined;
 }
 
-function request(build: Build, uri: string, head: boolean, finish: Finish, meshId: string, regrade: ((image: EditableImage) => void) | undefined, apply: (image: EditableImage, light?: EyeLight) => void): void {
+function request(build: Build, uri: string, head: boolean, finish: Finish, meshId: string, priority: boolean, regrade: ((image: EditableImage) => void) | undefined, apply: (image: EditableImage, light?: EyeLight) => void): void {
 	const sourceKey = (head ? "head:" : "body:") + uri;
 	const key = finish + sourceKey + (head ? meshId : "");
 	const existing = cache.get(key);
@@ -177,7 +180,7 @@ function request(build: Build, uri: string, head: boolean, finish: Finish, meshI
 	const job = () => {
 		if (entry.users === 0) return;
 		let image = metalMap(uri, head, finish, batch, regrade);
-		if (!image && head && entry.users > 0) {
+		if (!image && priority && entry.users > 0) {
 			task.wait(0.5);
 			if (entry.users > 0) image = metalMap(uri, head, finish, batch, regrade);
 		}
@@ -204,11 +207,11 @@ function request(build: Build, uri: string, head: boolean, finish: Finish, meshI
 			const [ok, err] = pcall(run);
 			if (!ok) warn(`[mutation] ${err}`);
 		}
-	}, head);
+	}, priority);
 }
 
-export function scheduleAtlas(job: () => void, head: boolean): void {
-	if (head) queue.unshift(job);
+export function scheduleAtlas(job: () => void, priority: boolean): void {
+	if (priority) queue.unshift(job);
 	else queue.push(job);
 	if (loading) return;
 	loading = true;
@@ -253,7 +256,8 @@ export function coat(build: Build, part: BasePart, robes: boolean, finish: Finis
 		part.Color = finish === "demon" ? Color3.fromRGB(113, 48, 177) : finish === "thunder" ? Color3.fromRGB(137, 211, 255) : finish === "gold" ? (cloth ? sunlight : amber) : (cloth ? white : steel);
 	}
 	if (!mesh || !uri || uri === "") return;
-	request(build, uri, head, finish, mesh.MeshId, regrade, (image, light) => {
+	const priority = head || part.Name === "FaceMask" || part.Name === "TigerPelt" || part.Parent?.Name === "Weapon";
+	request(build, uri, head, finish, mesh.MeshId, priority, regrade, (image, light) => {
 		if (!mesh.Parent) return;
 		mesh.TextureContent = Content.fromObject(image);
 		if (surface) surface.Parent = undefined;
@@ -269,10 +273,12 @@ export function coat(build: Build, part: BasePart, robes: boolean, finish: Finis
 export function equipMetal(build: Build, robes: boolean, star: string, finish: Finish): void {
 	const gold = finish === "gold";
 	const r = build.rig;
+	const held = r.model.FindFirstChild("Weapon");
 	for (const part of r.model.GetDescendants()) {
+		if (held && part.IsDescendantOf(held)) continue; // equipSignature handles both grips.
 		if (!part.IsA("BasePart") || part === r.root || part.Transparency === 1) continue;
 		const name = part.Parent?.IsA("Accessory") ? part.Parent.Name.lower() : part.Name.lower();
-		if (name.match("hair")[0] || name.match("beard")[0] || name.match("eye")[0]) continue;
+		if (name === "hair" || name.match("beard")[0] || name.match("eye")[0]) continue;
 		coat(build, part, robes, finish);
 	}
 	if (finish === "thunder") return;

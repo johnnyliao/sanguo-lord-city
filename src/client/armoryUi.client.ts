@@ -1,3 +1,4 @@
+import { play as cue } from "./sfx";
 ﻿import { ARMS, ARMORY_KINDS, ARMORY_RANGE, KIND_NAME, armById, type ArmorySave } from "shared/armory";
 import { makeArm } from "./armoryModels";
 import type { LordWeapon } from "shared/net";
@@ -170,6 +171,7 @@ action.Activated.Connect(() => {
 function hide() {
 	if (!gui.Enabled) return;
 	gui.Enabled = false;
+	cue("click");
 	player.SetAttribute("ArmoryOpen", undefined);
 	remote.FireServer("close");
 }
@@ -177,6 +179,9 @@ close.Activated.Connect(hide);
 shade.Activated.Connect(hide);
 remote.OnClientEvent.Connect((note: string, coinsNow: number, save: ArmorySave, position: Vector3) => {
 	if (note === "close") { hide(); return; }
+	if (note.find("已購買並裝備 ", 1, true)[0] === 1) cue("coin");
+	else if (note.find("已裝備 ", 1, true)[0] === 1) cue("equip");
+	else cue(gui.Enabled ? "knock" : "click");
 	inventory = save;
 	money = coinsNow;
 	anchor = position;

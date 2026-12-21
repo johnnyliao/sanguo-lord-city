@@ -39,12 +39,15 @@ export function panelRoot(parent: Instance): Frame {
 export function buildRecruitCard(root: Frame, charId: string, country: Country, line: string, mutationId?: string): void {
 	const color = factionColor(country);
 	const def = RAW_CHARACTERS.find((d) => d.id === charId);
-	const card = frame(root, UDim2.fromScale(0.3, 0.62), UDim2.fromScale(0.35, 0.18), CARD, 0);
+	const card = frame(root, UDim2.fromScale(mutationId ? 0.38 : 0.3, 0.62), UDim2.fromScale(mutationId ? 0.31 : 0.35, 0.18), CARD, 0);
 	card.Name = "RecruitCard";
 	round(card);
 	stroke(card, color, 8);
 	const portrait = PORTRAIT[charId];
-	if (portrait !== undefined) picture(card, portrait, UDim2.fromScale(0.9, 0.62), UDim2.fromScale(0.05, 0.03));
+	if (portrait !== undefined) {
+		const art = picture(card, portrait, UDim2.fromScale(0.9, 0.62), UDim2.fromScale(0.05, 0.03));
+		art.ZIndex = card.ZIndex + 1;
+	}
 	const version = mutationId !== undefined ? mutationDef(mutationId) : undefined;
 	const shownName = version !== undefined && version.id !== "normal" ? `${version.name} ${def?.name ?? charId}` : (def?.name ?? charId);
 	const nameLabel = text(card, shownName, UDim2.fromScale(0.7, 0.14), UDim2.fromScale(0.15, 0.66));

@@ -38,7 +38,7 @@ function parentFrameOf(joint: Joint): CFrame | undefined {
 }
 
 /** Writes the joint so that its child is turned from its rest pose by the world rotation `own` (the Animator's value is saved first). */
-function bind(model: Model, name: string, own: CFrame): void {
+export function bind(model: Model, name: string, own: CFrame): void {
 	const joint = jointOf(model, name);
 	if (joint === undefined) return;
 	const parent = parentFrameOf(joint);
@@ -47,7 +47,7 @@ function bind(model: Model, name: string, own: CFrame): void {
 	joint.Transform = parent.Inverse().mul(own).mul(parent);
 }
 
-function bindArms(model: Model): void {
+export function bindArms(model: Model): void {
 	const root = model.FindFirstChild("HumanoidRootPart");
 	if (root === undefined || !root.IsA("BasePart")) return;
 	const basis = root.CFrame.Rotation;

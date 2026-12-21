@@ -1,3 +1,4 @@
+import { play as cue } from "./sfx";
 // Client: teleport pads (傳送陣). E on a pad opens its destination panel. The server answers with the entries and their live
 // status lines; the panel asks again every POLL_SECONDS while it is open. It closes on 關閉, after a choice, when the player
 // walks off the pad (past radius + PAD_MENU_SLACK), or when the server answers with no entries. Refusals and cancelled
@@ -26,7 +27,7 @@ const LIGHT_TAG = "TeleportPadLight";
 const PANEL_WIDTH = 340;
 const ROW_HEIGHT = 58;
 const TITLE_HEIGHT = 44;
-const CLOSE_HEIGHT = 44;
+const CLOSE_HEIGHT = 52;
 
 const PANEL_COLOR = Color3.fromRGB(26, 24, 32);
 const ROW_COLOR = Color3.fromRGB(52, 48, 60);
@@ -86,7 +87,7 @@ function showToast(line: string): void {
 	});
 }
 
-remotes.Toast.OnClientEvent.Connect((line: string) => showToast(line));
+remotes.Toast.OnClientEvent.Connect((line: string) => { cue("knock"); showToast(line); });
 
 // ---------- panel ----------
 
@@ -116,7 +117,8 @@ function buildPanel(padId: string, entries: TeleportEntry[]): void {
 	panel?.Destroy();
 	rowIds = [];
 	rowStatus = [];
-	const height = TITLE_HEIGHT + entries.size() * ROW_HEIGHT + CLOSE_HEIGHT + 8;
+	const contentHeight = entries.size() * ROW_HEIGHT;
+	const height = TITLE_HEIGHT + contentHeight + CLOSE_HEIGHT;
 	const root = frame(gui, UDim2.fromOffset(PANEL_WIDTH, height), UDim2.fromScale(0.98, 0.5), PANEL_COLOR, 0.08);
 	root.Name = "TeleportPanel";
 	root.AnchorPoint = new Vector2(1, 0.5);
@@ -128,11 +130,35 @@ function buildPanel(padId: string, entries: TeleportEntry[]): void {
 	const title = text(root, titleOf(padId), UDim2.fromOffset(PANEL_WIDTH - 24, 30), UDim2.fromOffset(12, 8));
 	title.TextColor3 = GOLD_TEXT;
 
+	// Keep the title and close control fixed. Only destinations scroll on short screens.
+	const list = new Instance("ScrollingFrame");
+	list.Name = "Destinations";
+	list.BackgroundTransparency = 1;
+	list.BorderSizePixel = 0;
+	list.Position = UDim2.fromOffset(0, TITLE_HEIGHT);
+	list.Size = new UDim2(1, 0, 1, -TITLE_HEIGHT - CLOSE_HEIGHT);
+	list.CanvasSize = UDim2.fromOffset(0, contentHeight);
+	list.ScrollingDirection = Enum.ScrollingDirection.Y;
+	list.ScrollBarThickness = 6;
+	list.Parent = root;
+	const scale = new Instance("UIScale");
+	scale.Parent = root;
+	const resize = () => {
+		const size = gui.AbsoluteSize;
+		const factor = math.min(1, (size.X * 0.96) / PANEL_WIDTH);
+		if (factor <= 0) return;
+		scale.Scale = factor;
+		root.Size = UDim2.fromOffset(PANEL_WIDTH, math.min(height, math.max(TITLE_HEIGHT + ROW_HEIGHT + CLOSE_HEIGHT, (size.Y - 12) / factor)));
+	};
+	resize();
+	const changed = gui.GetPropertyChangedSignal("AbsoluteSize").Connect(resize);
+	root.Destroying.Once(() => changed.Disconnect());
+
 	for (let i = 0; i < entries.size(); i++) {
 		const entry = entries[i];
 		const id = entry.id;
-		const y = TITLE_HEIGHT + i * ROW_HEIGHT;
-		const row = button(root, "", UDim2.fromOffset(PANEL_WIDTH - 24, ROW_HEIGHT - 6), UDim2.fromOffset(12, y), ROW_COLOR);
+		const y = i * ROW_HEIGHT;
+		const row = button(list, "", UDim2.fromOffset(PANEL_WIDTH - 24, ROW_HEIGHT - 6), UDim2.fromOffset(12, y), ROW_COLOR);
 		row.Name = id;
 		const label = text(row, entry.label, UDim2.fromOffset(PANEL_WIDTH - 44, 24), UDim2.fromOffset(12, 4));
 		label.TextXAlignment = Enum.TextXAlignment.Left;
@@ -143,12 +169,13 @@ function buildPanel(padId: string, entries: TeleportEntry[]): void {
 		rowIds.push(id);
 		rowStatus.push(status);
 		row.Activated.Connect(() => {
+			cue("click");
 			remotes.Go.FireServer(padId, id);
 			closePanel();
 		});
 	}
 
-	const close = button(root, "關閉", UDim2.fromOffset(120, 32), UDim2.fromOffset((PANEL_WIDTH - 120) / 2, height - CLOSE_HEIGHT), CLOSE_COLOR);
+	const close = button(root, "關閉", UDim2.fromOffset(120, 44), new UDim2(0.5, -60, 1, -CLOSE_HEIGHT), CLOSE_COLOR);
 	close.Name = "CloseButton";
 	close.Activated.Connect(() => closePanel());
 }

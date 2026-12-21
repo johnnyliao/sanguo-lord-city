@@ -1,3 +1,4 @@
+import { play as cue } from "./sfx";
 import { rechargeTime } from "shared/companionRules";
 import { impact } from "./fieldImpact";
 import { armById } from "shared/armory";
@@ -65,6 +66,7 @@ function aimDir(): Vector3 | undefined {
 }
 
 function doAttack(): void {
+	if (player.GetAttribute("Capturing")) return;
 	const now = os.clock();
 	const aim = aimDir();
 	if (aim === undefined || now < attackReady) return;
@@ -81,6 +83,7 @@ remotes.Ultimate.OnClientEvent.Connect(() => {
 });
 
 function doUltimate(): void {
+	if (player.GetAttribute("Capturing")) return;
 	const now = os.clock();
 	const aim = aimDir();
 	if (aim === undefined || now < ultReady) return;
@@ -224,6 +227,7 @@ RunService.RenderStepped.Connect(() => {
 		ultButton.BackgroundTransparency = wasReady ? 0.08 : 0.28;
 		readyTrim.Color = wasReady ? Color3.fromRGB(255, 221, 122) : Color3.fromRGB(72, 80, 100);
 		if (wasReady) {
+			if (ultReady > 0) cue("ready");
 			readyTrim.Thickness = 7;
 			game.GetService("TweenService").Create(readyTrim, new TweenInfo(0.55), { Thickness: 2 }).Play();
 		}

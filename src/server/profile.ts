@@ -411,6 +411,13 @@ export function migrateV4toV5(raw: unknown, now: number): unknown {
 	return out;
 }
 
+const isEmptyCounts = (t: Record<string, number>): boolean => {
+	for (const [k] of pairs(t)) {
+		if (typeIs(k, "string")) return false;
+	}
+	return true;
+};
+
 /** Legacy bars are materialized once. Stable ids must also be unique across owners for the transfer ledger. */
 function migrateProfile(key: string, raw: unknown, now: number): Profile {
 	if (raw === undefined) return defaultProfile();
@@ -419,7 +426,7 @@ function migrateProfile(key: string, raw: unknown, now: number): Profile {
 	const version = r.version === undefined ? 1 : wholeNumber(r.version);
 	assert(version !== undefined && version <= PROFILE_VERSION, "unsupported save version");
 	const p = sanitizeProfile(version < 6 ? migrateV4toV5(raw, now) : raw);
-	if (version < 6) {
+	if (version < 6 || !isEmptyCounts(p.mutationBars) || !isEmptyCounts(p.fragments)) {
 		for (const rawCounts of [r.mutationBars, r.fragments]) {
 			if (rawCounts === undefined) continue;
 			assert(typeIs(rawCounts, "table"), "invalid legacy counts");
@@ -437,7 +444,7 @@ function migrateProfile(key: string, raw: unknown, now: number): Profile {
 			// Avoid an unbounded expansion of corrupt data. Fail read-only instead of clipping.
 			assert(count === 0 || (isCharId(charId) && p.generals.size() + count <= 10000), "invalid legacy bars");
 			for (let i = 1; i <= count; i++) {
-				const uid = `v6_${key}_${charId}_${i}`;
+				const uid: string = `${version < 6 ? "v6" : "v6transition"}_${key}_${charId}_${i}`;
 				assert(!ids.has(uid), "legacy id collision");
 				ids.add(uid);
 				p.generals.push({
@@ -474,7 +481,9 @@ function checkedProfile(key: string, raw: unknown): Profile {
 	if (typeIs(raw, "table") && (raw as Profile).version === PROFILE_VERSION) {
 		const data = raw as Profile;
 		assert(wholeNumber(data.coins) !== undefined && p.coins === data.coins, "invalid coins");
-		assert(typeIs(data.generals, "table") && p.generals.size() === data.generals.size(), "invalid generals");
+		let converted = 0;
+		for (const [, count] of pairs(sanitizeCounts(data.mutationBars))) converted += count;
+		assert(typeIs(data.generals, "table") && p.generals.size() === data.generals.size() + converted, "invalid generals");
 		assert(typeIs(data.city?.slots, "table") && p.city.slots.size() === data.city.slots.size(), "invalid city slots");
 		assert(typeIs(data.armory?.owned, "table") && p.armory.owned.size() === data.armory.owned.size(), "invalid armory");
 		assert((p.armory.potions ?? 0) === (data.armory.potions ?? 0), "invalid potions");
@@ -1059,12 +1068,7 @@ export function selfTestMigrate(): string[] {
 		"migrate: every general gets instanceId = uid, mutationId normal and isStarter = bound",
 	);
 	expect(p1.generals[0].bound === true && p1.generals[0].isStarter === true, "migrate: the bound general stays bound");
-	const isEmptyCounts = (t: Record<string, number>): boolean => {
-		for (const [k] of pairs(t)) {
-			if (typeIs(k, "string")) return false;
-		}
-		return true;
-	};
+
 	expect(
 		isEmptyCounts(p1.mutationBars) && isEmptyCounts(p1.fragments),
 		"migrate: an old save has no mutation bars or fragments (both empty)",
@@ -1130,6 +1134,9 @@ export function selfTestMigrate(): string[] {
 		upgraded.cleared[0] === "tutorial", "v6: progress kept");
 	expect(same(upgraded, migrateProfile("test", legacy, now + 1)) &&
 		same(upgraded, migrateProfile("test", upgraded, now + 1)), "v6: deterministic conversion and reload");
+	const transitional = checkedProfile("test", { ...upgraded, mutationBars: { guanyu: 1 }, fragments: { guanyu: 2 } });
+	expect(transitional.generals.size() === upgraded.generals.size() + 1 && transitional.shards.common === upgraded.shards.common + 2 &&
+		same(transitional, migrateProfile("test", transitional, now)), "capture: settle transitional v6 once");
 	const retired = copyProfile(upgraded);
 	retired.generals[0].mutationId = "holy";
 	retired.generals[0].salvageValue = 173;

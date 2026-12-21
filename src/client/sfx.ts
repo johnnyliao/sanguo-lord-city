@@ -21,6 +21,17 @@ function cue(id: number, volume: number, maxLen = 0, gap = 0.05): Cue {
 }
 
 const CUES: Record<string, Cue> = {
+	// 主城。音量依素材最響的 20 ms 和用途調整。
+	click: cue(9119717523, 0.16, 0, 0.09),
+	coin: cue(9113849492, 0.76, 0.72, 0.45),
+	reward: cue(9119447936, 1.25, 1.55, 0.9),
+	equip: cue(9119742466, 0.72, 0, 0.25),
+	armor: cue(9119073323, 0.18, 0, 0.11),
+	alarm: cue(9119073323, 0.29, 0, 0.55),
+	knock: cue(9126267420, 0.19, 0.36, 0.22),
+	travel: cue(9116418035, 0.48, 1.45, 0.6),
+	ready: cue(9119447936, 0.86, 0.58, 1),
+	heal: cue(9116394876, 0.94, 0.8, 0.45),
 	// --- match ---
 	whistle: cue(9118113825, 0.5, 0, 0.3), // Referee Whistle 2
 	kick: cue(9119322058, 0.7, 0.6), // Soccer Ball Kicks Bounces 5
@@ -29,9 +40,10 @@ const CUES: Record<string, Cue> = {
 	down: cue(9113480915, 0.5, 0, 0.1), // Body Fall Thud 2
 	goal: cue(9120975307, 0.6, 0, 1), // Wrestling Crowd 2
 	// --- generic fallbacks (used where no per-weapon pick exists yet) ---
+	chain: cue(9125434606, 0.21, 0.28, 0.22), // Pro Sound Effects, Chain-Link Fence Metal Rattle
 	swing: cue(9114374276, 0.3, 0.5), // Fast Pass By Airy Whoosh 11
-	punch: cue(9117971499, 0.5, 0.8), // Punch Crack And Thud 1
-	heavy: cue(9113535176, 0.6, 1.0, 0.08), // Body Slam Low End Thump 1 (tackle / special hits)
+	punch: cue(9117971499, 0.36, 0.8), // Punch Crack And Thud 1
+	heavy: cue(9113535176, 0.36, 1.0, 0.08), // Body Slam Low End Thump 1 (tackle / special hits)
 	// --- weapon swings ---
 	swing_glaive: cue(9113077334, 0.4, 0.7), // Air Whoosh Heavy Bys And Impacts 1
 	swing_axe: cue(9120729339, 0.4, 0.7), // Whoosh Heavy Punches 7
@@ -51,7 +63,7 @@ const CUES: Record<string, Cue> = {
 	zhangfei_roar: cue(9116302323, 0.6, 0, 0.3), // Lion Roar Short Blast Attack 2
 	zhugeliang_charge: cue(9125973882, 0.5, 0, 0.3), // Energy Charge Up 1
 	guanyu_ride: cue(9114896727, 0.5, 1.6, 0.3), // Kawasaki Z1000 Motorcycle 1
-	zhugeliang_hit: cue(9116394876, 0.5, 1.5, 0.3), // Magic Glows Chiming Hits 2
+	zhugeliang_hit: cue(9116394876, 0.91, 1.5, 0.3), // Magic Glows Chiming Hits 2
 	zhangliao_fear: cue(9113980319, 0.55, 2.0, 0.3), // Creature Mix Giant Crab Monster Roar 1
 	xiaoqiao_gust: cue(9120718279, 0.5, 0, 0.3), // Whoosh Fast Swish By 1
 	zhaoyun_lunge: cue(9126229255, 0.5, 0, 0.3), // Whoosh By Fast Airy Swooshing 2
@@ -170,6 +182,12 @@ export function preload(): void {
 	for (const [key] of pairs(CUES)) soundTemplate(key as string);
 }
 
+// Skip leading silence only on direct playback. Armory layers have their own trim.
+const starts: Record<string, number> = {
+	coin: 0.085, ready: 0.43, reward: 0.43, equip: 0.045, travel: 0.71,
+	punch: 0.16, down: 0.06, swing_fan: 0.85, swing_glaive: 0.73,
+};
+
 export function play(key: string): void {
 	const c = CUES[key];
 	const t = soundTemplate(key);
@@ -180,6 +198,11 @@ export function play(key: string): void {
 	lastPlayed.set(key, now);
 	const s = t.Clone();
 	s.Parent = t.Parent;
+	s.TimePosition = starts[key] ?? 0;
+	if (key === "alarm") s.PlaybackSpeed = 0.72;
+	if (key === "knock") s.PlaybackSpeed = 1.28;
+	if (key === "heal") s.PlaybackSpeed = 1.4;
+	s.Ended.Once(() => s.Destroy());
 	s.Play();
 	if (c.maxLen > 0) {
 		task.delay(c.maxLen, () => {

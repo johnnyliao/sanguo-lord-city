@@ -1,3 +1,5 @@
+import { play as cue } from "./sfx";
+import { getCityRemotes } from "shared/cityNet";
 import type { FieldRemotes } from "shared/fieldNet";
 import { frame, text } from "./ui";
 
@@ -142,6 +144,12 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 	trim(portrait, 20, brass);
 	portrait.Parent = lord;
 	const enemy = panel(root, "Target", 0, 0.5, Color3.fromRGB(207, 95, 68));
+	const progress = new Map<Model, number>();
+	const capture = frame(enemy, new UDim2(1, -18, 0, 29), UDim2.fromOffset(9, 51), ink, 1);
+	capture.Name = "Capture";
+	const status = caption(capture, "", new UDim2(1, 0, 0, 23), UDim2.fromOffset(0, -3), 19, ivory);
+	const track = frame(capture, new UDim2(1, 0, 0, 5), UDim2.fromOffset(0, 23), Color3.fromRGB(62, 71, 85), 0);
+	const earned = frame(track, UDim2.fromScale(0, 1), UDim2.fromOffset(0, 0), jade, 0);
 	const wallet = panel(root, "Gold", -9, 1, brass);
 	const amount = caption(wallet, "金幣 —", new UDim2(1, -10, 0, 23), UDim2.fromOffset(5, 4), 19, brass);
 	amount.Name = "Coins";
@@ -171,6 +179,15 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 		enemy.AnchorPoint = new Vector2(narrow ? 1 : 0.5, 0);
 		enemy.Position = new UDim2(narrow ? 1 : 0.54, narrow ? -9 : 0, 0, 7);
 		enemy.Visible = target !== undefined;
+		const model = target?.Parent;
+		capture.Visible = model?.GetAttribute("EnemyKind") === "general";
+		if (capture.Visible && model) {
+			const fraction = progress.get(model as Model) ?? 0;
+			enemy.Size = UDim2.fromOffset(enemy.Size.X.Offset, 87);
+			status.Text = fraction >= 1 ? "✓ 已取得捕捉資格" : "捕捉資格";
+			status.TextColor3 = fraction >= 1 ? jade : ivory;
+			earned.Size = UDim2.fromScale(fraction, 1);
+		}
 	}
 	root.GetPropertyChangedSignal("AbsoluteSize").Connect(layout);
 	me.GetAttributeChangedSignal("InTutorial").Connect(layout);
@@ -187,13 +204,27 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 		const refresh = () => updateTarget(hum, false);
 		links.push(hum.HealthChanged.Connect(refresh), hum.GetPropertyChangedSignal("MaxHealth").Connect(refresh));
 	}
+	getCityRemotes().CaptureProgress.OnClientEvent.Connect((model: Model | undefined, fraction: number) => {
+		const hum = model?.FindFirstChildOfClass("Humanoid");
+		if (!model || !hum || hum.Health <= 0) return;
+		if (!progress.has(model)) model.Destroying.Once(() => progress.delete(model));
+		progress.set(model, fraction);
+		if (!gui.Enabled) return;
+		expires = os.clock() + 5;
+		if (target === hum) layout();
+		else focus(hum);
+	});
 	remotes.Hit.OnClientEvent.Connect((model: Model | undefined, damage: number, point: Vector3) => {
 		if (!gui.Enabled) return;
 		floating(root, damage, point);
 		const hum = model?.FindFirstChildOfClass("Humanoid");
 		if (!hum || hum.Health <= 0) return;
 		// Keep the primary target stable across simultaneous area hits.
-		if (target && target !== hum && target.Health > 0 && expires - os.clock() > 4.85) return;
+		if (target && target !== hum && target.Health > 0) {
+			// Keep the general's progress visible through splash hits on nearby guards.
+			if (capture.Visible && model?.GetAttribute("EnemyKind") !== "general" && expires > os.clock()) return;
+			if (expires - os.clock() > 4.85) return;
+		}
 		expires = os.clock() + 5;
 		focus(hum);
 	});
@@ -212,7 +243,10 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 		let hp = hum.Health;
 		updateSelf(hum, true, true);
 		connections.push(hum.HealthChanged.Connect((current) => {
-			if (current < hp && gui.Enabled) floating(root, hp - current);
+			if (current < hp && gui.Enabled) {
+				floating(root, hp - current);
+				cue(current <= 0 ? "down" : "punch");
+			}
 			hp = current;
 			updateSelf(hum, true);
 			if (current <= 0) focus();

@@ -1,3 +1,4 @@
+import { healLord } from "./contribution";
 import { scaleDisplay } from "shared/mutationVisual";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import { factionColor } from "shared/factionColor";
@@ -130,7 +131,7 @@ function step(player: Player, now: number) {
 	}
 	if (now >= b.pulse) {
 		b.pulse = now + 5;
-		if (id === "zhenji") lord.Health = math.min(lord.MaxHealth, lord.Health + 5);
+		if (id === "zhenji") healLord(player, lord, 5);
 		if (id === "sunquan") player.SetAttribute("GuardHP", 5);
 	}
 	const target = b.target;
@@ -151,7 +152,7 @@ function step(player: Player, now: number) {
 			goal = pos;
 			const horizontal = new Vector3(delta.X, 0, delta.Z);
 			if (horizontal.Magnitude > 0.1) b.root.CFrame = CFrame.lookAt(pos, pos.add(horizontal));
-			if (now >= b.ready) {
+			if (now >= b.ready && !player.GetAttribute("Capturing")) {
 				b.ready = now + 1.15;
 				b.anim.attack?.Play();
 				damageEnemy(target, 8, player);

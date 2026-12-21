@@ -1,3 +1,4 @@
+import { play as cue } from "./sfx";
 // Client: the stealing notices and arrow (偷竊、搬運、搶回). The server sends StealAlert (tone, text, track). The arrow points
 // at the general in the StealGenerals folder (track = its uid, followed while it is carried) or at the own
 // gate (track = "gate"). Also hides the 抱走 prompt from the general's own owner: the server builds the prompts for everyone,
@@ -76,7 +77,12 @@ remotes.StealAlert.OnClientEvent.Connect((tone: unknown, msg: unknown, trackArg:
 	if (!typeIs(tone, "string") || !typeIs(msg, "string") || !typeIs(trackArg, "string")) return;
 	// "-" keeps the arrow as it is (a refused steal must not drop the way back to the gate).
 	if (trackArg !== "-") track = trackArg;
-	if (msg !== "") showNotice(tone, msg);
+	if (msg !== "") {
+		showNotice(tone, msg);
+		if (tone === "bad") cue("alarm");
+		else if (tone === "good") cue(trackArg === "gate" ? "chain" : "reward");
+		else cue("knock");
+	}
 });
 
 /** The number (1..PLOT_COUNT) of the plot this player owns, or undefined. */

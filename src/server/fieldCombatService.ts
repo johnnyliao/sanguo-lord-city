@@ -81,7 +81,7 @@ function validate(player: Player, aim: unknown, ready: Map<Player, number>): [Ba
 	if (dir === undefined) return undefined;
 	if (!isConnected(player)) return undefined;
 	// A lord knocked down by a thief cannot attack for a moment (stealService.ts).
-	if (isStunned(player)) return undefined;
+	if (isStunned(player) || player.GetAttribute("Capturing")) return undefined;
 	const root = aliveRoot(player);
 	if (root === undefined) return undefined;
 	const now = os.clock();
@@ -117,7 +117,7 @@ function hit(player: Player, model: Model, damage: number, knock: number, from: 
 		if (hum.Health > 0) {
 			focusEnemy(player, model);
 			if (buddy === "zhouyu" && count > 0) task.delay(1, () => {
-				if (player.Parent === Players && hum.Health > 0 && aliveRoot(player) && visibleTo(model, player)) damageEnemy(model, 3, player);
+				if (player.Parent === Players && !player.GetAttribute("Capturing") && hum.Health > 0 && aliveRoot(player) && visibleTo(model, player)) damageEnemy(model, 3, player);
 			});
 		}
 		remotes.Hit.FireClient(player, model, before - hum.Health, position, armId, weapon, count, hum.Health <= 0);
@@ -148,7 +148,7 @@ remotes.Attack.OnServerEvent.Connect((player, aim) => {
 	const seen = new Set<number>();
 	let count: number | undefined;
 	const contact = () => {
-		if (player.Parent !== Players || aliveRoot(player) !== root || isStunned(player)) return;
+		if (player.Parent !== Players || aliveRoot(player) !== root || (isStunned(player) || player.GetAttribute("Capturing"))) return;
 		if (def.shape === "projectile") {
 			shots.push({ armId: item?.id, damage, owner: player, origin, pos: origin, dir, travelled: 0, seen });
 			return;
@@ -192,7 +192,7 @@ remotes.Ultimate.OnServerEvent.Connect((player, aim) => {
 	const seen = new Set<number>();
 	const split = weapon === "sword";
 	const wave = (opening: boolean) => {
-		if (player.Parent !== Players || player.Character !== character || !aliveRoot(player)) return;
+		if (player.Parent !== Players || player.Character !== character || player.GetAttribute("Capturing") || !aliveRoot(player)) return;
 		const t = targets(player);
 		const age = os.clock() - started;
 		for (const id of ultimateHits(weapon, origin, dir, t.list, opening)) {
