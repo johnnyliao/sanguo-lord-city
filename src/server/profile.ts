@@ -1034,6 +1034,11 @@ export function selfTestMigrate(): string[] {
 		return true;
 	};
 
+	const tips = sanitizeProfile({ ...defaultProfile(), seenTips: ["heal", "unknown", "heal", "full", 0] });
+	expect(same(tips.seenTips, ["heal", "full"]), "軍師提示僅保留有效項目並去重");
+	expect(same(sanitizeProfile(tips).seenTips, tips.seenTips), "重新登入保留已看過的軍師提示");
+	expect(same(sanitizeProfile({ ...defaultProfile(), seenTips: false }).seenTips, []), "缺少有效提示紀錄可正常載入");
+
 	const now = 5000;
 	const v4: Record<string, unknown> = {
 		version: 4,
