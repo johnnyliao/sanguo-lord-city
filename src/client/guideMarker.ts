@@ -60,9 +60,10 @@ export function createGuideMarker(gui: ScreenGui, card: Frame) {
 		let label = name;
 		if (button && button.Parent && button.Visible) {
 			const pos = button.AbsolutePosition.sub(layer.AbsolutePosition);
-			x = pos.X + button.AbsoluteSize.X / 2;
-			y = pos.Y + button.AbsoluteSize.Y + 35 + bounce;
-			angle = 180;
+			// The entries stand in a column at the left edge, so the arrow comes from the right.
+			x = pos.X + button.AbsoluteSize.X + 34 + bounce;
+			y = pos.Y + button.AbsoluteSize.Y / 2;
+			angle = 90;
 		} else if (point) {
 			const [screen, visible] = camera.WorldToViewportPoint(point);
 			const footY = screen.Y - 34;
@@ -97,9 +98,9 @@ export function createGuideMarker(gui: ScreenGui, card: Frame) {
 		}
 		pointer.Rotation = angle;
 		pointer.Position = UDim2.fromOffset(x, y);
-		const side = x < 90 || x > size.X - 90;
+		const side = button !== undefined || x < 90 || x > size.X - 90;
 		const bx = side ? (x < cx ? x + 115 : x - 115) : x;
-		const by = side ? y : y < 84 || button !== undefined ? y + 50 : y - 50;
+		const by = side ? y : y < 84 ? y + 50 : y - 50;
 		badge.Position = UDim2.fromOffset(math.clamp(bx, 78, size.X - 78), math.clamp(by, 20, size.Y - 20));
 		caption.Text = label;
 		layer.Visible = true;

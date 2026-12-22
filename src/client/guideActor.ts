@@ -1,4 +1,6 @@
 import { drawAvatar, makeAvatar } from "./avatars";
+import { outlined } from "./hudArt";
+import { registerName } from "./labelPriority";
 
 const world = game.GetService("Workspace");
 const paths = game.GetService("PathfindingService");
@@ -17,15 +19,7 @@ export function spawnAdvisor(template: Model, name: string, accent: Color3, star
 	sign.StudsOffsetWorldSpace = new Vector3(0, 2, 0);
 	sign.MaxDistance = 58;
 	sign.AlwaysOnTop = true;
-	const label = new Instance("TextLabel", sign);
-	label.Size = UDim2.fromScale(1, 1);
-	label.BackgroundColor3 = Color3.fromRGB(19, 26, 39);
-	label.BackgroundTransparency = 0.13;
-	label.TextColor3 = accent;
-	label.Font = Enum.Font.GothamBold;
-	label.TextSize = 17;
-	label.Text = "軍師  ·  " + name;
-	new Instance("UICorner", label);
+	registerName(sign, outlined(sign, "軍師 · " + name, 17, UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0), accent.Lerp(new Color3(1, 1, 1), 0.6)));
 	const prompt = new Instance("ProximityPrompt", actor.root);
 	prompt.ActionText = "聊聊／帶路";
 	prompt.ObjectText = name;

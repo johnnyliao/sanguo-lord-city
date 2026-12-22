@@ -113,6 +113,7 @@ function gateFrame(parent: Instance, name: string, cf: CFrame, width: number, he
 
 function label(adornee: BasePart, labelText: string, width: number, offsetY: number): void {
 	const tag = new Instance("BillboardGui");
+	tag.AddTag("PlaceLabel");
 	tag.Size = new UDim2(0, width, 0, 36);
 	tag.StudsOffset = new Vector3(0, offsetY, 0);
 	tag.MaxDistance = 165;

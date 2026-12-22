@@ -2,7 +2,9 @@ import { play as cue } from "./sfx";
 import { LORD_MAX_LEVEL, xpToNext } from "shared/rank";
 import { getCityRemotes } from "shared/cityNet";
 import type { FieldRemotes } from "shared/fieldNet";
-import { lordWidth, reportBottom, walletWidth } from "./hudLayout";
+import { commas, GREEN, hudIcon, outlined, OUTLINE, slimBar, toy, YELLOW, type HudIcon } from "./hudArt";
+import { EDGE, isCompact, isPortrait, lordSize, reportBottom, targetPlace, TOP } from "./hudLayout";
+import { registerName } from "./labelPriority";
 import { frame, text } from "./ui";
 
 const players = game.GetService("Players");
@@ -14,7 +16,9 @@ const ink = Color3.fromRGB(19, 24, 38);
 const brass = Color3.fromRGB(244, 194, 99);
 const ivory = Color3.fromRGB(255, 244, 215);
 const jade = Color3.fromRGB(45, 207, 153);
-const red = Color3.fromRGB(244, 82, 62);
+const red = Color3.fromRGB(255, 75, 62);
+/** Share of the capture credit from which the target bar mentions it. */
+const CAPTURE_HINT = 0.6;
 
 function trim(box: GuiObject, radius: number, color: Color3): UIStroke {
 	const corner = new Instance("UICorner");
@@ -56,56 +60,52 @@ export function styleMenu(b: TextButton): void {
 	limit.Parent = b;
 }
 
-export function styleSkill(b: TextButton, ultimate: boolean): UIStroke {
-	b.Font = Enum.Font.GothamBold;
-	b.TextStrokeTransparency = 0.4;
-	const limit = new Instance("UITextSizeConstraint");
-	limit.MaxTextSize = ultimate ? 18 : 21;
-	limit.Parent = b;
-	const stroke = new Instance("UIStroke");
-	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
-	stroke.Thickness = ultimate ? 3 : 2;
-	stroke.Color = brass;
-	stroke.Parent = b;
-	shade(b);
-	return stroke;
+/** Round skill button: an icon over a word. Returns its outline and the word. */
+export function styleSkill(b: TextButton, icon: HudIcon, word: string, color: Color3): { edge: UIStroke; art: ImageLabel; label: TextLabel } {
+	b.Text = "";
+	const edge = toy(b, color, new UDim(0.5, 0), 4);
+	// A soft shadow under the button and a shine on its upper half; it sinks a little while pressed.
+	const round = (name: string, color3: Color3, size: UDim2, pos: UDim2, z: number) => {
+		const f = new Instance("Frame");
+		f.Name = name;
+		f.Active = false;
+		f.BackgroundColor3 = color3;
+		f.BorderSizePixel = 0;
+		f.Size = size;
+		f.Position = pos;
+		f.ZIndex = z;
+		new Instance("UICorner", f).CornerRadius = new UDim(0.5, 0);
+		f.Parent = b;
+		return f;
+	};
+	round("Shadow", new Color3(0, 0, 0), new UDim2(1, 8, 1, 8), new UDim2(0, -4, 0, 4), -1).BackgroundTransparency = 0.6;
+	const shine = new Instance("UIGradient", round("Shine", ivory, UDim2.fromScale(0.74, 0.42), UDim2.fromScale(0.13, 0.05), 1));
+	shine.Rotation = 90;
+	shine.Transparency = new NumberSequence(0.35, 1);
+	const press = new Instance("UIScale", b);
+	b.GetPropertyChangedSignal("GuiState").Connect(() => {
+		const down = b.GuiState === Enum.GuiState.Press;
+		tweens.Create(press, new TweenInfo(down ? 0.05 : 0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale: down ? 0.91 : 1 }).Play();
+	});
+	const art = hudIcon(b, icon, 0, UDim2.fromScale(0.5, 0.43), new Vector2(0.5, 0.5));
+	art.Size = UDim2.fromScale(0.58, 0.58);
+	const label = outlined(b, word, 20, new UDim2(1, 0, 0, 24), new UDim2(0, 0, 1, -24));
+	label.ZIndex = 4;
+	return { edge, art, label };
 }
 
-function panel(root: Instance, name: string, x: number, align: number, color: Color3): Frame {
-	const box = frame(root, UDim2.fromOffset(200, 52), new UDim2(align, x, 0, 7), ink, 0.06);
-	box.Name = name;
-	box.AnchorPoint = new Vector2(align, 0);
-	trim(box, 10, color);
-	shade(box);
-	return box;
-}
-
-function meter(box: Frame, left: number, title: string, tint: Color3) {
-	const name = caption(box, title, new UDim2(0.56, -left * 0.56, 0, 21), UDim2.fromOffset(left, 5), 17);
-	name.TextXAlignment = Enum.TextXAlignment.Left;
-	name.Name = "Title";
-	const value = caption(box, "", new UDim2(0.44, -left * 0.44 - 7, 0, 20), new UDim2(1, -8, 0, 6), 15);
-	value.Name = "Amount";
-	value.AnchorPoint = new Vector2(1, 0);
-	value.TextXAlignment = Enum.TextXAlignment.Right;
-	const ownPanel = box.Name === "Lord";
-	const rail = frame(box, new UDim2(1, -left - 9, 0, ownPanel ? 8 : 13), UDim2.fromOffset(left, ownPanel ? 24 : 31), Color3.fromRGB(65, 42, 48), 0);
-	trim(rail, 3, Color3.fromRGB(106, 91, 75)).Thickness = 1;
-	const trail = frame(rail, UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0), ivory, 0);
-	const fill = frame(rail, UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0), tint, 0);
-	fill.Name = "Health";
-	shade(fill);
-	for (let i = 1; i < 4; i++) frame(rail, new UDim2(0, 1, 1, 0), UDim2.fromScale(i / 4, 0), ink, 0.45);
+function meter(fill: Frame, tint: Color3) {
+	const trail = fill.Clone();
+	trail.Name = "Trail";
+	trail.BackgroundColor3 = ivory;
+	trail.ZIndex = fill.ZIndex;
+	fill.ZIndex += 1;
+	trail.Parent = fill.Parent;
 	let last = -1;
 	let motion: Tween | undefined;
 	return (hum: Humanoid, own: boolean, reset = false) => {
-		const hp = math.max(0, hum.Health);
-		const ratio = math.clamp(hp / math.max(hum.MaxHealth, 1), 0, 1);
-		const low = own && ratio <= 0.25;
-		name.Text = own ? (low ? "危險" : title) : hum.DisplayName;
-		value.Text = own ? `${math.ceil(hp)}/${math.ceil(hum.MaxHealth)}` : `${math.ceil(ratio * 100)}%`;
-		value.TextColor3 = low ? Color3.fromRGB(255, 128, 104) : ivory;
-		fill.BackgroundColor3 = low ? red : own && ratio <= 0.5 ? brass : tint;
+		const ratio = math.clamp(math.max(0, hum.Health) / math.max(hum.MaxHealth, 1), 0, 1);
+		fill.BackgroundColor3 = own && ratio <= 0.25 ? red : own && ratio <= 0.5 ? YELLOW : tint;
 		fill.Size = UDim2.fromScale(ratio, 1);
 		motion?.Cancel();
 		if (!reset && ratio < last) {
@@ -134,38 +134,40 @@ function floating(root: Instance, amount: number, position?: Vector3): void {
 		recent.push({ x, y, at: now });
 		pos = UDim2.fromOffset(x, y);
 	}
-	const label = caption(root, `−${math.ceil(amount)}`, UDim2.fromOffset(94, 30), pos, 24, position ? brass : red);
+	const label = outlined(root, `−${math.ceil(amount)}`, 24, UDim2.fromOffset(94, 30), pos, position ? YELLOW : red);
 	label.AnchorPoint = new Vector2(0.5, 0.5);
-	label.TextStrokeTransparency = 0;
 	label.ZIndex = 9;
 	const rise = tweens.Create(label, new TweenInfo(0.76, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-		Position: pos.add(UDim2.fromOffset(0, -42)), TextTransparency: 1, TextStrokeTransparency: 1,
+		Position: pos.add(UDim2.fromOffset(0, -42)), TextTransparency: 1,
 	});
 	rise.Play();
+	const line = label.FindFirstChildOfClass("UIStroke");
+	if (line) tweens.Create(line, new TweenInfo(0.76, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Transparency: 1 }).Play();
 	game.GetService("Debris").AddItem(label, 0.8);
 }
 
 export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 	const root = frame(gui, UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0), ink, 1);
 	root.Name = "Status";
-	const lord = panel(root, "Lord", 9, 0, brass);
+	// The lord: a round face with a thin health bar and a thinner experience bar. No board.
+	const lord = frame(root, UDim2.fromOffset(200, 54), UDim2.fromOffset(EDGE, TOP), ink, 1);
+	lord.Name = "Lord";
+	const health = slimBar(lord, "Health", 16, GREEN);
+	const xpBar = slimBar(lord, "Experience", 7, YELLOW);
+	const xp = xpBar.fill;
 	const portrait = new Instance("ImageLabel");
-	portrait.Size = UDim2.fromOffset(29, 29);
-	portrait.Position = UDim2.fromOffset(12, 4);
-	portrait.BackgroundColor3 = Color3.fromRGB(68, 55, 49);
+	portrait.Name = "Face";
+	portrait.BackgroundColor3 = Color3.fromRGB(255, 201, 40);
 	portrait.Image = `rbxthumb://type=AvatarHeadShot&id=${me.UserId}&w=150&h=150`;
-	trim(portrait, 20, brass);
+	portrait.ZIndex = 4;
+	new Instance("UICorner", portrait).CornerRadius = new UDim(0.5, 0);
+	const ring = new Instance("UIStroke", portrait);
+	ring.Color = OUTLINE;
+	ring.Thickness = 3;
 	portrait.Parent = lord;
-
-	const level = caption(lord, "", UDim2.fromOffset(48, 18), UDim2.fromOffset(3, 34), 15, brass);
+	const level = outlined(lord, "", 16, UDim2.fromOffset(60, 20), UDim2.fromOffset(0, 0));
 	level.Name = "Level";
-	const bar = frame(lord, new UDim2(1, -63, 0, 14), UDim2.fromOffset(54, 36), Color3.fromRGB(42, 37, 51), 0);
-	trim(bar, 3, Color3.fromRGB(133, 102, 53)).Thickness = 1;
-	const xp = frame(bar, UDim2.fromScale(0, 1), UDim2.fromScale(0, 0), brass, 0);
-	shade(xp);
-	const progressText = caption(bar, "", UDim2.fromScale(1, 1), UDim2.fromScale(0, 0), 13);
-	progressText.Name = "Experience";
-	progressText.TextStrokeTransparency = 0;
+	level.TextXAlignment = Enum.TextXAlignment.Left;
 	function refreshXp(): void {
 		const lv = me.GetAttribute("LordLevel");
 		const amount = me.GetAttribute("LordXp");
@@ -173,58 +175,83 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 		const full = lv >= LORD_MAX_LEVEL;
 		const required = xpToNext(lv);
 		level.Text = "Lv." + lv;
-		progressText.Text = full ? "已滿級" : `經驗 ${amount} / ${required}`;
 		const ratio = full ? 1 : math.clamp(amount / required, 0, 1);
 		tweens.Create(xp, new TweenInfo(0.25), { Size: UDim2.fromScale(ratio, 1) }).Play();
 	}
 	me.GetAttributeChangedSignal("LordLevel").Connect(refreshXp);
 	me.GetAttributeChangedSignal("LordXp").Connect(refreshXp);
 	refreshXp();
-	const enemy = panel(root, "Target", 0, 0.5, Color3.fromRGB(207, 95, 68));
+	// The target: its name over one bar. The capture hint only appears once it is close to earned.
+	const enemy = frame(root, UDim2.fromOffset(200, 40), UDim2.fromOffset(0, TOP), ink, 1);
+	enemy.Name = "Target";
+	const enemyName = outlined(enemy, "", 20, new UDim2(1, 0, 0, 24), UDim2.fromOffset(0, -2));
+	enemyName.ZIndex = 4;
+	const enemyBar = slimBar(enemy, "Health", 14, red);
+	enemyBar.rail.Position = UDim2.fromOffset(0, 20);
 	const progress = new Map<Model, number>();
-	const capture = frame(enemy, new UDim2(1, -18, 0, 29), UDim2.fromOffset(9, 51), ink, 1);
+	const capture = outlined(enemy, "", 19, new UDim2(1, 0, 0, 22), UDim2.fromOffset(0, 37), YELLOW);
 	capture.Name = "Capture";
-	const status = caption(capture, "", new UDim2(1, 0, 0, 23), UDim2.fromOffset(0, -3), 19, ivory);
-	const track = frame(capture, new UDim2(1, 0, 0, 5), UDim2.fromOffset(0, 23), Color3.fromRGB(62, 71, 85), 0);
-	const earned = frame(track, UDim2.fromScale(0, 1), UDim2.fromOffset(0, 0), jade, 0);
-	const wallet = panel(root, "Gold", -9, 1, brass);
-	const amount = caption(wallet, "金幣 —", new UDim2(1, -10, 0, 23), UDim2.fromOffset(5, 4), 19, brass);
+	const wallet = frame(root, UDim2.fromOffset(158, 50), new UDim2(1, -EDGE, 0, TOP - 2), ink, 1);
+	wallet.Name = "Gold";
+	wallet.AnchorPoint = new Vector2(1, 0);
+	const coin = hudIcon(wallet, "coin", 40, UDim2.fromOffset(0, 0));
+	const amount = outlined(wallet, "—", 26, UDim2.fromOffset(110, 28), UDim2.fromOffset(0, 0));
 	amount.Name = "Coins";
-	const rate = caption(wallet, "", new UDim2(1, -10, 0, 18), UDim2.fromOffset(5, 29), 14);
+	const rate = outlined(wallet, "", 15, UDim2.fromOffset(110, 18), UDim2.fromOffset(0, 0), YELLOW);
+	amount.TextXAlignment = rate.TextXAlignment = Enum.TextXAlignment.Left;
+	/** Coin and digits hug the right edge, however long the number is. */
+	function fitWallet(): void {
+		const size = root.AbsoluteSize;
+		const compact = isCompact(size);
+		const side = compact ? 32 : 40;
+		amount.TextSize = compact ? 21 : 26;
+		rate.TextSize = compact ? 14 : 15;
+		coin.Size = UDim2.fromOffset(side, side);
+		coin.Position = UDim2.fromOffset(0, compact ? 3 : 4);
+		amount.Position = UDim2.fromOffset(side + 7, 0);
+		rate.Position = UDim2.fromOffset(side + 7, compact ? 21 : 27);
+		wallet.Size = UDim2.fromOffset(side + 10 + math.ceil(math.max(amount.TextBounds.X, rate.TextBounds.X)), compact ? 40 : 48);
+	}
+	for (const words of [amount, rate]) words.GetPropertyChangedSignal("TextBounds").Connect(fitWallet);
 	function coins(): void {
 		const gold = me.GetAttribute("HudGold");
 		if (typeIs(gold, "number")) {
-			amount.Text = `金幣 ${gold}`;
-			rate.Text = `每分鐘 +${me.GetAttribute("HudIncome") ?? 0}`;
+			amount.Text = commas(gold);
+			rate.Text = `+${me.GetAttribute("HudIncome") ?? 0}/分`;
 		}
 	}
 	for (const attr of ["HudIncome", "HudGold"]) me.GetAttributeChangedSignal(attr).Connect(coins);
 	coins();
-	const updateSelf = meter(lord, 54, "主公", jade);
-	const updateTarget = meter(enemy, 10, "", red);
+	const updateSelf = meter(health.fill, GREEN);
+	const updateTarget = meter(enemyBar.fill, red);
 	let target: Humanoid | undefined;
 	let expires = 0;
 	function layout(): void {
-		const w = root.AbsoluteSize.X;
-		if (w <= 0) return;
-		const narrow = w < 560;
-		lord.Size = UDim2.fromOffset(lordWidth(w), 54);
-		wallet.Size = UDim2.fromOffset(walletWidth(w), 52);
-		wallet.Visible = me.GetAttribute("InTutorial") !== true && !(narrow && target);
-		enemy.Size = UDim2.fromOffset(math.min(246, math.floor(w * (narrow ? 0.47 : 0.33)) - 16), 52);
-		enemy.AnchorPoint = new Vector2(narrow ? 1 : 0.5, 0);
-		enemy.Position = new UDim2(narrow ? 1 : 0.54, narrow ? -9 : 0, 0, 7);
+		const size = root.AbsoluteSize;
+		if (size.X <= 0) return;
+		const compact = isCompact(size);
+		const { face, bar, width } = lordSize(size);
+		lord.Size = UDim2.fromOffset(width, face);
+		portrait.Size = UDim2.fromOffset(face, face);
+		health.rail.Position = UDim2.fromOffset(face - 8, compact ? 7 : 9);
+		health.rail.Size = UDim2.fromOffset(bar, compact ? 14 : 16);
+		xpBar.rail.Position = UDim2.fromOffset(face - 8, compact ? 28 : 32);
+		xpBar.rail.Size = UDim2.fromOffset(bar - 42, 6);
+		level.TextSize = compact ? 14 : 16;
+		level.Position = UDim2.fromOffset(face + bar - 44, compact ? 21 : 25);
+		fitWallet();
+		wallet.Visible = me.GetAttribute("InTutorial") !== true && !(isPortrait(size) && target);
+		const spot = targetPlace(size);
+		enemy.Position = UDim2.fromOffset(spot.x, spot.y);
+		enemyName.TextSize = compact ? 18 : 21;
 		enemy.Visible = target !== undefined;
 		const model = target?.Parent;
-		capture.Visible = model?.GetAttribute("EnemyKind") === "general";
-		if (capture.Visible && model) {
-			const fraction = progress.get(model as Model) ?? 0;
-			enemy.Size = UDim2.fromOffset(enemy.Size.X.Offset, 87);
-			status.Text = fraction >= 1 ? "✓ 已取得捕捉資格" : "捕捉資格";
-			status.TextColor3 = fraction >= 1 ? jade : ivory;
-			earned.Size = UDim2.fromScale(fraction, 1);
-		}
-		reportBottom("target", enemy.Visible ? 7 + enemy.Size.Y.Offset : 0);
+		const fraction = model?.GetAttribute("EnemyKind") === "general" ? progress.get(model as Model) ?? 0 : 0;
+		capture.Visible = fraction >= CAPTURE_HINT;
+		capture.Text = fraction >= 1 ? "打倒就能捕捉！" : "快能捕捉了！";
+		capture.TextColor3 = fraction >= 1 ? GREEN : YELLOW;
+		enemy.Size = UDim2.fromOffset(spot.w, capture.Visible ? 60 : 38);
+		reportBottom("target", enemy.Visible ? spot.y + enemy.Size.Y.Offset : 0);
 	}
 	root.GetPropertyChangedSignal("AbsoluteSize").Connect(layout);
 	me.GetAttributeChangedSignal("InTutorial").Connect(layout);
@@ -237,6 +264,7 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 		target = hum;
 		layout();
 		if (!hum) return;
+		enemyName.Text = hum.DisplayName;
 		updateTarget(hum, false, true);
 		const refresh = () => updateTarget(hum, false);
 		links.push(hum.HealthChanged.Connect(refresh), hum.GetPropertyChangedSignal("MaxHealth").Connect(refresh));
@@ -259,7 +287,7 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 		// Keep the primary target stable across simultaneous area hits.
 		if (target && target !== hum && target.Health > 0) {
 			// Keep the general's progress visible through splash hits on nearby guards.
-			if (capture.Visible && model?.GetAttribute("EnemyKind") !== "general" && expires > os.clock()) return;
+			if (target.Parent?.GetAttribute("EnemyKind") === "general" && model?.GetAttribute("EnemyKind") !== "general" && expires > os.clock()) return;
 			if (expires - os.clock() > 4.85) return;
 		}
 		expires = os.clock() + 5;
@@ -335,7 +363,7 @@ function watchPlates(root: Frame, current: () => Humanoid | undefined): void {
 						plate.Size = UDim2.fromOffset(170 * factor, 44 * factor);
 					}
 					// SizeOffset uses billboard dimensions. Stack nearby labels without moving the NPC.
-					let max = compact && !active ? 58 : 90;
+					let max = active ? 90 : compact ? 45 : 60;
 					let row = 0;
 					if (dist <= max && plate.Enabled) {
 						const [at, visible] = cam.WorldToScreenPoint(head.Position.add(plate.StudsOffsetWorldSpace));
@@ -378,6 +406,7 @@ function watchPlates(root: Frame, current: () => Humanoid | undefined): void {
 			hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None;
 			const name = caption(plate, other.DisplayName, UDim2.fromOffset(132, 21), UDim2.fromOffset(0, 0), 16);
 			name.TextStrokeTransparency = 0;
+			registerName(plate, name);
 			const rail = frame(plate, UDim2.fromOffset(112, 7), UDim2.fromOffset(10, 23), ink, 0);
 			const fill = frame(rail, UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0), jade, 0);
 			function refresh(): void {

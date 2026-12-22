@@ -3,6 +3,7 @@
 // Both ends move every frame, so the chain is drawn here: each PreRender, ChainLink plates (ReplicatedStorage) hang along a sagging
 // curve between the two ends. The plates are local, anchored parts in the EscortChainLinks folder: reused while the general is
 // carried (added or removed only when the chain gets longer or shorter) and destroyed when it is no longer carried.
+import { rattle } from "./chainSound";
 const Players = game.GetService("Players");
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
 const RunService = game.GetService("RunService");
@@ -74,6 +75,7 @@ function setLinkCount(chain: Chain, count: number): void {
 		const link = linkTemplate.Clone();
 		link.Name = "EscortLink";
 		link.Anchored = true;
+		link.CanCollide = false;
 		link.Parent = linkFolder;
 		chain.links.push(link);
 	}
@@ -84,6 +86,8 @@ function setLinkCount(chain: Chain, count: number): void {
 
 /** The thief's hand attachment (made by the server on the thief's character), or undefined while it is not there. */
 function handOf(model: Model): Attachment | undefined {
+	const npc = model.GetAttribute("EscortHolderModel");
+	if (typeIs(npc, "string")) return Workspace.FindFirstChild(npc)?.FindFirstChild(HAND_NAME, true) as Attachment | undefined;
 	const id = model.GetAttribute(HOLDER_ATTR);
 	if (!typeIs(id, "number")) return undefined;
 	const thief = Players.GetPlayerByUserId(id);
@@ -100,6 +104,7 @@ function drawChain(model: Model): void {
 		return;
 	}
 	const a = start.WorldPosition;
+	rattle(start);
 	const b = hand.WorldPosition;
 	const sag = math.min(a.sub(b).Magnitude * SAG_PER_STUD, SAG_MAX);
 	// The control point: the curve's middle sits `sag` studs below the midpoint of a and b.
@@ -151,4 +156,32 @@ function update(): void {
 	}
 }
 
+/** Parts of carried generals made non-solid on this client, to be made solid again when the carry ends. */
+const softened = new Map<BasePart, Model>();
+
+/**
+ * The default camera zooms in when a solid part is between it and the player. The general walks right there (behind the thief),
+ * so the camera kept jumping in and out. Its parts are made non-solid on this client only, just before the camera moves, every
+ * frame because the Humanoid makes the body solid again. The server owns its physics, so its walking does not change.
+ */
+function clearCameraPath(): void {
+	for (const [part, model] of softened) {
+		if (part.IsDescendantOf(Workspace) && model.GetAttribute("StealState") === "carried") continue;
+		part.CanCollide = true;
+		softened.delete(part);
+	}
+	const folder = Workspace.FindFirstChild(CARRY_FOLDER);
+	if (folder === undefined) return;
+	for (const m of folder.GetChildren()) {
+		if (!m.IsA("Model") || m.GetAttribute("StealState") !== "carried") continue;
+		for (const part of m.GetDescendants()) {
+			// The root stays solid: it is invisible (the camera ignores it) and keeps the body on the floor.
+			if (!part.IsA("BasePart") || !part.CanCollide || part.Name === "HumanoidRootPart") continue;
+			part.CanCollide = false;
+			softened.set(part, m);
+		}
+	}
+}
+
+RunService.BindToRenderStep("EscortCameraPath", Enum.RenderPriority.Camera.Value - 1, clearCameraPath);
 RunService.PreRender.Connect(update);

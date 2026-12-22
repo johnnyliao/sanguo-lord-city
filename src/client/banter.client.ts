@@ -2,6 +2,7 @@
 import { BANTER_TAG, BANTER_TIME, lineAt, selfTestBanter, type Mood } from "shared/banter";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import { getCityRemotes } from "shared/cityNet";
+import { bubbles, startLabelPriority } from "./labelPriority";
 
 const Workspace = game.GetService("Workspace");
 const RunService = game.GetService("RunService");
@@ -14,10 +15,13 @@ const PAPER = Color3.fromRGB(255, 252, 240);
 const INK = Color3.fromRGB(12, 8, 6);
 const ANGRY = Color3.fromRGB(226, 58, 44);
 const CALM = Color3.fromRGB(96, 74, 52);
-const WIDTH = 290;
-const HEIGHT = 72;
-const TAIL = 13;
-const TEXT = 22;
+const WIDTH = 232;
+const HEIGHT = 58;
+const TAIL = 11;
+const TEXT = 17;
+const CHIP_W = 66;
+const CHIP_H = 21;
+const CHIP_TEXT = 15;
 /** 一行放得下幾個字。 */
 const LINE_CHARS = 12;
 const TICK = 0.1;
@@ -92,22 +96,22 @@ function build(): Speaker {
 	corner.CornerRadius = new UDim(0, 16);
 	corner.Parent = label;
 	const pad = new Instance("UIPadding");
-	pad.PaddingLeft = pad.PaddingRight = new UDim(0, 12);
+	pad.PaddingLeft = pad.PaddingRight = new UDim(0, 8);
 	pad.Parent = label;
 	const stroke = new Instance("UIStroke");
 	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
-	stroke.Thickness = 3;
+	stroke.Thickness = 2.5;
 	stroke.Parent = label;
-	// 名字牌壓在左上角框線上：武將擠在一起時也知道是誰在罵。
+	// 名字牌坐在左上角框線上，只壓進去一點點，不碰到兩行字：武將擠在一起時也知道是誰在罵。
 	const chip = new Instance("TextLabel");
 	chip.Name = "Speaker";
-	chip.AnchorPoint = new Vector2(0, 0.5);
+	chip.AnchorPoint = new Vector2(0, 0.8);
 	chip.Position = UDim2.fromOffset(12, 0);
-	chip.Size = UDim2.fromOffset(74, 24);
+	chip.Size = UDim2.fromOffset(CHIP_W, CHIP_H);
 	chip.BorderSizePixel = 0;
 	chip.Font = Enum.Font.GothamBold;
 	chip.TextColor3 = Color3.fromRGB(255, 255, 255);
-	chip.TextSize = 16;
+	chip.TextSize = CHIP_TEXT;
 	chip.ZIndex = 3;
 	chip.Parent = body;
 	const chipCorner = new Instance("UICorner");
@@ -117,13 +121,18 @@ function build(): Speaker {
 	return { gui, pin, body, label, chip, stroke, tail, pop, line: undefined, hitAt: undefined, side: false };
 }
 
-/** 頭上已有的名牌、徽章、掙脫格：頂端 studs、最低邊 studs（low），加上固定像素名牌的高度。 */
+/** 頭上的掙脫格、血條：頂端 studs、最低邊 studs（low），加上固定像素名牌的高度。說話時名牌會藏起來，泡泡直接坐在名牌的位置。 */
 function clearance(head: BasePart): { studs: number; pixels: number; low: number } {
 	let studs = head.Size.Y / 2 + 0.6;
 	let pixels = 0;
 	let low = math.huge;
 	for (const d of head.GetChildren()) {
-		if (!d.IsA("BillboardGui") || !d.Enabled) continue;
+		if (!d.IsA("BillboardGui") || !d.Enabled || d.Name === "BadgeTag") continue;
+		if (d.Name === "NameTag") {
+			// 只取名牌下緣：異變版名牌抬高是為了讓開角和光環，泡泡也要讓。
+			studs = math.max(studs, d.StudsOffset.Y - d.Size.Y.Scale / 2);
+			continue;
+		}
 		studs = math.max(studs, d.StudsOffset.Y + d.StudsOffsetWorldSpace.Y + d.Size.Y.Scale / 2 + 0.2);
 		if (d.Size.Y.Scale > 0) low = math.min(low, d.StudsOffset.Y + d.StudsOffsetWorldSpace.Y - d.Size.Y.Scale / 2);
 		// battleHud 會用 SizeOffset 把擠在一起的名牌往上疊。
@@ -156,9 +165,9 @@ function lineOf(model: Model, s: Speaker, head: BasePart, now: number): LuaTuple
 	return $tuple(lineAt(charId, mood, now - at, at), mood);
 }
 
-function place(s: Speaker, head: BasePart): void {
+function place(model: Model, s: Speaker, head: BasePart): void {
 	const view = Workspace.CurrentCamera?.ViewportSize;
-	const scale = view !== undefined && (view.Y < 440 || view.X < 800) ? 0.72 : 1;
+	const scale = view !== undefined && (view.Y < 440 || view.X < 800) ? 0.8 : 1;
 	const { studs, pixels, low } = clearance(head);
 	const w = WIDTH * scale + 20;
 	const h = (HEIGHT + TAIL) * scale + 20;
@@ -183,6 +192,15 @@ function place(s: Speaker, head: BasePart): void {
 		}
 	}
 	if (camera !== undefined) {
+		const [spot] = camera.WorldToViewportPoint(anchor);
+		const old = bubbles.get(model);
+		const box = old ?? { body: s.body, x: 0, y: 0, w: 0, h: 0, dist: 0 };
+		box.x = spot.X + offset.X * w;
+		box.y = spot.Y - offset.Y * h;
+		box.w = w / 2;
+		box.h = h / 2;
+		box.dist = head.Position.sub(camera.CFrame.Position).Magnitude;
+		if (!old) bubbles.set(model, box);
 		// 沿著視線移動，畫面上的位置不變，只是排到前面。
 		const toward = camera.CFrame.Position.sub(anchor);
 		if (toward.Magnitude > 1) anchor = anchor.add(toward.Unit.mul(math.min(toward.Magnitude * 0.6, PULL)));
@@ -193,8 +211,8 @@ function place(s: Speaker, head: BasePart): void {
 	s.gui.SizeOffset = offset;
 	s.body.Size = UDim2.fromOffset(WIDTH * scale, HEIGHT * scale);
 	s.label.TextSize = math.floor(TEXT * scale + 0.5);
-	s.chip.Size = UDim2.fromOffset(74 * scale, 24 * scale);
-	s.chip.TextSize = math.floor(16 * scale + 0.5);
+	s.chip.Size = UDim2.fromOffset(CHIP_W * scale, CHIP_H * scale);
+	s.chip.TextSize = math.floor(CHIP_TEXT * scale + 0.5);
 }
 
 /** 太長就在最靠中間的標點後斷成兩行，免得最後一行只剩一個字；沒有合適標點就從中間斷。 */
@@ -239,6 +257,7 @@ function drop(model: Model): void {
 	s?.gui.Destroy();
 	s?.pin.Destroy();
 	speakers.delete(model);
+	bubbles.delete(model);
 }
 
 function add(item: Instance): void {
@@ -264,11 +283,13 @@ if (RunService.IsStudio()) {
 	print(`[banter] self-test ${fails.size() === 0 ? "passed" : "FAILED: " + fails.join(", ")}`);
 }
 
+startLabelPriority();
+
 // 鏡頭每格都在動，位置也每格算；只有正在說話的泡泡需要。
 RunService.RenderStepped.Connect(() => {
 	for (const [model, s] of speakers) {
 		const head = model.FindFirstChild("Head");
-		if (s.gui.Enabled && head !== undefined && head.IsA("BasePart")) place(s, head);
+		if (s.gui.Enabled && head !== undefined && head.IsA("BasePart")) place(model, s, head);
 	}
 });
 
@@ -280,6 +301,7 @@ task.spawn(() => {
 			if (head === undefined || !head.IsA("BasePart") || Workspace.GetAttribute("LookPreviewActive") === true) {
 				s.gui.Enabled = false;
 				s.line = undefined;
+				bubbles.delete(model);
 				continue;
 			}
 			const [line, mood] = lineOf(model, s, head, now);
@@ -287,11 +309,12 @@ task.spawn(() => {
 				// 押送中不產金，大名牌卡只會擋住泡泡；掙脫格和異變徽章保留。
 				const tag = mood === "carried" ? head.FindFirstChild("NameTag") : undefined;
 				if (tag !== undefined && tag.IsA("BillboardGui")) tag.Enabled = false;
-				if (!s.gui.Enabled) place(s, head);
+				if (!s.gui.Enabled) place(model, s, head);
 				if (line !== s.line) show(s, model.GetAttribute("BanterChar"), line, mood);
 			}
 			s.line = line;
 			s.gui.Enabled = line !== undefined;
+			if (line === undefined) bubbles.delete(model);
 		}
 		task.wait(TICK);
 	}

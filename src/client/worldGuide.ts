@@ -163,7 +163,7 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 		} else if (step === "hunt" || step === "wild") {
 			heading = earned > 0 ? `入帳 +${earned} 金  ·  加碼挑戰` : "加碼挑戰";
 			goal = boss;
-			message = step === "hunt" ? "跟箭頭去挑戰野將，或直接回城。" : "打到「捕捉資格」滿格！沒看到武將就先回城。";
+			message = step === "hunt" ? "跟箭頭去挑戰野將，或直接回城。" : "打到出現「打倒就能捕捉」！沒看到武將就先回城。";
 			choice = "帶我回城";
 		} else if (step === "capture" && offer) {
 			heading = `捕捉機會  ·  剩 ${remaining} 秒`;

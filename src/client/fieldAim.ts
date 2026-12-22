@@ -84,7 +84,7 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 		const flat = new Vector3(delta.X, 0, delta.Z);
 		const dist = flat.Magnitude;
 		if (dist < 0.1 || dist > range || math.abs(delta.Y) > MELEE_HEIGHT) continue;
-		const owner = model.GetAttribute("TutorialOwner");
+		const owner = model.GetAttribute("TutorialOwner") ?? model.GetAttribute("RaidOwner");
 		if (owner !== undefined && owner !== player.UserId) continue;
 		const health = model.FindFirstChildOfClass("Humanoid");
 		if (!health || health.Health <= 0) continue;

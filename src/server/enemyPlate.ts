@@ -1,5 +1,5 @@
-// Server: the nameplate over a field enemy (黃巾賊, 黃巾精英賊, 野生武將), one builder for every kind. A dark rounded name plate
-// (outlined in the kind colour, with a 精英 / 野生 chip before the name) over a rounded HP bar. The bar follows Humanoid.HealthChanged:
+// Server: the nameplate over a field enemy (黃巾賊, 黃巾精英賊, 野生武將), one builder for every kind. An outlined name without a board
+// (with a 精英 / 野生 word in the kind colour before it) over a rounded HP bar. The bar follows Humanoid.HealthChanged:
 // a white lag bar trails the fill when the enemy takes damage. A normal bandit shows its bar only after it was hit.
 import type { EnemyKind } from "./enemies";
 
@@ -36,21 +36,21 @@ function stroke(parent: Instance, color: Color3, thickness: number): void {
 	s.Parent = parent;
 }
 
-function chip(parent: Instance, text: string, bg: Color3, fg: Color3): void {
+function chip(parent: Instance, text: string, tint: Color3): void {
 	const c = new Instance("TextLabel");
 	c.Name = "Chip";
 	c.Position = UDim2.fromOffset(5, 3);
 	c.Size = UDim2.fromOffset(34, 16);
-	c.BackgroundColor3 = bg;
+	c.BackgroundTransparency = 1;
 	c.BorderSizePixel = 0;
 	c.Text = text;
 	c.TextScaled = true;
 	c.Font = Enum.Font.GothamBold;
-	c.TextColor3 = fg;
+	c.TextColor3 = tint.Lerp(WHITE, 0.45);
 	c.Parent = parent;
-	corner(c, 4);
+	stroke(c, PLATE_BG, 2);
 	const size = new Instance("UITextSizeConstraint");
-	size.MaxTextSize = 12;
+	size.MaxTextSize = 13;
 	size.Parent = c;
 }
 
@@ -84,15 +84,13 @@ export function attachEnemyPlate(model: Model, name: string, kind: EnemyKind, fa
 	plate.Name = "Plate";
 	plate.Size = UDim2.fromOffset(PLATE_W, PLATE_H);
 	plate.BackgroundColor3 = PLATE_BG;
-	plate.BackgroundTransparency = 0.25;
+	plate.BackgroundTransparency = 1;
 	plate.BorderSizePixel = 0;
 	plate.Parent = gui;
-	corner(plate, 6);
-	stroke(plate, accent, 1.5);
 
 	const hasChip = kind !== "normal";
-	if (kind === "elite") chip(plate, "精英", GOLD, PLATE_BG);
-	if (kind === "general") chip(plate, "野生", accent, WHITE);
+	if (kind === "elite") chip(plate, "精英", GOLD);
+	if (kind === "general") chip(plate, "野生", accent);
 	const label = new Instance("TextLabel");
 	label.Name = "Name";
 	label.Position = UDim2.fromOffset(hasChip ? 42 : 4, 0);
@@ -103,7 +101,7 @@ export function attachEnemyPlate(model: Model, name: string, kind: EnemyKind, fa
 	label.Font = Enum.Font.GothamBold;
 	label.TextColor3 = WHITE;
 	label.TextStrokeColor3 = PLATE_BG;
-	label.TextStrokeTransparency = 0;
+	stroke(label, PLATE_BG, 2);
 	label.Parent = plate;
 	const nameSize = new Instance("UITextSizeConstraint");
 	nameSize.MaxTextSize = 15;

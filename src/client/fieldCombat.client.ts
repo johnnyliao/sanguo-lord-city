@@ -6,6 +6,7 @@ import { assistAttack, clearAim } from "./fieldAim";
 import { impact } from "./fieldImpact";
 import { armById } from "shared/armory";
 import { mountBattleHud, styleSkill } from "./battleHud";
+import { OUTLINE, TOY } from "./hudArt";
 // Field combat input + HUD. InputContext / InputAction (not ContextActionService): Attack = left mouse / J / gamepad R2 / touch button,
 // Ultimate = L / gamepad Y / touch button. Basics assist nearby enemies. Ultimates use facing. Visuals play locally at once, then the remote is fired;
 // the server validates and decides hits.
@@ -53,7 +54,7 @@ RunService.BindToRenderStep("FieldSpacing", Enum.RenderPriority.Input.Value + 5,
 		if (!other) continue;
 		const delta = other.Position.sub(root.Position);
 		if (math.abs(delta.Y) > MELEE_HEIGHT || delta.Magnitude > 10 + brake) continue;
-		const owner = model.GetAttribute("TutorialOwner");
+		const owner = model.GetAttribute("TutorialOwner") ?? model.GetAttribute("RaidOwner");
 		if (owner !== undefined && owner !== player.UserId) continue;
 		const flat = new Vector3(delta.X, 0, delta.Z);
 		const dist = flat.Magnitude;
@@ -215,6 +216,12 @@ if (game.GetService("UserInputService").TouchEnabled) {
 		if (gui.Enabled) task.defer(layout);
 	});
 	bindJump();
+} else {
+	const layout = () => {
+		if (gui.AbsoluteSize.X > 0) placeControls(gui, attackButton, ultButton);
+	};
+	gui.GetPropertyChangedSignal("AbsoluteSize").Connect(layout);
+	layout();
 }
 
 
@@ -253,25 +260,10 @@ function ringHalf(parent: GuiObject, right: boolean): UIGradient {
 	grad.Parent = stroke;
 	return grad;
 }
-const attackTrim = styleSkill(attackButton, false);
-attackTrim.Thickness = 3;
-attackButton.BackgroundColor3 = Color3.fromRGB(211, 65, 32);
-attackButton.BackgroundTransparency = 0.07;
-ultButton.BackgroundColor3 = Color3.fromRGB(47, 96, 194);
-for (const button of [attackButton, ultButton]) {
-	const inset = new Instance("Frame");
-	inset.Name = "InnerRim";
-	inset.BackgroundTransparency = 1;
-	inset.Size = new UDim2(1, -10, 1, -10);
-	inset.Position = UDim2.fromOffset(5, 5);
-	const round = new Instance("UICorner", inset);
-	round.CornerRadius = new UDim(0.5, 0);
-	const line = new Instance("UIStroke", inset);
-	line.Color = Color3.fromRGB(255, 232, 169);
-	line.Transparency = 0.49;
-	inset.Parent = button;
-}
-const readyTrim = styleSkill(ultButton, true);
+styleSkill(attackButton, "sword", "攻擊", TOY.red);
+const ult = styleSkill(ultButton, "flame", "必殺", TOY.violet);
+ult.label.TextSize = 17;
+const readyTrim = ult.edge;
 const ringRight = ringHalf(ultButton, true);
 const ringLeft = ringHalf(ultButton, false);
 const cdText = new Instance("TextLabel");
@@ -302,13 +294,14 @@ RunService.RenderStepped.Connect(() => {
 			const half = ultButton.FindFirstChild(name);
 			if (half?.IsA("Frame")) half.Visible = !wasReady;
 		}
-		ultButton.Text = wasReady ? "必殺" : "";
-		ultButton.BackgroundTransparency = wasReady ? 0.08 : 0.28;
-		readyTrim.Color = wasReady ? Color3.fromRGB(255, 221, 122) : Color3.fromRGB(72, 80, 100);
+		ult.label.Visible = wasReady;
+		ult.art.ImageTransparency = wasReady ? 0 : 0.6;
+		ultButton.BackgroundColor3 = wasReady ? TOY.violet : TOY.grey;
 		if (wasReady) {
 			if (ultReady > 0) cue("ready");
-			readyTrim.Thickness = 7;
-			game.GetService("TweenService").Create(readyTrim, new TweenInfo(0.55), { Thickness: 2 }).Play();
+			readyTrim.Color = Color3.fromRGB(255, 225, 61);
+			readyTrim.Thickness = 9;
+			game.GetService("TweenService").Create(readyTrim, new TweenInfo(0.55), { Thickness: 4, Color: OUTLINE }).Play();
 		}
 	}
 	// Hold the attack key: swing again as soon as the cooldown ends.

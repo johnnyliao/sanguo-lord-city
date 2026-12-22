@@ -1,4 +1,5 @@
 import { styleMenu } from "./battleHud";
+import { outlined, toy, TOY } from "./hudArt";
 
 const player = game.GetService("Players").LocalPlayer;
 const remote = game.GetService("ReplicatedStorage").WaitForChild("LordCityGM") as RemoteFunction;
@@ -25,10 +26,24 @@ function mount(): void {
 		b.Parent = parent;
 		return b;
 	}
-	// In the empty middle of the Roblox top bar, clear of every game control.
-	const open = button(gui, "GM 管理", 0, 0, 88, 44);
-	open.AnchorPoint = new Vector2(0.5, 0);
-	open.Position = new UDim2(0.5, 0, 0, -50);
+	// Small, in the right corner of the Roblox top bar, clear of every game control.
+	const open = new Instance("TextButton", gui);
+	open.Name = "Open";
+	open.Text = "";
+	open.BackgroundTransparency = 1;
+	open.Size = UDim2.fromOffset(48, 44);
+	open.AnchorPoint = new Vector2(1, 0);
+	open.Position = new UDim2(1, 0, 0, -50);
+	const face = new Instance("Frame", open);
+	face.AnchorPoint = new Vector2(0.5, 0.5);
+	face.Position = UDim2.fromScale(0.5, 0.5);
+	face.Size = UDim2.fromOffset(34, 24);
+	toy(face, TOY.grey, new UDim(0, 8), 2).Transparency = 0.75;
+	face.BackgroundTransparency = 0.75;
+	const word = outlined(face, "GM", 12, UDim2.fromScale(1, 0.9), UDim2.fromOffset(0, 0));
+	word.TextTransparency = 0.45;
+	const wordLine = word.FindFirstChildOfClass("UIStroke");
+	if (wordLine) wordLine.Transparency = 0.75;
 	const panel = new Instance("Frame");
 	panel.Name = "Panel";
 	panel.AnchorPoint = new Vector2(0.5, 0.5);

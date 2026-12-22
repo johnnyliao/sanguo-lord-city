@@ -6,8 +6,8 @@ import { play as cue } from "./sfx";
 import { getCityRemotes } from "shared/cityNet";
 import { PLOT_COUNT, plotGatePosition } from "shared/mapLayout";
 import { STEAL_PROMPT } from "shared/stealRules";
-import { ENTRY_HEIGHT, EDGE, REVENGE_Y } from "./hudLayout";
-import { styleMenu } from "./battleHud";
+import { hudIcon, outlined, toy, TOY } from "./hudArt";
+import { onHudMoved, reportBottom, REVENGE_HEIGHT, REVENGE_WIDTH, revengePlace } from "./hudLayout";
 import { notify } from "./notice";
 import { button, text } from "./ui";
 import "./escortPose";
@@ -23,7 +23,6 @@ const Workspace = game.GetService("Workspace");
 const CARRY_FOLDER = "StealGenerals";
 /** Pixels between the arrow and the screen edge when it points off screen. */
 const ARROW_MARGIN = 60;
-const PANEL_COLOR = Color3.fromRGB(26, 24, 32);
 const GOOD_COLOR = Color3.fromRGB(120, 230, 120);
 const INFO_COLOR = Color3.fromRGB(255, 214, 120);
 
@@ -89,8 +88,13 @@ function ownPlot(): number | undefined {
 /** Where the arrow points now: the own gate, or the root of the general (followed while it moves). */
 let orders: import("shared/cityNet").CityRoster["revenge"] = [];
 let orderIndex = 0;
-const reclaim = button(gui, "復仇", UDim2.fromOffset(100, ENTRY_HEIGHT), UDim2.fromOffset(EDGE, REVENGE_Y), Color3.fromHex("9a3d37"));
-styleMenu(reclaim);
+// Revenge: the red alarm comes from the notice line; what stays is this tiger tally with the time left.
+const reclaim = button(gui, "", UDim2.fromOffset(REVENGE_WIDTH, REVENGE_HEIGHT), UDim2.fromOffset(0, 0), TOY.red);
+reclaim.Name = "Revenge";
+reclaim.BackgroundTransparency = 1;
+hudIcon(reclaim, "tally", 46, UDim2.fromScale(0.5, 0), new Vector2(0.5, 0));
+const revengeWord = outlined(reclaim, "復仇", 14, new UDim2(1, 12, 0, 18), new UDim2(0, -6, 1, -18));
+revengeWord.ZIndex = 2;
 reclaim.Visible = false;
 remotes.Roster.OnClientEvent.Connect((r: import("shared/cityNet").CityRoster) => { orders = r.revenge ?? []; });
 function currentOrder() {
@@ -106,8 +110,20 @@ reclaim.Activated.Connect(() => {
 	const order = currentOrder();
 	if (order) remotes.Reclaim.FireServer(order.generalUid);
 });
-const nextOrder = button(gui, "換", UDim2.fromOffset(48, ENTRY_HEIGHT), UDim2.fromOffset(EDGE + 104, REVENGE_Y), PANEL_COLOR);
-styleMenu(nextOrder);
+const nextOrder = button(gui, "", UDim2.fromOffset(44, 44), UDim2.fromOffset(0, 0), TOY.blue);
+nextOrder.Name = "NextRevenge";
+toy(nextOrder, TOY.blue, new UDim(0, 14));
+outlined(nextOrder, "換", 17, new UDim2(1, 0, 1, -5), UDim2.fromOffset(0, 0));
+function placeRevenge(): void {
+	const { x, y } = revengePlace(gui.AbsoluteSize);
+	reclaim.Position = UDim2.fromOffset(x, y);
+	nextOrder.Position = UDim2.fromOffset(x - 52, y + 4);
+	reportBottom("revenge", reclaim.Visible ? y + REVENGE_HEIGHT : 0);
+}
+gui.GetPropertyChangedSignal("AbsoluteSize").Connect(placeRevenge);
+reclaim.GetPropertyChangedSignal("Visible").Connect(placeRevenge);
+onHudMoved(placeRevenge);
+placeRevenge();
 /** The button is short, so the notice line says who the target is, once per target. */
 let namedOrder = "";
 nextOrder.Visible = false;
@@ -151,7 +167,7 @@ function targetOf(): Vector3 | undefined {
 	if (track === "npc" || (player.GetAttribute("NpcPursuit") && track === "")) {
 		reclaim.Visible = revenge !== undefined;
 		nextOrder.Visible = false;
-		reclaim.Text = "復仇";
+		revengeWord.Text = "復仇";
 		const guard = Workspace.FindFirstChild(`NpcRaid${player.UserId}`);
 		return guard?.IsA("Model") ? guard.PrimaryPart?.Position : undefined;
 	}
@@ -161,7 +177,7 @@ function targetOf(): Vector3 | undefined {
 	if (order && reclaim.Visible) {
 		const thief = Players.GetPlayerByUserId(order.thiefId);
 		const left = math.max(0, math.ceil(order.at + 600 - Workspace.GetServerTimeNow()));
-		reclaim.Text = string.format("復仇 %d:%02d", math.floor(left / 60), left % 60);
+		revengeWord.Text = string.format("%d:%02d", math.floor(left / 60), left % 60);
 		if (namedOrder !== order.generalUid) {
 			namedOrder = order.generalUid;
 			notify("news", thief ? `復仇目標：${thief.DisplayName}` : "復仇目標不在線上，按「復仇」試試");

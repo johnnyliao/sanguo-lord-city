@@ -94,7 +94,7 @@ function validate(player: Player, aim: unknown, ready: Map<Player, number>): [Ba
  * Hit targets: living enemies (their positive ids) and the players the steal rules let this attacker hit (stealTargets:
  * the thief of an own general, or the owner of a general carried by the attacker). Strangers are never targets.
  */
-function targets(attacker: Player): { list: Target[]; byId: Map<number, Model>; steal: Map<number, StealHit> } {
+function targets(attacker: Player): { list: Target[]; byId: Map<number, Model>; steal: Map<number, StealHit>; guards: Map<number, Model> } {
 	const list: Target[] = [];
 	const byId = new Map<number, Model>();
 	for (const e of livingEnemies()) {
@@ -104,7 +104,19 @@ function targets(attacker: Player): { list: Target[]; byId: Map<number, Model>; 
 	}
 	const steal = stealTargets(attacker);
 	for (const t of steal.list) list.push(t);
-	return { list, byId, steal: steal.hits };
+	return { list, byId, steal: steal.hits, guards: steal.guards };
+}
+
+/** A hit decided by the steal rules. An NPC lord (guards) also gives the attacker the normal enemy hit feedback. */
+function stealHit(player: Player, t: ReturnType<typeof targets>, id: number, from: Vector3, look: Vector3, damage: number, weapon: LordWeapon, count: () => number, armId?: string): void {
+	const land = t.steal.get(id);
+	if (!land) return;
+	const guard = t.guards.get(id);
+	const hum = guard?.FindFirstChildOfClass("Humanoid");
+	const at = guard?.PrimaryPart?.Position;
+	const before = hum?.Health ?? 0;
+	land(from, look, damage);
+	if (guard && at && before > 0) remotes.Hit.FireClient(player, guard, math.min(before, damage), at, armId, weapon, count(), damage >= before);
 }
 
 function hit(player: Player, model: Model, damage: number, knock: number, from: Vector3, look: Vector3, weapon: LordWeapon, count: number, armId?: string): void {
@@ -174,7 +186,7 @@ remotes.Attack.OnServerEvent.Connect((player, aim, spearFocus: unknown) => {
 				count ??= advance(player, weapon);
 				hit(player, model, damage, def.knockback, point, facing, weapon, count, item?.id);
 			}
-			t.steal.get(id)?.(point, facing, def.knockback);
+			stealHit(player, t, id, point, facing, damage, weapon, () => (count ??= advance(player, weapon)), item?.id);
 		}
 	};
 	task.delay(weapon === "fan" ? LORD_FAN_SPAWN_TICK / TICK_RATE : weapon === "spear" ? SPEAR_CONTACT : 0.095, contact);
@@ -223,7 +235,7 @@ remotes.Ultimate.OnServerEvent.Connect((player, aim) => {
 			if (!pos || age < ultimateDelay(weapon, origin, dir, pos)) continue;
 			seen.add(id);
 			if (model) hit(player, model, split ? damage - first : damage, def.knockback, origin, dir, weapon, 0, item?.id);
-			else t.steal.get(id)?.(origin, dir, def.knockback);
+			else stealHit(player, t, id, origin, dir, damage, weapon, () => 0, item?.id);
 		}
 	};
 	if (weapon !== "spear") task.delay(ULT_OPENING, () => wave(true));
@@ -257,7 +269,7 @@ RunService.Heartbeat.Connect((dt) => {
 				s.count ??= advance(s.owner, "fan");
 				hit(s.owner, model, s.damage, def.knockback, s.pos, s.dir, "fan", s.count, s.armId);
 			}
-			t.steal.get(target.id)?.(s.pos, s.dir, def.knockback);
+			stealHit(s.owner, t, target.id, s.pos, s.dir, s.damage, "fan", () => (s.count ??= advance(s.owner, "fan")), s.armId);
 		}
 		s.pos = to;
 		s.travelled += step;

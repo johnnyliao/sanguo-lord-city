@@ -416,6 +416,7 @@ function buildPad(folder: Folder, pad: PadDef): void {
 
 	const tag = new Instance("BillboardGui");
 	tag.Name = "PadLabel";
+	CollectionService.AddTag(tag, "PlaceLabel");
 	tag.Size = UDim2.fromOffset(160, 36);
 	tag.StudsOffset = new Vector3(0, style.labelY, 0);
 	tag.MaxDistance = 155;

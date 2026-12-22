@@ -1,6 +1,7 @@
 import { play as cue } from "./sfx";
 import { QUICK_WIDTH, placeQuickSlots } from "./mobileControls";
 import { updateGuideTips } from "./guideTips";
+import { hudIcon, outlined, setIcon, toy, TOY, WHITE } from "./hudArt";
 import { menuEntry, updateRosterDot } from "./hudMenu";
 import { notify } from "./notice";
 import { itemIcon } from "./inventoryIcons";
@@ -61,7 +62,7 @@ bar.Position = new UDim2(0.5, 0, 1, -10);
 const barScale = new Instance("UIScale", bar);
 const bagEntry = menuEntry(1, "BagButton", "B");
 const bag = bagEntry.button;
-bagEntry.set("背包", "bag", rgb("5a3a22"));
+bagEntry.set("背包", "bag", TOY.purple);
 interface QuickSlot {
 	button: TextButton;
 	edge: UIStroke;
@@ -80,8 +81,26 @@ function quickSlot(parent: Instance, i: number, x: number, w: number, h: number)
 	key.ZIndex = amount.ZIndex = 3;
 	return { button: b, edge: b.FindFirstChildOfClass("UIStroke")!, count: amount, id: "?" };
 }
-const slots = new Array<QuickSlot>();
-for (let i = 0; i < QUICK_SLOTS; i++) slots.push(quickSlot(bar, i, i * 59, 54, 56));
+/** The bar on the main screen shows only the items the lord has; the editor row in the bag (rowSlots) keeps every slot. */
+interface HudSlot {
+	button: TextButton;
+	icon: ImageLabel;
+	count: TextLabel;
+	id: string;
+}
+const slots = new Array<HudSlot>();
+for (let i = 0; i < QUICK_SLOTS; i++) {
+	const b = button(bar, "Slot" + (i + 1), "", 0, 2, 54, 54, "FFF3D2");
+	toy(b, TOY.cream, new UDim(0, 16));
+	b.Visible = false;
+	const icon = hudIcon(b, "potion", 40, UDim2.fromScale(0.5, 0.46), new Vector2(0.5, 0.5));
+	const amount = outlined(b, "", 18, UDim2.fromOffset(60, 20), new UDim2(1, 6, 1, 5));
+	amount.AnchorPoint = new Vector2(1, 1);
+	amount.TextXAlignment = Enum.TextXAlignment.Right;
+	amount.ZIndex = 3;
+	if (!input.TouchEnabled) outlined(b, tostring(i + 1), 12, UDim2.fromOffset(14, 14), UDim2.fromOffset(2, 2)).ZIndex = 3;
+	slots.push({ button: b, icon, count: amount, id: "" });
+}
 const shade = button(gui, "Shade", "", 0, 0, 0, 0, "070C17");
 shade.Size = UDim2.fromScale(1, 1);
 shade.BackgroundTransparency = 0.32;
@@ -173,7 +192,12 @@ function updateSelection() {
 /** Redraws a slot only when its item changes; counts and cooldowns are refreshed by updateCounts. */
 function drawQuick() {
 	const quick = cleanQuick(inventory.quick);
-	for (const list of [slots, rowSlots]) {
+	slots.forEach((slot, i) => {
+		slot.id = quick[i];
+		const id = itemId(slot.id);
+		if (id) setIcon(slot.icon, id);
+	});
+	for (const list of [rowSlots]) {
 		list.forEach((slot, i) => {
 			if (slot.id === quick[i]) return;
 			slot.id = quick[i];
@@ -191,7 +215,21 @@ function drawQuick() {
 	}
 }
 function updateCounts() {
-	for (const list of [slots, rowSlots]) {
+	const shown = slots.filter((slot) => {
+		const id = itemId(slot.id);
+		// A slot whose last item was just used stays until its cooldown ends, so the bar does not jump under the thumb.
+		slot.button.Visible = id !== undefined && (itemCount(inventory, id) > 0 || secondsLeft(id) > 0);
+		return slot.button.Visible;
+	});
+	shown.forEach((slot, k) => {
+		const id = itemId(slot.id)!;
+		const wait = secondsLeft(id);
+		slot.count.Text = wait > 0 ? wait + "秒" : "×" + itemCount(inventory, id);
+		slot.count.TextColor3 = WHITE;
+		slot.icon.ImageTransparency = wait > 0 ? 0.6 : 0;
+		slot.button.Position = UDim2.fromOffset((QUICK_WIDTH - (shown.size() * 66 - 12)) / 2 + k * 66, 2);
+	});
+	for (const list of [rowSlots]) {
 		for (const slot of list) {
 			const id = itemId(slot.id);
 			const wait = id ? secondsLeft(id) : 0;
@@ -370,18 +408,17 @@ player.CharacterRemoving.Connect(() => show(false));
 bag.Activated.Connect(toggle);
 close.Activated.Connect(() => show(false));
 shade.Activated.Connect(() => show(false));
-function useSlot(i: number, tapped: boolean) {
+function useSlot(i: number) {
 	const id = slots[i].id;
 	if (itemId(id)) remote.FireServer("use", id);
-	else if (tapped) toggle();
 }
-slots.forEach((slot, i) => slot.button.Activated.Connect(() => useSlot(i, true)));
+slots.forEach((slot, i) => slot.button.Activated.Connect(() => useSlot(i)));
 const keys = [Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four, Enum.KeyCode.Five];
 input.InputBegan.Connect((key, processed) => {
 	if (processed || blocked()) return;
 	if (key.KeyCode === Enum.KeyCode.B) toggle();
 	const slot = keys.findIndex((k) => k === key.KeyCode);
-	if (slot >= 0 && !panel.Visible) useSlot(slot, false);
+	if (slot >= 0 && !panel.Visible) useSlot(slot);
 });
 remote.OnClientEvent.Connect((message: string, data: Partial<Record<ItemId, number>> | Vector3, sound?: string) => {
 	if (typeIs(data, "Vector3")) {

@@ -33,9 +33,8 @@ const TAG_SIZE = UDim2.fromScale(12, 3.6);
 const TAG_OFFSET_Y = 2.4;
 /** Extra studs the name tag and badge of a mutated (non-normal) general are lifted, so its halo, wings and horns (mutationLooks.ts) stay below them. */
 const MUTATION_TAG_LIFT = 4.4;
-const TAG_MAX_DISTANCE = 150;
-const TAG_BACKGROUND = Color3.fromRGB(18, 18, 24);
-const TAG_BACKGROUND_TRANSPARENCY = 0.2;
+const TAG_MAX_DISTANCE = 70;
+const TAG_OUTLINE = Color3.fromRGB(43, 20, 32);
 const INCOME_COLOR = Color3.fromRGB(255, 215, 90);
 const BOUND_TAG = "【本命】";
 /** Folder under a Plot model that holds the standing generals. */
@@ -80,11 +79,20 @@ function touchesCarried(p: Profile, uid: string, slot: number): boolean {
 	return full && !inCity && occupant !== undefined && isCarried(occupant.uid);
 }
 
-/** Name tag on the head: first line the general's name (with 本命 tag), second line the gold per minute. */
+function outlineText(label: TextLabel): void {
+	const line = new Instance("UIStroke");
+	line.Color = TAG_OUTLINE;
+	line.Thickness = 2.5;
+	line.LineJoinMode = Enum.LineJoinMode.Round;
+	line.Parent = label;
+}
+
+/** Name tag on the head, no board: first line the general's name (with 本命 tag), second line the gold per minute. */
 function buildNameTag(head: BasePart, general: OwnedGeneral, color: Color3): void {
 	const lift = general.mutationId === "normal" ? 0 : MUTATION_TAG_LIFT;
 	const tag = new Instance("BillboardGui");
 	tag.Name = "NameTag";
+	CollectionService.AddTag(tag, "NameLabel");
 	tag.Size = TAG_SIZE;
 	tag.StudsOffset = new Vector3(0, TAG_OFFSET_Y + lift, 0);
 	tag.MaxDistance = TAG_MAX_DISTANCE;
@@ -95,18 +103,9 @@ function buildNameTag(head: BasePart, general: OwnedGeneral, color: Color3): voi
 	const board = new Instance("Frame");
 	board.Name = "Board";
 	board.Size = new UDim2(1, 0, 1, 0);
-	board.BackgroundColor3 = TAG_BACKGROUND;
-	board.BackgroundTransparency = TAG_BACKGROUND_TRANSPARENCY;
+	board.BackgroundTransparency = 1;
 	board.BorderSizePixel = 0;
 	board.Parent = tag;
-	const corner = new Instance("UICorner");
-	corner.CornerRadius = new UDim(0, 6);
-	corner.Parent = board;
-	const stroke = new Instance("UIStroke");
-	stroke.Color = color;
-	stroke.Thickness = 2;
-	stroke.Parent = board;
-
 	const name = new Instance("TextLabel");
 	name.Name = "Name";
 	name.Size = new UDim2(1, -10, 0.58, 0);
@@ -115,8 +114,8 @@ function buildNameTag(head: BasePart, general: OwnedGeneral, color: Color3): voi
 	name.TextScaled = true;
 	name.Font = Enum.Font.GothamBold;
 	name.Text = general.bound ? BOUND_TAG + nameOf(general.charId) : nameOf(general.charId);
-	name.TextColor3 = Color3.fromRGB(255, 255, 255);
-	name.TextStrokeTransparency = 0;
+	name.TextColor3 = color.Lerp(Color3.fromRGB(255, 255, 255), 0.7);
+	outlineText(name);
 	name.Parent = board;
 
 	const income = new Instance("TextLabel");
@@ -126,9 +125,9 @@ function buildNameTag(head: BasePart, general: OwnedGeneral, color: Color3): voi
 	income.BackgroundTransparency = 1;
 	income.TextScaled = true;
 	income.Font = Enum.Font.GothamBold;
-	income.Text = `每分鐘 ${goldPerMin(general.mutationId)} 金`;
+	income.Text = `+${goldPerMin(general.mutationId)}/分`;
 	income.TextColor3 = INCOME_COLOR;
-	income.TextStrokeTransparency = 0;
+	outlineText(income);
 	income.Parent = board;
 }
 
@@ -154,7 +153,7 @@ function buildBadgeTag(head: BasePart, mutationId: string): void {
 	label.Font = Enum.Font.GothamBold;
 	label.Text = version.name;
 	label.TextColor3 = Color3.fromRGB(badge[0], badge[1], badge[2]);
-	label.TextStrokeTransparency = 0;
+	outlineText(label);
 	label.Parent = tag;
 }
 

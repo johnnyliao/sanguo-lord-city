@@ -10,9 +10,14 @@ const clips = {
 	xuchu: ["83986224991269", "76014857359773"],
 	zhaoyun: ["100367276490268", "89918665306088"],
 };
-const REACH = 6;
-const RADIUS = 12;
+const REACH = 7;
 const WARNING = 1.1;
+/** NPC lord by city tier (弱、中、強): health, escape speed, rest after a swing and after a ground slam, slam radius. */
+export const RAID_TIERS = [
+	{ hp: 80, speed: 8, rest: 1.2, slamRest: 7, radius: 12 },
+	{ hp: 180, speed: 9.5, rest: 0.95, slamRest: 5.5, radius: 13 },
+	{ hp: 320, speed: 11, rest: 0.7, slamRest: 4, radius: 14 },
+];
 
 function action(animator: Animator, id: string) {
 	const animation = new Instance("Animation");
@@ -25,7 +30,7 @@ function action(animator: Animator, id: string) {
 }
 
 // Parent the warning to the guard so recovery or retirement also cancels the effect.
-function warnZone(guard: Model, center: Vector3, ray: RaycastParams) {
+function warnZone(guard: Model, center: Vector3, ray: RaycastParams, radius: number) {
 	const floor = world.Raycast(center, Vector3.yAxis.mul(-10), ray);
 	const y = floor?.Position.Y ?? center.Y - 3;
 	const zone = new Instance("Part");
@@ -36,7 +41,7 @@ function warnZone(guard: Model, center: Vector3, ray: RaycastParams) {
 	zone.Material = Enum.Material.Neon;
 	zone.Color = Color3.fromRGB(255, 42, 34);
 	zone.Transparency = 0.68;
-	zone.Size = new Vector3(0.12, RADIUS * 2, RADIUS * 2);
+	zone.Size = new Vector3(0.12, radius * 2, radius * 2);
 	zone.CFrame = new CFrame(center.X, y + 0.1, center.Z).mul(CFrame.Angles(0, 0, math.pi / 2));
 	zone.Parent = guard;
 	const pulse = zone.Clone();
@@ -44,7 +49,7 @@ function warnZone(guard: Model, center: Vector3, ray: RaycastParams) {
 	pulse.Color = Color3.fromRGB(255, 133, 27);
 	pulse.Parent = zone;
 	tweens.Create(pulse, new TweenInfo(WARNING, Enum.EasingStyle.Linear), {
-		Size: new Vector3(0.16, RADIUS * 2, RADIUS * 2),
+		Size: new Vector3(0.16, radius * 2, radius * 2),
 	}).Play();
 	return zone;
 }
@@ -52,6 +57,7 @@ function warnZone(guard: Model, center: Vector3, ray: RaycastParams) {
 export type Stun = (uid: string, player: Player, root: BasePart, origin: Vector3, look: Vector3) => void;
 
 export function raidCombat(player: Player, uid: string, tier: number, guard: Model, id: keyof typeof clips, stun: Stun) {
+	const stats = RAID_TIERS[tier - 1];
 	const root = guard.PrimaryPart!;
 	const hum = guard.FindFirstChildOfClass("Humanoid")!;
 	const animator = hum.FindFirstChildOfClass("Animator")!;
@@ -94,7 +100,7 @@ export function raidCombat(player: Player, uid: string, tier: number, guard: Mod
 				tweens.Create(swing.zone, new TweenInfo(0.22), { Transparency: 1 }).Play();
 				game.GetService("Debris").AddItem(swing.zone, 0.23);
 			}
-			const target = targetAt(swing.center, swing.special ? RADIUS : REACH + 1);
+			const target = targetAt(swing.center, swing.special ? stats.radius : REACH + 1);
 			if (target !== swing.target) return false;
 			const diff = target.Position.sub(swing.center);
 			const flat = new Vector3(diff.X, 0, diff.Z);
@@ -107,7 +113,7 @@ export function raidCombat(player: Player, uid: string, tier: number, guard: Mod
 		const center = root.Position;
 		const close = targetAt(center, REACH);
 		const special = allowSkill && now >= skillReady && (!first || !close);
-		const target = close ?? (special ? targetAt(center, RADIUS) : undefined);
+		const target = close ?? (special ? targetAt(center, stats.radius) : undefined);
 		if (!target) return false;
 		first = false;
 		const delta = target.Position.sub(center);
@@ -117,10 +123,10 @@ export function raidCombat(player: Player, uid: string, tier: number, guard: Mod
 		hum.AutoRotate = false;
 		root.CFrame = CFrame.lookAt(center, center.add(facing));
 		const delay = special ? WARNING : 0.4;
-		cast = { special, target, center, facing, impact: now + delay, zone: special ? warnZone(guard, center, ray) : undefined };
-		ready = now + delay + (special ? 2.2 : 1.65) - tier * 0.2;
+		cast = { special, target, center, facing, impact: now + delay, zone: special ? warnZone(guard, center, ray, stats.radius) : undefined };
+		ready = now + delay + (special ? stats.rest + 0.5 : stats.rest);
 		if (special) {
-			skillReady = now + 10 - tier;
+			skillReady = now + delay + stats.slamRest;
 			remotes.StealAlert.FireClient(player, "bad", "太守要震地了！快跑出紅圈！", "-");
 			skill.Play(0.08, 1, skill.Length > 0 ? skill.Length * 0.72 / WARNING : 1.2);
 		} else basic.Play(0.05);

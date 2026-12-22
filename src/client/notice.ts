@@ -3,7 +3,7 @@
 //   reply   the answer to the player's own press: shown at once, never queued behind news.
 //   news    everything else: waits its turn, at most MAX_NEWS, repeats merged, stale ones dropped.
 import { noticePlace, onHudMoved, type NoticePlace } from "./hudLayout";
-import { text } from "./ui";
+import { OUTLINE, outlined, toy, TOY, WHITE, YELLOW } from "./hudArt";
 
 export type NoticeKind = "urgent" | "reply" | "news";
 interface Line {
@@ -21,8 +21,6 @@ const READ_SECONDS = 1.2;
 /** An answer that had to wait longer than this (behind an alarm) no longer makes sense. */
 const REPLY_FRESH = 3;
 
-const GOLD = Color3.fromRGB(255, 226, 158);
-const RED = Color3.fromRGB(255, 236, 224);
 const player = game.GetService("Players").LocalPlayer;
 const touch = game.GetService("UserInputService").TouchEnabled;
 const tweens = game.GetService("TweenService");
@@ -39,13 +37,12 @@ box.Name = "Notice";
 box.BorderSizePixel = 0;
 box.Visible = false;
 box.Parent = gui;
-new Instance("UICorner", box).CornerRadius = new UDim(0, 10);
-const edge = new Instance("UIStroke", box);
-edge.Thickness = 1.5;
-const label = text(box, "", new UDim2(1, -20, 1, -8), UDim2.fromOffset(10, 4));
+const edge = toy(box, TOY.red, new UDim(0, 16));
+// Only an alarm gets a red plate. Everything else is outlined words, so the city stays in view.
+const label = outlined(box, "", 18, new UDim2(1, -20, 1, -8), UDim2.fromOffset(10, 2));
 label.TextWrapped = true;
-label.TextStrokeTransparency = 0.55;
-new Instance("UITextSizeConstraint", label).MaxTextSize = 18;
+label.TextScaled = true;
+new Instance("UITextSizeConstraint", label).MaxTextSize = 19;
 
 let shown: Line | undefined;
 let shownAt = 0;
@@ -82,16 +79,16 @@ function show(line: Line): void {
 	shown = line;
 	shownAt = now;
 	const urgent = line.kind === "urgent";
-	box.BackgroundColor3 = urgent ? Color3.fromRGB(142, 36, 34) : Color3.fromRGB(19, 24, 38);
-	box.BackgroundTransparency = urgent ? 0.04 : 0.12;
-	edge.Color = urgent ? Color3.fromRGB(255, 176, 120) : Color3.fromRGB(196, 154, 84);
+	box.BackgroundTransparency = urgent ? 0 : 1;
+	edge.Enabled = urgent;
+	edge.Color = OUTLINE;
 	label.Text = line.message;
 	label.TextColor3 = line.color;
 	move();
 	box.Visible = true;
 	if (urgent) {
-		edge.Thickness = 5;
-		tweens.Create(edge, new TweenInfo(0.5, Enum.EasingStyle.Quad), { Thickness: 1.5 }).Play();
+		edge.Thickness = 7;
+		tweens.Create(edge, new TweenInfo(0.5, Enum.EasingStyle.Quad), { Thickness: 3 }).Play();
 	}
 }
 
@@ -112,7 +109,7 @@ function advance(): void {
 
 export function notify(kind: NoticeKind, message: string, color?: Color3): void {
 	if (message === "") return;
-	const line: Line = { kind, message, color: color ?? (kind === "urgent" ? RED : GOLD), at: os.clock() };
+	const line: Line = { kind, message, color: color ?? (kind === "urgent" ? WHITE : YELLOW), at: os.clock() };
 	if (kind === "urgent") {
 		// The same alarm again only keeps the line up; it does not flash every time.
 		if (shown?.kind === "urgent" && shown.message === message) shownAt = line.at;

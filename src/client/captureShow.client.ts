@@ -6,6 +6,7 @@ import { setBanter } from "shared/banter";
 import { buildLook, type LookHandle } from "./mutationLooks";
 import { play, soundTemplate } from "./sfx";
 import { bindArms, bind } from "./escortPose";
+import { outlined, toy, TOY, YELLOW } from "./hudArt";
 import { button, text } from "./ui";
 
 const player = game.GetService("Players").LocalPlayer;
@@ -138,7 +139,7 @@ function offer(b: CaptureOffer, failures: number, cooldown: number) {
 	const info = odds[b.rarity];
 	const name = RAW_CHARACTERS.find((d) => d.id === b.charId)?.name ?? b.charId;
 	const rate = failures + 1 >= info.guarantee ? 100 : info.percent;
-	const meter = info.guarantee > 1 ? ` · 保底 ${failures}/${info.guarantee}` : "";
+	const meter = info.guarantee > 1 ? `　保底 ${failures}/${info.guarantee}` : "";
 	const waist = rig.FindFirstChild("Waist", true) as Motor6D | AnimationConstraint | undefined;
 	const rest = waist?.Transform;
 	let seconds = -1;
@@ -150,13 +151,12 @@ function offer(b: CaptureOffer, failures: number, cooldown: number) {
 	marker.Parent = root;
 	const label = text(marker, "", UDim2.fromScale(1, 1), UDim2.fromScale(0, 0));
 	label.TextColor3 = gold;
-	const action = button(gui, "", UDim2.fromScale(0.36, 0.083), UDim2.fromScale(0.32, 0.69), Color3.fromRGB(18, 88, 85));
+	const action = button(gui, "", UDim2.fromOffset(188, 52), UDim2.fromScale(0.5, 0.7), TOY.green);
+	action.AnchorPoint = new Vector2(0.5, 0);
 	action.Visible = false;
-	const border = new Instance("UIStroke");
-	border.ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
-	border.Thickness = 2;
-	border.Color = gold;
-	border.Parent = action;
+	toy(action, TOY.green, new UDim(0, 18));
+	const words = outlined(action, "", 22, new UDim2(1, 0, 1, -6), UDim2.fromOffset(0, 0));
+	const small = outlined(action, "", 17, new UDim2(1, 120, 0, 20), new UDim2(0, -60, 0, -26), YELLOW);
 	const input = game.GetService("UserInputService");
 	const key = input.TouchEnabled ? "" : input.GamepadEnabled ? "X　" : "E　";
 	action.Activated.Connect(() => remote.FireServer(b.id));
@@ -168,6 +168,13 @@ function offer(b: CaptureOffer, failures: number, cooldown: number) {
 		const left = math.ceil(b.expires - world.GetServerTimeNow());
 		const near = (player.Character?.GetPivot().Position.sub(root.Position).Magnitude ?? 100) <= CAPTURE.range;
 		action.Visible = near && !player.GetAttribute("Capturing");
+		if (action.Visible) {
+			// Always clear of the item slots, which sit at different heights on phones and computers.
+			const items = gui.Parent?.FindFirstChild("InventoryGui")?.FindFirstChild("QuickSlots");
+			const height = gui.AbsoluteSize.Y;
+			const top = items?.IsA("GuiObject") ? items.AbsolutePosition.Y - gui.AbsolutePosition.Y : height;
+			action.Position = new UDim2(0.5, 0, 0, math.min(height * 0.7, top - action.AbsoluteSize.Y - 8));
+		}
 		marker.Enabled = !near;
 		if (left === seconds) return;
 		seconds = left;
@@ -180,7 +187,8 @@ function offer(b: CaptureOffer, failures: number, cooldown: number) {
 		}
 		label.Text = `${info.label}・${name}（虛弱）　${left} 秒`;
 
-		action.Text = b.rarity === "legendary" && cooldown > os.time() ? "傳說冷卻中" : `${key}捕捉${name}　${rate}%${meter}　${left} 秒`;
+		words.Text = b.rarity === "legendary" && cooldown > os.time() ? "傳說冷卻中" : `${key}捕捉　${rate}%`;
+		small.Text = `${name}　${left} 秒${meter}`;
 	});
 	prompt.Triggered.Connect(() => remote.FireServer(b.id));
 	waiting.set(b.id, { rig, prompt, cleanup: () => {

@@ -1,6 +1,7 @@
 import { play as cue } from "./sfx";
 import { openMerge, closeMerge } from "./mergeUi";
 import { SUPPORT } from "shared/companionRules";
+import { TOY } from "./hudArt";
 import { menuEntry, menuGui, mountRosterDot } from "./hudMenu";
 import { notify } from "./notice";
 // 武將庫 (lord city panel): the roster button (or the G key) opens it. Top: 4 slot cards where the generals stand.
@@ -506,7 +507,7 @@ resizeRoster();
 
 const roster0 = menuEntry(0, "RosterButton", "G");
 const menuButton = roster0.button;
-roster0.set("武將", "general", Color3.fromHex("6b2f2c"));
+roster0.set("武將", "general", TOY.blue);
 mountRosterDot(menuButton);
 menuButton.Activated.Connect(() => setOpen(!open));
 
@@ -532,9 +533,6 @@ function ownPlotModel(): Model | undefined {
 const gateEntry = menuEntry(2, "GateButton");
 const gateButton = gateEntry.button;
 gateButton.Visible = false;
-const GATE_OPEN_COLOR = Color3.fromHex("2f6b3c");
-const GATE_LOCKED_COLOR = Color3.fromHex("7a5a1c");
-const GATE_FORCED_COLOR = Color3.fromHex("4b505c");
 
 const askGui = new Instance("ScreenGui");
 askGui.Name = "GateAsk";
@@ -585,9 +583,9 @@ function refreshGateButton(): void {
 	const endsAt = typeIs(rawUntil, "number") ? rawUntil : 0;
 	const left = math.max(0, math.ceil(endsAt - Workspace.GetServerTimeNow()));
 	if (kind !== "locked") askGui.Enabled = false;
-	if (kind === "locked") gateEntry.set(`${left}秒`, "locked", GATE_LOCKED_COLOR);
-	else if (kind === "forcedOpen") gateEntry.set(`${left}秒`, "unlocked", GATE_FORCED_COLOR, true);
-	else gateEntry.set("鎖門", "unlocked", GATE_OPEN_COLOR);
+	if (kind === "locked") gateEntry.set(`${left}秒`, "gate", TOY.green);
+	else if (kind === "forcedOpen") gateEntry.set(`${left}秒`, "gateOpen", TOY.grey, true);
+	else gateEntry.set("鎖門", "gateOpen", TOY.orange);
 }
 
 task.spawn(() => {

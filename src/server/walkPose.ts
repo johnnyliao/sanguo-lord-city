@@ -1,5 +1,7 @@
 /** Walking clips: the stock R15 walk and idle (the server cannot read client/animIds.ts). Walk speed scales with 16 studs/s. */
 const WALK_ANIM = "rbxassetid://507777826";
+/** For bodies whose arms are free: the walk clip above throws a chibi general's arms out sideways (fine only under a chain). */
+export const RUN_ANIM = "rbxassetid://913376220";
 const IDLE_ANIM = "rbxassetid://507766388";
 const WALK_REF_SPEED = 16;
 const WALK_MIN_SPEED = 0.5;
@@ -16,14 +18,14 @@ export interface Pose {
  * Gives the general an Animator (unless its model has one) and starts the idle clip. The walk clip plays while the Humanoid
  * runs, at the speed it runs. The Animator is on the server, so every client sees the same clips.
  */
-export function startWalkPose(hum: Humanoid): Pose {
+export function startWalkPose(hum: Humanoid, clip = WALK_ANIM): Pose {
 	let animator = hum.FindFirstChildOfClass("Animator");
 	if (animator === undefined) {
 		animator = new Instance("Animator");
 		animator.Parent = hum;
 	}
 	const walkAnim = new Instance("Animation");
-	walkAnim.AnimationId = WALK_ANIM;
+	walkAnim.AnimationId = clip;
 	walkAnim.Parent = animator;
 	const idleAnim = new Instance("Animation");
 	idleAnim.AnimationId = IDLE_ANIM;

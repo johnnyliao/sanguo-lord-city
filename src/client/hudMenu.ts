@@ -1,16 +1,13 @@
-// The three entries under the lord bar (武將, 背包, 城門): a big icon over a short word, at least 48 high.
+// The three entries under the lord (武將, 背包, 城門), one under the other: a bright round button, its icon and a short word.
 // cityUi and inventory own what the buttons do; this file owns how they look, where they sit, and the red dot.
 import { MUTATIONS } from "shared/mutationRules";
 import { quote } from "shared/merge";
 import type { Profile } from "shared/profileTypes";
-import { EDGE, ENTRY_HEIGHT, ENTRY_Y, lordWidth } from "./hudLayout";
-import { itemIcon, type IconName } from "./inventoryIcons";
+import { hudIcon, OUTLINE, outlined, setIcon, toy, type HudIcon } from "./hudArt";
+import { entryRect } from "./hudLayout";
 
-const GAP = 6;
 const player = game.GetService("Players").LocalPlayer;
 const keyboard = !game.GetService("UserInputService").TouchEnabled;
-const IVORY = Color3.fromRGB(255, 242, 211);
-const BRASS = Color3.fromRGB(244, 194, 99);
 
 export const menuGui = new Instance("ScreenGui");
 menuGui.Name = "CityMenu";
@@ -20,16 +17,20 @@ menuGui.Parent = player.WaitForChild("PlayerGui");
 
 export interface MenuEntry {
 	button: TextButton;
-	set: (word: string, icon: IconName, color: Color3, dim?: boolean) => void;
+	set: (word: string, icon: HudIcon, color: Color3, dim?: boolean) => void;
 }
 
-const placed = new Map<number, TextButton>();
+const placed = new Map<number, { button: TextButton; icon: ImageLabel; word: TextLabel }>();
 function layout(): void {
-	const width = math.floor((lordWidth(menuGui.AbsoluteSize.X) - GAP * 2) / 3);
-	if (width < 1) return;
-	placed.forEach((b, i) => {
-		b.Position = UDim2.fromOffset(EDGE + i * (width + GAP), ENTRY_Y);
-		b.Size = UDim2.fromOffset(width, ENTRY_HEIGHT);
+	const size = menuGui.AbsoluteSize;
+	if (size.X < 1) return;
+	placed.forEach((entry, i) => {
+		const { x, y, side } = entryRect(size, i);
+		entry.button.Position = UDim2.fromOffset(x, y);
+		entry.button.Size = UDim2.fromOffset(side, side);
+		const art = math.floor(side * 0.76);
+		entry.icon.Size = UDim2.fromOffset(art, art);
+		entry.word.TextSize = side < 56 ? 15 : 17;
 	});
 }
 menuGui.GetPropertyChangedSignal("AbsoluteSize").Connect(layout);
@@ -38,59 +39,28 @@ export function menuEntry(slot: 0 | 1 | 2, name: string, key?: string): MenuEntr
 	const button = new Instance("TextButton");
 	button.Name = name;
 	button.Text = "";
-	button.BorderSizePixel = 0;
-	button.BackgroundTransparency = 0.04;
-	new Instance("UICorner", button).CornerRadius = new UDim(0, 10);
-	const edge = new Instance("UIStroke", button);
-	edge.ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
-	edge.Color = BRASS;
-	edge.Thickness = 1.5;
-	const shade = new Instance("UIGradient", button);
-	shade.Rotation = 90;
-	shade.Color = new ColorSequence(Color3.fromRGB(255, 255, 255), Color3.fromRGB(150, 150, 168));
-	const word = new Instance("TextLabel");
+	toy(button, OUTLINE, new UDim(0, 16));
+	// The icon rises a little over the top edge, the word sits on the bottom edge.
+	const icon = hudIcon(button, "bag", 40, new UDim2(0.5, 0, 0, -6), new Vector2(0.5, 0));
+	icon.ZIndex = 2;
+	const word = outlined(button, "", 16, new UDim2(1, 12, 0, 20), new UDim2(0, -6, 1, -19));
 	word.Name = "Word";
-	word.BackgroundTransparency = 1;
-	word.AnchorPoint = new Vector2(0, 1);
-	word.Position = new UDim2(0, 0, 1, -2);
-	word.Size = new UDim2(1, 0, 0, 16);
-	word.Font = Enum.Font.GothamBold;
-	word.TextSize = 15;
-	word.TextColor3 = IVORY;
-	word.TextStrokeTransparency = 0.35;
 	word.ZIndex = 3;
-	word.Parent = button;
 	if (keyboard && key !== undefined) {
-		const hint = word.Clone();
+		const hint = outlined(button, key, 12, UDim2.fromOffset(14, 14), UDim2.fromOffset(2, 3));
 		hint.Name = "Key";
-		hint.AnchorPoint = Vector2.zero;
-		hint.Position = UDim2.fromOffset(5, 2);
-		hint.Size = UDim2.fromOffset(14, 14);
-		hint.TextSize = 12;
-		hint.Text = key;
-		hint.TextColor3 = BRASS;
-		hint.Parent = button;
+		hint.ZIndex = 3;
 	}
 	button.Parent = menuGui;
-	placed.set(slot, button);
+	placed.set(slot, { button, icon, word });
 	layout();
-	const icons = new Map<IconName, ViewportFrame>();
 	return {
 		button,
-		set: (value, icon, color, dim = false) => {
+		set: (value, art, color, dim = false) => {
 			word.Text = value;
 			button.BackgroundColor3 = color;
-			if (!icons.has(icon)) {
-				const view = itemIcon(button, icon);
-				view.Size = UDim2.fromOffset(36, 36);
-				view.Position = new UDim2(0.5, 0, 0, 15);
-				view.ZIndex = 2;
-				icons.set(icon, view);
-			}
-			icons.forEach((view, id) => {
-				view.Visible = id === icon;
-				view.ImageTransparency = dim ? 0.45 : 0;
-			});
+			setIcon(icon, art);
+			icon.ImageTransparency = dim ? 0.45 : 0;
 			word.TextTransparency = dim ? 0.2 : 0;
 		},
 	};
@@ -107,7 +77,7 @@ export function mountRosterDot(button: TextButton): void {
 	dot = new Instance("Frame");
 	dot.Name = "NewDot";
 	dot.AnchorPoint = new Vector2(1, 0);
-	dot.Position = new UDim2(1, -3, 0, 3);
+	dot.Position = new UDim2(1, 4, 0, -4);
 	dot.Size = UDim2.fromOffset(14, 14);
 	dot.BackgroundColor3 = Color3.fromRGB(255, 58, 48);
 	dot.BorderSizePixel = 0;
@@ -115,8 +85,8 @@ export function mountRosterDot(button: TextButton): void {
 	dot.Visible = false;
 	new Instance("UICorner", dot).CornerRadius = new UDim(0.5, 0);
 	const ring = new Instance("UIStroke", dot);
-	ring.Color = Color3.fromRGB(255, 255, 255);
-	ring.Thickness = 1.5;
+	ring.Color = OUTLINE;
+	ring.Thickness = 2;
 	dot.Parent = button;
 	player.GetAttributeChangedSignal("RosterOpen").Connect(() => {
 		if (dot) dot.Visible = false;

@@ -19,10 +19,9 @@ const READY_TIMEOUT = 45;
 const READY_POLL = 0.2;
 /** Flag and sign colour of a plot whose lord has not picked a faction. */
 const NEUTRAL_COLOR = Color3.fromRGB(150, 150, 150);
-/** Sign colour of an empty plot. */
-const EMPTY_COLOR = Color3.fromRGB(70, 70, 70);
+const SIGN_OUTLINE = Color3.fromRGB(43, 20, 32);
 const EMPTY_TEXT = "空城地";
-const SIGN_SIZE = UDim2.fromOffset(236, 65);
+const SIGN_SIZE = UDim2.fromOffset(177, 49);
 /** Studs above the gate lintel. */
 const SIGN_OFFSET_Y = 10;
 const SIGN_TEXT_COLOR = Color3.fromRGB(255, 255, 255);
@@ -64,6 +63,8 @@ function anchorOf(plot: Model): BasePart | undefined {
 function buildSign(anchor: BasePart): BillboardGui {
 	const sign = new Instance("BillboardGui");
 	sign.Name = "PlotSign";
+	// The client fades it with distance and hides it under names and bubbles (labelPriority.ts).
+	sign.AddTag("PlaceLabel");
 	sign.Size = SIGN_SIZE;
 	sign.MaxDistance = 125;
 	sign.StudsOffset = new Vector3(0, SIGN_OFFSET_Y, 0);
@@ -74,15 +75,16 @@ function buildSign(anchor: BasePart): BillboardGui {
 	const board = new Instance("Frame");
 	board.Name = "Board";
 	board.Size = new UDim2(1, 0, 1, 0);
-	board.BorderSizePixel = 0;
+	board.BackgroundTransparency = 1;
 	board.Parent = sign;
-	const corner = new Instance("UICorner");
-	corner.CornerRadius = new UDim(0, 8);
-	corner.Parent = board;
-	const rim = new Instance("UIStroke");
-	rim.Thickness = 2;
-	rim.Color = Color3.fromRGB(239, 190, 111);
-	rim.Parent = board;
+	const outline = (label: TextLabel) => {
+		label.TextStrokeTransparency = 1;
+		const line = new Instance("UIStroke");
+		line.Color = SIGN_OUTLINE;
+		line.Thickness = 2;
+		line.LineJoinMode = Enum.LineJoinMode.Round;
+		line.Parent = label;
+	};
 
 	const text = new Instance("TextLabel");
 	text.Name = "Text";
@@ -92,7 +94,7 @@ function buildSign(anchor: BasePart): BillboardGui {
 	text.TextScaled = true;
 	text.Font = Enum.Font.GothamBold;
 	text.TextColor3 = SIGN_TEXT_COLOR;
-	text.TextStrokeTransparency = 0;
+	outline(text);
 	text.Parent = board;
 
 	const level = new Instance("TextLabel");
@@ -103,7 +105,7 @@ function buildSign(anchor: BasePart): BillboardGui {
 	level.TextScaled = true;
 	level.Font = Enum.Font.GothamBold;
 	level.TextColor3 = SIGN_TEXT_COLOR;
-	level.TextStrokeTransparency = 0;
+	outline(level);
 	level.Parent = board;
 	return sign;
 }
@@ -138,9 +140,10 @@ function paintPlot(index: number): void {
 	if (sign === undefined) sign = buildSign(anchor);
 	const board = sign.FindFirstChild("Board") as Frame;
 	const text = board.FindFirstChild("Text") as TextLabel;
-	board.BackgroundColor3 = lord === undefined ? EMPTY_COLOR : color.Lerp(Color3.fromRGB(27, 32, 47), 0.58);
 	text.Text = lord === undefined ? EMPTY_TEXT : `${lord.name} 之城`;
 	const level = board.FindFirstChild("Level") as TextLabel;
+	// No board any more: the small line carries the faction colour.
+	level.TextColor3 = color.Lerp(SIGN_TEXT_COLOR, 0.55);
 	level.Text = npc ? (npc.tier === 3 ? "世界事件 · 強城" : "可偷武將") : userId === undefined || lord === undefined ? "" : cityLevel(userId) === 2 ? "軍府 · 城等級 2" : "木柵軍營 · 城等級 1";
 }
 
