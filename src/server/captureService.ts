@@ -1,11 +1,12 @@
 import { getCityRemotes } from "shared/cityNet";
 import { CAPTURE, caught, type CaptureOffer } from "shared/captureRules";
-import { MUTATIONS, mutationDef, rarityOf, rollMutation } from "shared/mutationRules";
+import { STORM_SECONDS, MUTATIONS, mutationDef, rarityOf, rollMutation } from "shared/mutationRules";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import { standardSalvage } from "shared/city";
 import { canShop, getProfile, isHolding, saveProfile, updateProfile } from "./profile";
 import { pushRoster } from "./displayService";
 import { isStunned } from "./stealService";
+import { rewardDefeat } from "./fieldCombatService";
 import { generalModel } from "./generalModel";
 
 const Workspace = game.GetService("Workspace");
@@ -26,15 +27,32 @@ export function prepareCapture(charId: string) {
 	rig.Parent = rigs;
 }
 
+// The server starts a round by setting StartThunderstorm. Repeated triggers do not extend it.
+let stormEnd = 0;
+function startStorm() {
+	if (Workspace.GetAttribute("StartThunderstorm") !== true) return;
+	Workspace.SetAttribute("StartThunderstorm", undefined);
+	const now = Workspace.GetServerTimeNow();
+	if (now < stormEnd) return;
+	stormEnd = now + STORM_SECONDS;
+	Workspace.SetAttribute("ThunderstormUntil", stormEnd);
+	task.delay(STORM_SECONDS, () => {
+		if (Workspace.GetServerTimeNow() >= stormEnd) Workspace.SetAttribute("ThunderstormUntil", undefined);
+	});
+}
+Workspace.GetAttributeChangedSignal("StartThunderstorm").Connect(startStorm);
+startStorm();
+
 const battles = new Map<string, CaptureOffer>();
 export function offerCapture(players: Player[], charId: string, position: Vector3, id: string) {
 	if (players.isEmpty() || battles.has(id)) return;
 	const rarity = rarityOf(charId);
-	const battle = { id, charId, position, rarity, expires: Workspace.GetServerTimeNow() + CAPTURE.window };
+	const battle = { id, charId, position, rarity, storm: Workspace.GetServerTimeNow() < stormEnd, expires: Workspace.GetServerTimeNow() + CAPTURE.window };
 	const eligible = new Set<Player>();
 	offers.set(id, eligible);
 	battles.set(id, battle);
 	for (const player of players) {
+		rewardDefeat(player, "general");
 		const p = getProfile(player);
 		if (!p || !canShop(player)) continue;
 		eligible.add(player);
@@ -78,7 +96,7 @@ export function tryCapture(player: Player, id: string) {
 	shield.Parent = player.Character;
 	const fails = p.capturePity[rarity] ?? 0;
 	const success = caught(rarity, fails, math.random(1, 100));
-	const mutation = success ? rollRecruit() : "";
+	const mutation = success ? rollRecruit(b.storm === true) : "";
 	const uid = success ? HttpService.GenerateGUID(false) : "";
 	const name = RAW_CHARACTERS.find((d) => d.id === charId)?.name ?? charId;
 	const first = !p.discovered.includes(charId + ":" + mutation);
@@ -110,7 +128,7 @@ remotes.Capture.OnServerEvent.Connect((player, id) => {
 });
 
 /** The roll for one recruit: the Studio debug attribute when it is set (then cleared), else a server draw (1..10000). */
-function rollRecruit(): string {
+function rollRecruit(storm: boolean): string {
 	if (RunService.IsStudio()) {
 		const forced = Workspace.GetAttribute(DEBUG_FORCE_ATTR);
 		if (typeIs(forced, "string")) {
@@ -119,6 +137,6 @@ function rollRecruit(): string {
 			warn(`[mutation] ${DEBUG_FORCE_ATTR} ${forced} is not a version, ignored`);
 		}
 	}
-	return rollMutation(new Random().NextInteger(1, 10000));
+	return rollMutation(new Random().NextInteger(1, 10000), storm);
 }
 

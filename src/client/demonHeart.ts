@@ -1,6 +1,5 @@
 import type { Build, Rig } from "./mutationLooks";
 import { demonPulse } from "./demonPulse";
-import { eyeImages } from "./demonIris";
 
 const v = (x: number, y: number, z: number) => new Vector3(x, y, z);
 const rgb = (r: number, g: number, b: number) => Color3.fromRGB(r, g, b);
@@ -51,7 +50,7 @@ export function equipDemonHeart(b: Build, r: Rig, cuirass: CFrame, chest: Vector
 	gui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize;
 	gui.CanvasSize = new Vector2(384, 384);
 	gui.LightInfluence = 0;
-	gui.Brightness = 1.17;
+	gui.Brightness = 2.1;
 	gui.Parent = plane;
 
 	function layer(name: string, z: number): ImageLabel {
@@ -67,30 +66,16 @@ export function equipDemonHeart(b: Build, r: Rig, cuirass: CFrame, chest: Vector
 	}
 	const iris = layer("Iris", 1);
 	const pupil = layer("DragonPupil", 2);
-	const images = eyeImages();
-	if (images !== undefined) {
-		iris.ImageContent = images.iris;
-		pupil.ImageContent = images.pupil;
-	} else {
-		// Keep a readable eye even if the client has no EditableImage budget.
-		iris.BackgroundTransparency = 0;
-		iris.BackgroundColor3 = rgb(63, 13, 122);
-		const rounded = new Instance("UICorner");
-		rounded.CornerRadius = new UDim(0.5, 0);
-		rounded.Parent = iris;
-		iris.Image = "rbxassetid://81149831794444";
-		iris.ImageColor3 = rgb(215, 56, 255);
-		pupil.Image = "rbxassetid://94717367928553";
-		pupil.ImageColor3 = rgb(0, 0, 0);
-		pupil.Rotation = 90;
-	}
+	// Baked from drawIris and drawPupil. Keep the pupil independent for the heartbeat.
+	iris.Image = "rbxassetid://87523387500765";
+	pupil.Image = "rbxassetid://71640641381125";
 	const dim = rgb(69, 28, 119);
 	const hot = rgb(168, 76, 255);
 	b.anim.push((t) => {
 		const { beat, surge } = demonPulse(t);
 		const contraction = 1 - beat * 0.32;
-		pupil.Size = images !== undefined ? UDim2.fromScale(contraction, 1) : UDim2.fromScale(1, contraction);
-		gui.Brightness = 1.17 + beat * 0.55 + surge * 0.12;
+		pupil.Size = UDim2.fromScale(contraction, 1);
+		gui.Brightness = 2.1 + beat * 0.85 + surge * 0.3;
 		const glow = dim.Lerp(hot, math.min(1, surge * 0.64 + beat * 0.46));
 		for (const line of veins) line.Color = glow;
 	});

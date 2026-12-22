@@ -1,0 +1,145 @@
+{
+  "className": "Folder",
+  "children": [
+    {
+      "name": "LeftFoot",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://102408733407248",
+        "MetalnessMap": "rbxassetid://87877252661924",
+        "RoughnessMap": "rbxassetid://128081773601566",
+        "NormalMap": "rbxassetid://88112386703462"
+      }
+    },
+    {
+      "name": "LeftHand",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://85638015260747",
+        "MetalnessMap": "rbxassetid://134539753500604",
+        "RoughnessMap": "rbxassetid://81478119905295",
+        "NormalMap": "rbxassetid://123380077536219"
+      }
+    },
+    {
+      "name": "LeftLowerArm",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://127654410188994",
+        "MetalnessMap": "rbxassetid://119935821116741",
+        "RoughnessMap": "rbxassetid://86979676627272",
+        "NormalMap": "rbxassetid://127794933453765"
+      }
+    },
+    {
+      "name": "LeftLowerLeg",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://92796961432428",
+        "MetalnessMap": "rbxassetid://111465657031834",
+        "RoughnessMap": "rbxassetid://131408438454047",
+        "NormalMap": "rbxassetid://128441099424094"
+      }
+    },
+    {
+      "name": "LeftUpperArm",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://113719321433847",
+        "MetalnessMap": "rbxassetid://76257695483502",
+        "RoughnessMap": "rbxassetid://130787568366693",
+        "NormalMap": "rbxassetid://133359112152197"
+      }
+    },
+    {
+      "name": "LeftUpperLeg",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://76872028043587",
+        "MetalnessMap": "rbxassetid://74563221732249",
+        "RoughnessMap": "rbxassetid://108639937640865",
+        "NormalMap": "rbxassetid://139414720287584"
+      }
+    },
+    {
+      "name": "LowerTorso",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://115782921535353",
+        "MetalnessMap": "rbxassetid://96937903829985",
+        "RoughnessMap": "rbxassetid://108592338845714",
+        "NormalMap": "rbxassetid://119651877621085"
+      }
+    },
+    {
+      "name": "RightFoot",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://134009309741380",
+        "MetalnessMap": "rbxassetid://138834422584484",
+        "RoughnessMap": "rbxassetid://111089135464444",
+        "NormalMap": "rbxassetid://105468164352271"
+      }
+    },
+    {
+      "name": "RightHand",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://75963219041464",
+        "MetalnessMap": "rbxassetid://81266668444829",
+        "RoughnessMap": "rbxassetid://93072355955501",
+        "NormalMap": "rbxassetid://132340426335103"
+      }
+    },
+    {
+      "name": "RightLowerArm",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://97822577238689",
+        "MetalnessMap": "rbxassetid://130497457463849",
+        "RoughnessMap": "rbxassetid://132106604788944",
+        "NormalMap": "rbxassetid://73390195025582"
+      }
+    },
+    {
+      "name": "RightLowerLeg",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://96864454779019",
+        "MetalnessMap": "rbxassetid://81824209125141",
+        "RoughnessMap": "rbxassetid://73551738275445",
+        "NormalMap": "rbxassetid://105761382399149"
+      }
+    },
+    {
+      "name": "RightUpperArm",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://72243418982090",
+        "MetalnessMap": "rbxassetid://124524888138229",
+        "RoughnessMap": "rbxassetid://100632374602096",
+        "NormalMap": "rbxassetid://116415562906296"
+      }
+    },
+    {
+      "name": "RightUpperLeg",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://85926793674039",
+        "MetalnessMap": "rbxassetid://92002677994962",
+        "RoughnessMap": "rbxassetid://135443507804585",
+        "NormalMap": "rbxassetid://100934837462592"
+      }
+    },
+    {
+      "name": "UpperTorso",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://121642963399087",
+        "MetalnessMap": "rbxassetid://120499146810781",
+        "RoughnessMap": "rbxassetid://81147833550318",
+        "NormalMap": "rbxassetid://77014965616061"
+      }
+    }
+  ]
+}

@@ -5,7 +5,8 @@ import { getTutorialRemotes } from "shared/tutorialNet";
 import { BANDIT_GOLD, ELITE_GOLD } from "shared/city";
 import { EnemyDefeated } from "./enemies";
 import { pushRoster } from "./displayService";
-import { getProfile, updateProfile } from "./profile";
+import { rewardDefeat } from "./fieldCombatService";
+import { getProfile } from "./profile";
 
 const guide = getTutorialRemotes().Guide;
 const Workspace = game.GetService("Workspace");
@@ -69,9 +70,7 @@ EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
 	const normal = kind === "elite" ? ELITE_GOLD : BANDIT_GOLD;
 	const gold = killer.GetAttribute("CompanionChar") === "caocao" ? normal + math.floor(normal * 0.1 + math.random()) : normal;
 	if (getProfile(killer) === undefined) return;
-	updateProfile(killer, (p) => {
-		p.coins += gold;
-	});
+	rewardDefeat(killer, kind === "elite" ? "elite" : "normal", gold);
 	pushRoster(killer);
 	showGoldPopup(killer, model, gold);
 	guide.FireClient(killer, "gold", gold);

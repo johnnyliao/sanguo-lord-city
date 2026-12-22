@@ -1,0 +1,842 @@
+{
+  "caocao_LeftFoot": [
+    "rbxassetid://140472138521322",
+    "rbxassetid://116456981938701"
+  ],
+  "caocao_LeftHand": [
+    "rbxassetid://77985107798029",
+    "rbxassetid://89820162535710"
+  ],
+  "caocao_LeftLowerArm": [
+    "rbxassetid://126955377616917",
+    "rbxassetid://72392856756581"
+  ],
+  "caocao_LeftLowerLeg": [
+    "rbxassetid://86927550390985",
+    "rbxassetid://118162664481518"
+  ],
+  "caocao_LeftUpperArm": [
+    "rbxassetid://100415680416131",
+    "rbxassetid://133878569162573"
+  ],
+  "caocao_LeftUpperLeg": [
+    "rbxassetid://98484734399290",
+    "rbxassetid://84988698168498"
+  ],
+  "caocao_LowerTorso": [
+    "rbxassetid://122968662852961",
+    "rbxassetid://97789591975846"
+  ],
+  "caocao_RightFoot": [
+    "rbxassetid://81753468527107",
+    "rbxassetid://74351444173477"
+  ],
+  "caocao_RightHand": [
+    "rbxassetid://85648228558305",
+    "rbxassetid://74917285992022"
+  ],
+  "caocao_RightLowerArm": [
+    "rbxassetid://82635225865635",
+    "rbxassetid://126311552365782"
+  ],
+  "caocao_RightLowerLeg": [
+    "rbxassetid://86317619456657",
+    "rbxassetid://108097874093296"
+  ],
+  "caocao_RightUpperArm": [
+    "rbxassetid://90473009849584",
+    "rbxassetid://84446906323477"
+  ],
+  "caocao_RightUpperLeg": [
+    "rbxassetid://71857103131390",
+    "rbxassetid://122957263029503"
+  ],
+  "caocao_UpperTorso": [
+    "rbxassetid://74094660785106",
+    "rbxassetid://112499412852937"
+  ],
+  "daqiao_LeftFoot": [
+    "rbxassetid://105509974511453",
+    "rbxassetid://84835680803913"
+  ],
+  "daqiao_LeftHand": [
+    "rbxassetid://72491752186808",
+    "rbxassetid://112426914648961"
+  ],
+  "daqiao_LeftLowerArm": [
+    "rbxassetid://70433071399420",
+    "rbxassetid://138799751878864"
+  ],
+  "daqiao_LeftLowerLeg": [
+    "rbxassetid://100680562303715",
+    "rbxassetid://77843400743665"
+  ],
+  "daqiao_LeftUpperArm": [
+    "rbxassetid://135287016938676",
+    "rbxassetid://120138763610463"
+  ],
+  "daqiao_LeftUpperLeg": [
+    "rbxassetid://88450772064457",
+    "rbxassetid://98080818515773"
+  ],
+  "daqiao_LowerTorso": [
+    "rbxassetid://118428145633053",
+    "rbxassetid://95045280878178"
+  ],
+  "daqiao_RightFoot": [
+    "rbxassetid://117295571728870",
+    "rbxassetid://89575846992104"
+  ],
+  "daqiao_RightHand": [
+    "rbxassetid://80835001668642",
+    "rbxassetid://116588676242663"
+  ],
+  "daqiao_RightLowerArm": [
+    "rbxassetid://134716418419806",
+    "rbxassetid://123297813155552"
+  ],
+  "daqiao_RightLowerLeg": [
+    "rbxassetid://72348358010147",
+    "rbxassetid://88483947072757"
+  ],
+  "daqiao_RightUpperArm": [
+    "rbxassetid://139450921268590",
+    "rbxassetid://72815735356717"
+  ],
+  "daqiao_RightUpperLeg": [
+    "rbxassetid://97051557526979",
+    "rbxassetid://75879028530356"
+  ],
+  "daqiao_UpperTorso": [
+    "rbxassetid://120185699328002",
+    "rbxassetid://118334047795966"
+  ],
+  "guanyu_LeftFoot": [
+    "rbxassetid://112570919205072",
+    "rbxassetid://72867823693544"
+  ],
+  "guanyu_LeftHand": [
+    "rbxassetid://75696851004756",
+    "rbxassetid://114500691634557"
+  ],
+  "guanyu_LeftLowerArm": [
+    "rbxassetid://74977288619632",
+    "rbxassetid://130293271696780"
+  ],
+  "guanyu_LeftLowerLeg": [
+    "rbxassetid://100489628323905",
+    "rbxassetid://98194026078475"
+  ],
+  "guanyu_LeftUpperArm": [
+    "rbxassetid://120350380740967",
+    "rbxassetid://124456048996815"
+  ],
+  "guanyu_LeftUpperLeg": [
+    "rbxassetid://111431706284875",
+    "rbxassetid://83858055630406"
+  ],
+  "guanyu_LowerTorso": [
+    "rbxassetid://78687046950177",
+    "rbxassetid://112034994516798"
+  ],
+  "guanyu_RightFoot": [
+    "rbxassetid://115168244844759",
+    "rbxassetid://129344607647288"
+  ],
+  "guanyu_RightHand": [
+    "rbxassetid://108798018107255",
+    "rbxassetid://103573104340113"
+  ],
+  "guanyu_RightLowerArm": [
+    "rbxassetid://72514380342305",
+    "rbxassetid://105827623807394"
+  ],
+  "guanyu_RightLowerLeg": [
+    "rbxassetid://97704295504737",
+    "rbxassetid://76318038446574"
+  ],
+  "guanyu_RightUpperArm": [
+    "rbxassetid://104394183419164",
+    "rbxassetid://86614139392899"
+  ],
+  "guanyu_RightUpperLeg": [
+    "rbxassetid://101422330248167",
+    "rbxassetid://102199405757541"
+  ],
+  "guanyu_UpperTorso": [
+    "rbxassetid://98136738805311",
+    "rbxassetid://103262193224985"
+  ],
+  "machao_LeftFoot": [
+    "rbxassetid://115960081587785",
+    "rbxassetid://72937739025901"
+  ],
+  "machao_LeftHand": [
+    "rbxassetid://78426532568341",
+    "rbxassetid://86251142330453"
+  ],
+  "machao_LeftLowerArm": [
+    "rbxassetid://76797628375518",
+    "rbxassetid://90200813357915"
+  ],
+  "machao_LeftLowerLeg": [
+    "rbxassetid://107488307396409",
+    "rbxassetid://119350386283347"
+  ],
+  "machao_LeftUpperArm": [
+    "rbxassetid://126095759666099",
+    "rbxassetid://77705675804079"
+  ],
+  "machao_LeftUpperLeg": [
+    "rbxassetid://78580238485016",
+    "rbxassetid://136987565742474"
+  ],
+  "machao_LowerTorso": [
+    "rbxassetid://115904809446537",
+    "rbxassetid://122407902498427"
+  ],
+  "machao_RightFoot": [
+    "rbxassetid://86222219341950",
+    "rbxassetid://124013449523593"
+  ],
+  "machao_RightHand": [
+    "rbxassetid://122762814365670",
+    "rbxassetid://137049444799818"
+  ],
+  "machao_RightLowerArm": [
+    "rbxassetid://128698239436749",
+    "rbxassetid://99075664010339"
+  ],
+  "machao_RightLowerLeg": [
+    "rbxassetid://96842054461372",
+    "rbxassetid://76641231640702"
+  ],
+  "machao_RightUpperArm": [
+    "rbxassetid://130130329431136",
+    "rbxassetid://104134779514990"
+  ],
+  "machao_RightUpperLeg": [
+    "rbxassetid://111145185825296",
+    "rbxassetid://117542100245258"
+  ],
+  "machao_UpperTorso": [
+    "rbxassetid://137425851266925",
+    "rbxassetid://112997658024082"
+  ],
+  "simayi_LeftFoot": [
+    "rbxassetid://95198244451456",
+    "rbxassetid://83555580485910"
+  ],
+  "simayi_LeftHand": [
+    "rbxassetid://84474755675639",
+    "rbxassetid://75284108452215"
+  ],
+  "simayi_LeftLowerArm": [
+    "rbxassetid://86449739912013",
+    "rbxassetid://114890421573731"
+  ],
+  "simayi_LeftLowerLeg": [
+    "rbxassetid://106070349349963",
+    "rbxassetid://82182352205990"
+  ],
+  "simayi_LeftUpperArm": [
+    "rbxassetid://131033481918054",
+    "rbxassetid://89233034270308"
+  ],
+  "simayi_LeftUpperLeg": [
+    "rbxassetid://135807101956005",
+    "rbxassetid://130203970735610"
+  ],
+  "simayi_LowerTorso": [
+    "rbxassetid://132989684081102",
+    "rbxassetid://79699034982092"
+  ],
+  "simayi_RightFoot": [
+    "rbxassetid://134246596333537",
+    "rbxassetid://100975833021488"
+  ],
+  "simayi_RightHand": [
+    "rbxassetid://74252072340838",
+    "rbxassetid://113051415053718"
+  ],
+  "simayi_RightLowerArm": [
+    "rbxassetid://77777271370596",
+    "rbxassetid://77548009300943"
+  ],
+  "simayi_RightLowerLeg": [
+    "rbxassetid://124905545351048",
+    "rbxassetid://114671276005730"
+  ],
+  "simayi_RightUpperArm": [
+    "rbxassetid://78542911895581",
+    "rbxassetid://137006716428014"
+  ],
+  "simayi_RightUpperLeg": [
+    "rbxassetid://96323618013059",
+    "rbxassetid://85920568254008"
+  ],
+  "simayi_UpperTorso": [
+    "rbxassetid://91295187830500",
+    "rbxassetid://128614769279084"
+  ],
+  "sunce_LeftFoot": [
+    "rbxassetid://117037640419265",
+    "rbxassetid://90822634736141"
+  ],
+  "sunce_LeftHand": [
+    "rbxassetid://102728556344240",
+    "rbxassetid://112162707839439"
+  ],
+  "sunce_LeftLowerArm": [
+    "rbxassetid://108452434807506",
+    "rbxassetid://92977177327669"
+  ],
+  "sunce_LeftLowerLeg": [
+    "rbxassetid://101438339963146",
+    "rbxassetid://116735058550897"
+  ],
+  "sunce_LeftUpperArm": [
+    "rbxassetid://102132857866166",
+    "rbxassetid://100135546852055"
+  ],
+  "sunce_LeftUpperLeg": [
+    "rbxassetid://73539485895448",
+    "rbxassetid://78764082983609"
+  ],
+  "sunce_LowerTorso": [
+    "rbxassetid://91418794893920",
+    "rbxassetid://94653018383530"
+  ],
+  "sunce_RightFoot": [
+    "rbxassetid://81493182858781",
+    "rbxassetid://105523246425473"
+  ],
+  "sunce_RightHand": [
+    "rbxassetid://72507797963651",
+    "rbxassetid://95920933070073"
+  ],
+  "sunce_RightLowerArm": [
+    "rbxassetid://88768658866212",
+    "rbxassetid://127537089785434"
+  ],
+  "sunce_RightLowerLeg": [
+    "rbxassetid://105789083226953",
+    "rbxassetid://88872334356453"
+  ],
+  "sunce_RightUpperArm": [
+    "rbxassetid://92903615032679",
+    "rbxassetid://101509133772278"
+  ],
+  "sunce_RightUpperLeg": [
+    "rbxassetid://122434050671911",
+    "rbxassetid://122937644610939"
+  ],
+  "sunce_UpperTorso": [
+    "rbxassetid://83482308263526",
+    "rbxassetid://86259701491396"
+  ],
+  "sunquan_LeftFoot": [
+    "rbxassetid://126070982437000",
+    "rbxassetid://122759887134280"
+  ],
+  "sunquan_LeftHand": [
+    "rbxassetid://78774215917769",
+    "rbxassetid://91613942429511"
+  ],
+  "sunquan_LeftLowerArm": [
+    "rbxassetid://132901266608909",
+    "rbxassetid://122558851294027"
+  ],
+  "sunquan_LeftLowerLeg": [
+    "rbxassetid://123400022030729",
+    "rbxassetid://120876149283219"
+  ],
+  "sunquan_LeftUpperArm": [
+    "rbxassetid://76876943182344",
+    "rbxassetid://100916040100915"
+  ],
+  "sunquan_LeftUpperLeg": [
+    "rbxassetid://76197734936903",
+    "rbxassetid://91216110168887"
+  ],
+  "sunquan_LowerTorso": [
+    "rbxassetid://95152614431293",
+    "rbxassetid://96939013022179"
+  ],
+  "sunquan_RightFoot": [
+    "rbxassetid://71387162193542",
+    "rbxassetid://132470263450852"
+  ],
+  "sunquan_RightHand": [
+    "rbxassetid://104852839887127",
+    "rbxassetid://131603556088466"
+  ],
+  "sunquan_RightLowerArm": [
+    "rbxassetid://103096874395246",
+    "rbxassetid://122705117308713"
+  ],
+  "sunquan_RightLowerLeg": [
+    "rbxassetid://72086778160057",
+    "rbxassetid://132696688927373"
+  ],
+  "sunquan_RightUpperArm": [
+    "rbxassetid://99920135994510",
+    "rbxassetid://99251579238423"
+  ],
+  "sunquan_RightUpperLeg": [
+    "rbxassetid://122364174776071",
+    "rbxassetid://96291505747681"
+  ],
+  "sunquan_UpperTorso": [
+    "rbxassetid://112931270308377",
+    "rbxassetid://86294275165129"
+  ],
+  "xiaoqiao_LeftFoot": [
+    "rbxassetid://102466573052647",
+    "rbxassetid://103328795463429"
+  ],
+  "xiaoqiao_LeftHand": [
+    "rbxassetid://108983904685700",
+    "rbxassetid://72011700297860"
+  ],
+  "xiaoqiao_LeftLowerArm": [
+    "rbxassetid://116523678073507",
+    "rbxassetid://125363788835009"
+  ],
+  "xiaoqiao_LeftLowerLeg": [
+    "rbxassetid://96972114528729",
+    "rbxassetid://107970700211153"
+  ],
+  "xiaoqiao_LeftUpperArm": [
+    "rbxassetid://99444106696752",
+    "rbxassetid://81557993691572"
+  ],
+  "xiaoqiao_LeftUpperLeg": [
+    "rbxassetid://82105905817018",
+    "rbxassetid://117767210466110"
+  ],
+  "xiaoqiao_LowerTorso": [
+    "rbxassetid://78411337512475",
+    "rbxassetid://95085967546151"
+  ],
+  "xiaoqiao_RightFoot": [
+    "rbxassetid://92897665940104",
+    "rbxassetid://84685109310391"
+  ],
+  "xiaoqiao_RightHand": [
+    "rbxassetid://77798377859796",
+    "rbxassetid://128438778867073"
+  ],
+  "xiaoqiao_RightLowerArm": [
+    "rbxassetid://140358263632295",
+    "rbxassetid://116839504268499"
+  ],
+  "xiaoqiao_RightLowerLeg": [
+    "rbxassetid://136572662175426",
+    "rbxassetid://109222705944864"
+  ],
+  "xiaoqiao_RightUpperArm": [
+    "rbxassetid://118238410805613",
+    "rbxassetid://70579638510306"
+  ],
+  "xiaoqiao_RightUpperLeg": [
+    "rbxassetid://85320530884380",
+    "rbxassetid://98496145236347"
+  ],
+  "xiaoqiao_UpperTorso": [
+    "rbxassetid://75056531831927",
+    "rbxassetid://88970308832256"
+  ],
+  "xuchu_LeftFoot": [
+    "rbxassetid://112299668263345",
+    "rbxassetid://87176888857972"
+  ],
+  "xuchu_LeftHand": [
+    "rbxassetid://119678749487483",
+    "rbxassetid://99328029336163"
+  ],
+  "xuchu_LeftLowerArm": [
+    "rbxassetid://130001514400636",
+    "rbxassetid://107569689525308"
+  ],
+  "xuchu_LeftLowerLeg": [
+    "rbxassetid://98589212910935",
+    "rbxassetid://77408852119433"
+  ],
+  "xuchu_LeftUpperArm": [
+    "rbxassetid://132323315505759",
+    "rbxassetid://83033282537038"
+  ],
+  "xuchu_LeftUpperLeg": [
+    "rbxassetid://95681752761046",
+    "rbxassetid://131724448941890"
+  ],
+  "xuchu_LowerTorso": [
+    "rbxassetid://83148731859827",
+    "rbxassetid://94912673700329"
+  ],
+  "xuchu_RightFoot": [
+    "rbxassetid://119886658595891",
+    "rbxassetid://82667852600290"
+  ],
+  "xuchu_RightHand": [
+    "rbxassetid://83762618700005",
+    "rbxassetid://75600747087104"
+  ],
+  "xuchu_RightLowerArm": [
+    "rbxassetid://114872423268061",
+    "rbxassetid://139099354482761"
+  ],
+  "xuchu_RightLowerLeg": [
+    "rbxassetid://78415295695050",
+    "rbxassetid://79833172551442"
+  ],
+  "xuchu_RightUpperArm": [
+    "rbxassetid://140612243640539",
+    "rbxassetid://98876159000563"
+  ],
+  "xuchu_RightUpperLeg": [
+    "rbxassetid://122510192238909",
+    "rbxassetid://138371558826772"
+  ],
+  "xuchu_UpperTorso": [
+    "rbxassetid://104190752365240",
+    "rbxassetid://94397990960295"
+  ],
+  "zhangfei_LeftFoot": [
+    "rbxassetid://98440202021489",
+    "rbxassetid://119789349841505"
+  ],
+  "zhangfei_LeftHand": [
+    "rbxassetid://133320645799234",
+    "rbxassetid://90251486117356"
+  ],
+  "zhangfei_LeftLowerArm": [
+    "rbxassetid://99956455614306",
+    "rbxassetid://95690630212761"
+  ],
+  "zhangfei_LeftLowerLeg": [
+    "rbxassetid://74983377316453",
+    "rbxassetid://136543453303931"
+  ],
+  "zhangfei_LeftUpperArm": [
+    "rbxassetid://137457042373818",
+    "rbxassetid://109670218841665"
+  ],
+  "zhangfei_LeftUpperLeg": [
+    "rbxassetid://98374725272276",
+    "rbxassetid://117201818085031"
+  ],
+  "zhangfei_LowerTorso": [
+    "rbxassetid://136464848789744",
+    "rbxassetid://93224717099955"
+  ],
+  "zhangfei_RightFoot": [
+    "rbxassetid://91284662901248",
+    "rbxassetid://138402095333488"
+  ],
+  "zhangfei_RightHand": [
+    "rbxassetid://89671229529530",
+    "rbxassetid://80309583765837"
+  ],
+  "zhangfei_RightLowerArm": [
+    "rbxassetid://126051160852064",
+    "rbxassetid://119476141993271"
+  ],
+  "zhangfei_RightLowerLeg": [
+    "rbxassetid://90942902203079",
+    "rbxassetid://95050207052318"
+  ],
+  "zhangfei_RightUpperArm": [
+    "rbxassetid://137276556024961",
+    "rbxassetid://136453996937016"
+  ],
+  "zhangfei_RightUpperLeg": [
+    "rbxassetid://100598523023062",
+    "rbxassetid://96763736837427"
+  ],
+  "zhangfei_UpperTorso": [
+    "rbxassetid://82310207670700",
+    "rbxassetid://128496494406539"
+  ],
+  "zhangliao_LeftFoot": [
+    "rbxassetid://138052460787401",
+    "rbxassetid://87957438348828"
+  ],
+  "zhangliao_LeftHand": [
+    "rbxassetid://72959390833511",
+    "rbxassetid://134398592489695"
+  ],
+  "zhangliao_LeftLowerArm": [
+    "rbxassetid://88984378160503",
+    "rbxassetid://130974698111957"
+  ],
+  "zhangliao_LeftLowerLeg": [
+    "rbxassetid://101821203350022",
+    "rbxassetid://83841378806694"
+  ],
+  "zhangliao_LeftUpperArm": [
+    "rbxassetid://88204221204453",
+    "rbxassetid://71899052214092"
+  ],
+  "zhangliao_LeftUpperLeg": [
+    "rbxassetid://79759651260562",
+    "rbxassetid://118378788292441"
+  ],
+  "zhangliao_LowerTorso": [
+    "rbxassetid://76588333959387",
+    "rbxassetid://88565523194178"
+  ],
+  "zhangliao_RightFoot": [
+    "rbxassetid://131037702754423",
+    "rbxassetid://139087602844605"
+  ],
+  "zhangliao_RightHand": [
+    "rbxassetid://121573249720765",
+    "rbxassetid://119832416060205"
+  ],
+  "zhangliao_RightLowerArm": [
+    "rbxassetid://101880385788788",
+    "rbxassetid://110443159391374"
+  ],
+  "zhangliao_RightLowerLeg": [
+    "rbxassetid://125113692215324",
+    "rbxassetid://94027913732461"
+  ],
+  "zhangliao_RightUpperArm": [
+    "rbxassetid://70912647789029",
+    "rbxassetid://133031595910526"
+  ],
+  "zhangliao_RightUpperLeg": [
+    "rbxassetid://118574703565794",
+    "rbxassetid://112729058871616"
+  ],
+  "zhangliao_UpperTorso": [
+    "rbxassetid://110448172864332",
+    "rbxassetid://135516425189411"
+  ],
+  "zhaoyun_LeftFoot": [
+    "rbxassetid://111292143890955",
+    "rbxassetid://119785283026672"
+  ],
+  "zhaoyun_LeftHand": [
+    "rbxassetid://102918708644344",
+    "rbxassetid://72253327765655"
+  ],
+  "zhaoyun_LeftLowerArm": [
+    "rbxassetid://120232118402749",
+    "rbxassetid://74605607355352"
+  ],
+  "zhaoyun_LeftLowerLeg": [
+    "rbxassetid://77975301038284",
+    "rbxassetid://90697666255189"
+  ],
+  "zhaoyun_LeftUpperArm": [
+    "rbxassetid://78613629453457",
+    "rbxassetid://134510910582957"
+  ],
+  "zhaoyun_LeftUpperLeg": [
+    "rbxassetid://96408009524909",
+    "rbxassetid://97244149712094"
+  ],
+  "zhaoyun_LowerTorso": [
+    "rbxassetid://111170765942686",
+    "rbxassetid://81663837795416"
+  ],
+  "zhaoyun_RightFoot": [
+    "rbxassetid://122920993998515",
+    "rbxassetid://113504326929486"
+  ],
+  "zhaoyun_RightHand": [
+    "rbxassetid://138123786737064",
+    "rbxassetid://122450795086913"
+  ],
+  "zhaoyun_RightLowerArm": [
+    "rbxassetid://122720259336966",
+    "rbxassetid://74697861898329"
+  ],
+  "zhaoyun_RightLowerLeg": [
+    "rbxassetid://95856221674288",
+    "rbxassetid://125351800586522"
+  ],
+  "zhaoyun_RightUpperArm": [
+    "rbxassetid://90297802398081",
+    "rbxassetid://94190170978407"
+  ],
+  "zhaoyun_RightUpperLeg": [
+    "rbxassetid://135135472494354",
+    "rbxassetid://89798430292814"
+  ],
+  "zhaoyun_UpperTorso": [
+    "rbxassetid://94126836784420",
+    "rbxassetid://73234200384234"
+  ],
+  "zhenji_LeftFoot": [
+    "rbxassetid://99999565786799",
+    "rbxassetid://92968016382477"
+  ],
+  "zhenji_LeftHand": [
+    "rbxassetid://129161681051614",
+    "rbxassetid://110172966116859"
+  ],
+  "zhenji_LeftLowerArm": [
+    "rbxassetid://96846559993277",
+    "rbxassetid://121643492940465"
+  ],
+  "zhenji_LeftLowerLeg": [
+    "rbxassetid://120318556404461",
+    "rbxassetid://73416310170123"
+  ],
+  "zhenji_LeftUpperArm": [
+    "rbxassetid://116473881930252",
+    "rbxassetid://83579121905314"
+  ],
+  "zhenji_LeftUpperLeg": [
+    "rbxassetid://78214473315629",
+    "rbxassetid://139622887116654"
+  ],
+  "zhenji_LowerTorso": [
+    "rbxassetid://112294142578729",
+    "rbxassetid://134365271001051"
+  ],
+  "zhenji_RightFoot": [
+    "rbxassetid://103399703014297",
+    "rbxassetid://124192602652890"
+  ],
+  "zhenji_RightHand": [
+    "rbxassetid://112839357349639",
+    "rbxassetid://78351210655538"
+  ],
+  "zhenji_RightLowerArm": [
+    "rbxassetid://92107323023434",
+    "rbxassetid://138256205694215"
+  ],
+  "zhenji_RightLowerLeg": [
+    "rbxassetid://80451501386062",
+    "rbxassetid://97772509745947"
+  ],
+  "zhenji_RightUpperArm": [
+    "rbxassetid://88628900398786",
+    "rbxassetid://84261729756223"
+  ],
+  "zhenji_RightUpperLeg": [
+    "rbxassetid://115776118628140",
+    "rbxassetid://136606493745271"
+  ],
+  "zhenji_UpperTorso": [
+    "rbxassetid://92188803626888",
+    "rbxassetid://118735393173292"
+  ],
+  "zhouyu_LeftFoot": [
+    "rbxassetid://79769448302475",
+    "rbxassetid://126573545562963"
+  ],
+  "zhouyu_LeftHand": [
+    "rbxassetid://134533968601916",
+    "rbxassetid://114467303745537"
+  ],
+  "zhouyu_LeftLowerArm": [
+    "rbxassetid://111280086122498",
+    "rbxassetid://96478650413833"
+  ],
+  "zhouyu_LeftLowerLeg": [
+    "rbxassetid://109874481132141",
+    "rbxassetid://104280082415455"
+  ],
+  "zhouyu_LeftUpperArm": [
+    "rbxassetid://124078846937932",
+    "rbxassetid://86803016491995"
+  ],
+  "zhouyu_LeftUpperLeg": [
+    "rbxassetid://120935439938937",
+    "rbxassetid://130845092035117"
+  ],
+  "zhouyu_LowerTorso": [
+    "rbxassetid://99517827048934",
+    "rbxassetid://86704674669931"
+  ],
+  "zhouyu_RightFoot": [
+    "rbxassetid://93647629852045",
+    "rbxassetid://86864353903228"
+  ],
+  "zhouyu_RightHand": [
+    "rbxassetid://103709486572448",
+    "rbxassetid://140204930873901"
+  ],
+  "zhouyu_RightLowerArm": [
+    "rbxassetid://115358464947969",
+    "rbxassetid://89015164956556"
+  ],
+  "zhouyu_RightLowerLeg": [
+    "rbxassetid://113656337443809",
+    "rbxassetid://70716704978478"
+  ],
+  "zhouyu_RightUpperArm": [
+    "rbxassetid://137280123129063",
+    "rbxassetid://104550885064438"
+  ],
+  "zhouyu_RightUpperLeg": [
+    "rbxassetid://112488832417127",
+    "rbxassetid://76486904864703"
+  ],
+  "zhouyu_UpperTorso": [
+    "rbxassetid://94014502074234",
+    "rbxassetid://89632100798789"
+  ],
+  "zhugeliang_LeftFoot": [
+    "rbxassetid://111766313982267",
+    "rbxassetid://124807684366404"
+  ],
+  "zhugeliang_LeftHand": [
+    "rbxassetid://129040964487050",
+    "rbxassetid://76320140458022"
+  ],
+  "zhugeliang_LeftLowerArm": [
+    "rbxassetid://115894093509080",
+    "rbxassetid://120531458910493"
+  ],
+  "zhugeliang_LeftLowerLeg": [
+    "rbxassetid://71224942450879",
+    "rbxassetid://120157651635084"
+  ],
+  "zhugeliang_LeftUpperArm": [
+    "rbxassetid://93603849499937",
+    "rbxassetid://100110115801138"
+  ],
+  "zhugeliang_LeftUpperLeg": [
+    "rbxassetid://106953420362673",
+    "rbxassetid://70986932891794"
+  ],
+  "zhugeliang_LowerTorso": [
+    "rbxassetid://102652027252978",
+    "rbxassetid://82683430759495"
+  ],
+  "zhugeliang_RightFoot": [
+    "rbxassetid://102816682317912",
+    "rbxassetid://72664971962862"
+  ],
+  "zhugeliang_RightHand": [
+    "rbxassetid://108080991698764",
+    "rbxassetid://75137884782164"
+  ],
+  "zhugeliang_RightLowerArm": [
+    "rbxassetid://78358875047556",
+    "rbxassetid://134438408071534"
+  ],
+  "zhugeliang_RightLowerLeg": [
+    "rbxassetid://91152799944412",
+    "rbxassetid://135273550890987"
+  ],
+  "zhugeliang_RightUpperArm": [
+    "rbxassetid://77030209809826",
+    "rbxassetid://102359907654720"
+  ],
+  "zhugeliang_RightUpperLeg": [
+    "rbxassetid://75673269920234",
+    "rbxassetid://131954679751238"
+  ],
+  "zhugeliang_UpperTorso": [
+    "rbxassetid://127686712571107",
+    "rbxassetid://115313871782795"
+  ]
+}

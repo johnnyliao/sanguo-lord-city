@@ -25,6 +25,10 @@ interface State {
 	full: boolean;
 	tries: number;
 	conn: RBXScriptConnection;
+	weapon?: Instance;
+	rightGrip?: Instance;
+	leftGrip?: Instance;
+	reveal?: () => void;
 }
 
 const states = new Map<Model, State>();
@@ -43,7 +47,39 @@ function readQuality(): void {
 	lowQuality = ok && typeIs(level, "number") && level >= 1 && level <= 3;
 }
 
+const player = game.GetService("Players").LocalPlayer;
+const playerGui = player.WaitForChild("PlayerGui");
+
+// Suppress only the foreground model on this client. Preserve armour's hidden original limbs.
+function obscure(s: State) {
+	if (s.full) s.handle?.setFull(false);
+	s.full = false;
+	const undo: (() => void)[] = [];
+	function hide(item: Instance) {
+		if (item.IsA("BasePart")) {
+			const old = item.LocalTransparencyModifier;
+			item.LocalTransparencyModifier = 1;
+			undo.push(() => { if (item.Parent) item.LocalTransparencyModifier = old; });
+		} else if (item.IsA("Beam") || item.IsA("Trail") || item.IsA("ParticleEmitter") ||
+			item.IsA("Highlight") || item.IsA("BillboardGui") || item.IsA("Light") || item.IsA("SurfaceGui")) {
+			const old = item.Enabled;
+			item.Enabled = false;
+			if (item.IsA("ParticleEmitter")) item.Clear();
+			else if (item.IsA("Trail")) item.Clear();
+			undo.push(() => { if (item.Parent) item.Enabled = old; });
+		}
+	}
+	for (const item of s.model.GetDescendants()) hide(item);
+	const added = s.model.DescendantAdded.Connect(hide);
+	s.reveal = () => {
+		added.Disconnect();
+		for (const restore of undo) restore();
+		s.reveal = undefined;
+	};
+}
+
 function clear(s: State): void {
+	s.reveal?.();
 	s.handle?.destroy();
 	s.handle = undefined;
 	s.full = false;
@@ -52,7 +88,7 @@ function clear(s: State): void {
 function track(inst: Instance): void {
 	if (!inst.IsA("Model") || states.has(inst)) return;
 	const id = inst.GetAttribute("MutationId");
-	if (!typeIs(id, "string")) return;
+	const initial = typeIs(id, "string") ? id : "normal";
 	const conn = inst.GetAttributeChangedSignal("MutationId").Connect(() => {
 		const s = states.get(inst);
 		if (s === undefined) return;
@@ -61,7 +97,7 @@ function track(inst: Instance): void {
 		s.id = typeIs(nid, "string") ? nid : "normal";
 		s.tries = 0;
 	});
-	states.set(inst, { model: inst, id, full: false, tries: 0, conn });
+	states.set(inst, { model: inst, id: initial, full: false, tries: 0, conn });
 }
 
 function untrack(inst: Instance): void {
@@ -92,6 +128,13 @@ RunService.Heartbeat.Connect((dt) => {
 			}
 			if (cam === undefined) continue;
 			const d = cam.CFrame.Position.sub(model.GetPivot().Position).Magnitude;
+			const weapon = model.FindFirstChild("Weapon");
+			const right = weapon?.FindFirstChild("RightGrip", true);
+			const left = weapon?.FindFirstChild("LeftGrip", true);
+			if (s.handle && (weapon !== s.weapon || right !== s.rightGrip || left !== s.leftGrip)) clear(s);
+			s.weapon = weapon;
+			s.rightGrip = right;
+			s.leftGrip = left;
 			const built = s.handle !== undefined;
 			if (d > FAR) {
 				if (built) clear(s);
@@ -102,12 +145,13 @@ RunService.Heartbeat.Connect((dt) => {
 				clear(s);
 				continue;
 			}
-			if (!built && d < FAR_IN) {
+			if (!built && d < FAR_IN && s.id !== "normal") {
 				s.tries++;
 				s.handle = buildLook(s.id, model);
 				if (s.handle === undefined && s.tries === WARN_TRIES) warn(`[mutationFx] ${model.Name}: body parts missing, no look for ${s.id}`);
 			}
 			if (s.handle === undefined) continue;
+			if (s.reveal) continue;
 			const want = lowQuality ? false : s.full ? d <= NEAR_OUT : d <= NEAR;
 			if (want !== s.full) {
 				s.full = want;
@@ -116,4 +160,25 @@ RunService.Heartbeat.Connect((dt) => {
 		}
 	}
 	for (const [, s] of states) if (s.handle !== undefined && s.full) s.handle.step(t);
+});
+
+RunService.BindToRenderStep("MutationForeground", Enum.RenderPriority.Camera.Value + 2, () => {
+	const cam = game.Workspace.CurrentCamera;
+	if (!cam) return;
+	const capture = playerGui.FindFirstChild("CaptureShow")?.GetAttribute("Playing") === true;
+	const lord = player.Character?.PrimaryPart;
+	const depth = lord ? -cam.CFrame.PointToObjectSpace(lord.Position).Z : 0;
+	for (const [model, s] of states) {
+		if (!s.handle) continue;
+		const buddy = model.Name.sub(1, 10) === "Companion_";
+		if (!buddy && !capture && !s.reveal) continue;
+		const torso = model.FindFirstChild("UpperTorso");
+		const pos = torso?.IsA("BasePart") ? cam.CFrame.PointToObjectSpace(torso.Position) : undefined;
+		const pad = s.reveal ? 0.8 : 0;
+		const blocked = pos && (capture ? pos.Magnitude < 16 :
+			buddy && pos.Z < 2 && -pos.Z < math.min(7 + pad, depth - 0.4 + pad) &&
+			math.abs(pos.X) < 2.6 + pad && math.abs(pos.Y) < 4 + pad);
+		if (blocked && !s.reveal) obscure(s);
+		else if (!blocked) s.reveal?.();
+	}
 });

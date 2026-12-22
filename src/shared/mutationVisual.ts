@@ -6,12 +6,13 @@ const tiers = new Map<string, [number, number]>([
 	["demon", [1.60, 6]],
 ]);
 
-export function scaleDisplay(model: Model, id: string): void {
+export function scaleDisplay(model: Model, id: string, animated = false): void {
 	const scale = tiers.get(id)?.[0];
 	if (scale === undefined) return;
 	// Automatic avatar sizing reapplies the factor to welded accessories on spawn.
 	const humanoid = model.FindFirstChildOfClass("Humanoid");
-	if (humanoid) humanoid.AutomaticScalingEnabled = false;
+	// Animated R15 rigs need automatic scaling for shoulder and hip retargeting.
+	if (humanoid && !animated) humanoid.AutomaticScalingEnabled = false;
 	model.ScaleTo(scale);
 }
 

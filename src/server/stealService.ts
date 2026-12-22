@@ -10,6 +10,7 @@ import { beginRaid, raidTarget, stopRaid } from "./npcRaid";
 // lost) clears the chain, the walk clips, the struggle bar, the thief's speed and jump and the owner's stun. Until delivery the saves are not
 // changed: the general stays in the owner's slot, frozen (profile.ts isCarried: no income). The thief's delivery point (inside
 // their own gate) hands it over: the owner's save loses the general, the thief's save gains it.
+import { generalModel } from "./generalModel";
 import { recordDeparture, TheftObservation } from "./retention";
 import { getCityRemotes } from "shared/cityNet";
 import { CARRY_SPEED_MULT, MAX_GENERALS, OWNER_STUN_SECONDS, STRUGGLE_HITS } from "shared/city";
@@ -19,9 +20,9 @@ import { PLOT_DEPTH, PLOT_WIDTH, plotCFrame } from "shared/mapLayout";
 import { canSteal, selfTestSteal, STEAL_PROMPT, struggleAfterHit, type StealStatus } from "shared/stealRules";
 import { getPlotOf } from "./plotService";
 import { ESCORT_GROUP } from "./collisionGroups";
-import { addIn, claimOut, receivedGeneral, type TransferInfo } from "shared/transferRules";
-import { saveProfile, currentPlaySeconds, freezeCarried, getProfile, isHolding, onBeforeRelease, releaseCarried, settleIncome, updateProfile } from "./profile";
-import { clearKept, update, writeDropPending, writeHold } from "./transferLedger";
+import { addIn, claimOut, accountTransfers, canDeliver, type TransferInfo } from "shared/transferRules";
+import { isCarried, canShop, suspendProfile, saveProfile, currentPlaySeconds, freezeCarried, getProfile, isHolding, onBeforeRelease, releaseCarried, settleIncome, updateProfile } from "./profile";
+import { update, writeDropPending, writeHold } from "./transferLedger";
 import { pushRoster, refreshCity } from "./displayService";
 
 const Players = game.GetService("Players");
@@ -46,6 +47,8 @@ const STEAL_TICK = 0.25;
 const ESCORT_DISTANCE = 5;
 /** Seconds after the owner leaves that a carried general can still be delivered (the owner's hold on their save). */
 const HOLD_SECONDS = 60;
+// Shorter than both the 120s pending receipt grace period and the 180s profile lease.
+const DELIVERY_TIMEOUT = 90;
 /** Farther than this from the thief, the escorted general is put behind the thief at once (last resort: it normally walks). */
 const ESCORT_MAX_GAP = 20;
 /** Studs the general's root sits above the ground when there is no humanoid to measure its height from. */
@@ -115,6 +118,8 @@ interface Carry {
 	tid: string;
 	/** The general's mutation, kept for the thief's copy. */
 	mutationId: string;
+	value?: number;
+	reclaim?: boolean;
 	/** A delivery is in progress (it yields while the ledgers are written): nothing else may change or end the carry. */
 	delivering: boolean;
 	/** The owner left: the unix second their hold runs out. undefined while the owner is here (or the hold is not on record). */
@@ -570,9 +575,13 @@ function ownerVersion(c: Carry): string {
  */
 function deliver(c: Carry, thief: Player, plot: number): boolean {
 	if (c.delivering) return false;
-	if (getProfile(thief) === undefined) return false;
+	if (!canShop(thief)) return false;
 	const thiefProfile = getProfile(thief);
 	if (thiefProfile === undefined) return false;
+	if (!canDeliver(thiefProfile, c.charId, c.mutationId, os.time(), c.reclaim)) {
+		giveBack(c, "info", "武將已回城", "今天已偷到三位同名同階武將");
+		return true;
+	}
 	if (thiefProfile.generals.size() >= MAX_GENERALS) {
 		if (!c.fullWarned) {
 			c.fullWarned = true;
@@ -587,8 +596,11 @@ function deliver(c: Carry, thief: Player, plot: number): boolean {
 		if (slot < 0) return false;
 		// No persistent donor. Consume the reserved instance once, in the same turn as crediting it.
 		const now = os.time();
+		const info = { charId: c.charId, mutationId: c.mutationId, from: npc.id, to: thief.UserId };
 		updateProfile(thief, p => {
-			p.generals = [...p.generals, receivedGeneral(c.uid, c.charId, c.mutationId, npc.id, now)];
+			accountTransfers(p, { [c.uid]: { ...info, at: now, dir: "in", stage: "done", tid: c.tid } }, now);
+			// No external ledger can replay a transient NPC receipt.
+			delete p.receipts[c.tid];
 		});
 		const received = thiefProfile.generals.find(g => g.uid === c.uid);
 		if (!received) return false;
@@ -607,7 +619,8 @@ function deliver(c: Carry, thief: Player, plot: number): boolean {
 		return true;
 	}
 	// The owner is gone: only a hold on their save (written when they left) keeps the general theirs until the delivery.
-	if (c.owner.Parent !== Players && c.holdUntil === undefined) return false;
+	const offline = c.holdUntil !== undefined;
+	if (!offline && (c.owner.Parent !== Players || !canShop(c.owner))) return false;
 	const ownerProfile = getProfile(c.owner);
 	if (ownerProfile !== undefined && !ownerProfile.generals.some((g) => g.uid === c.uid)) {
 		warn(`[steal] ${c.uid} is not in ${c.owner.Name}'s save, carry dropped`);
@@ -616,14 +629,24 @@ function deliver(c: Carry, thief: Player, plot: number): boolean {
 	}
 	// Set before the first yield: no second delivery and no struggle or give-back while the ledgers are written.
 	c.delivering = true;
+	// Persist merge costs and any previous transfer before replacing either ledger entry.
+	const started = os.time();
+	if ((!offline && !saveProfile(c.owner)) || !saveProfile(thief) || os.time() - started >= DELIVERY_TIMEOUT) {
+		c.delivering = false;
+		return false;
+	}
 	const uid = c.uid;
 	const charId = c.charId;
 	const now = os.time();
 	c.mutationId = ownerVersion(c);
-	const info: TransferInfo = { charId, from: c.owner.UserId, to: thief.UserId, mutationId: c.mutationId };
+	const info: TransferInfo = { charId, from: c.owner.UserId, to: thief.UserId, mutationId: c.mutationId, value: c.value, reclaim: c.reclaim };
 
 	let refused = false;
 	const receipt = update(thief.UserId, (l) => {
+		if (os.time() - started >= DELIVERY_TIMEOUT) {
+			refused = true;
+			return undefined;
+		}
 		const r = addIn(l, uid, c.tid, "pending", now, info);
 		refused = !r.ok;
 		return r.ok ? r.ledger : undefined;
@@ -640,13 +663,19 @@ function deliver(c: Carry, thief: Player, plot: number): boolean {
 
 	let won = false;
 	const claim = update(c.owner.UserId, (l) => {
-		const r = claimOut(l, uid, c.tid, now, info);
+		const at = os.time();
+		if (at - started >= DELIVERY_TIMEOUT && !(l[uid]?.dir === "out" && l[uid].tid === c.tid)) error("transfer timed out");
+		const r = claimOut(l, uid, c.tid, at, info, offline);
 		won = r.ok;
 		return r.ok ? r.ledger : undefined;
 	});
 	if (claim.kind !== "ok") {
-		c.delivering = false;
-		return false;
+		// A timeout may follow a committed write. Never return the potentially transferred copy to play.
+		warn("[steal] uncertain transfer", c.tid, claim.err);
+		if (!offline) suspendProfile(c.owner);
+		suspendProfile(thief);
+		endCarry(c);
+		return true;
 	}
 	if (!won) {
 		writeDropPending(thief.UserId, uid, c.tid);
@@ -655,7 +684,10 @@ function deliver(c: Carry, thief: Player, plot: number): boolean {
 		return true;
 	}
 
-	const done = update(thief.UserId, (l) => addIn(l, uid, c.tid, "done", now, info).ledger);
+	const done = update(thief.UserId, (l) => {
+		if (l[uid]?.dir !== "in" || l[uid].tid !== c.tid) error("receipt replaced");
+		return addIn(l, uid, c.tid, "done", now, info).ledger;
+	});
 	if (done.kind !== "ok") warn(`[steal] receipt of ${uid} not marked done; the thief's next load settles it`);
 
 	// Both ledgers say the general moved. Now the saves that are in this server's memory follow.
@@ -663,14 +695,14 @@ function deliver(c: Carry, thief: Player, plot: number): boolean {
 	c.mutationId = ownerVersion(c);
 	if (getProfile(c.owner) !== undefined) {
 		updateProfile(c.owner, (p) => {
-			p.generals = p.generals.filter((g) => g.uid !== uid);
+			accountTransfers(p, { [uid]: { ...info, at: now, dir: "out", stage: "done", tid: c.tid } }, now);
 			p.city = { slots: p.city.slots.filter((s) => s.uid !== uid) };
 		});
 	}
 	const thiefNow = getProfile(thief);
 	if (thiefNow !== undefined && !thiefNow.generals.some((g) => g.uid === uid)) {
 		updateProfile(thief, (p) => {
-			p.generals = [...p.generals, receivedGeneral(uid, charId, c.mutationId, info.from, now)];
+			accountTransfers(p, { [uid]: { ...info, at: now, dir: "in", stage: "done", tid: c.tid } }, now);
 		});
 	}
 	endCarry(c);
@@ -678,10 +710,11 @@ function deliver(c: Carry, thief: Player, plot: number): boolean {
 	if (c.owner.Parent === Players) {
 		refreshCity(c.owner.UserId);
 		pushRoster(c.owner);
-		alert(c.owner, "bad", `${nameOf(charId)} 被搶走了`, "");
+		alert(c.owner, "bad", c.reclaim ? "原主已奪回武將" : `${nameOf(charId)} 被搶走了！10 分鐘內可復仇`, "");
 	}
 	if (thief.Parent === Players) {
 		pushRoster(thief);
+		task.spawn(saveProfile, thief);
 		alert(thief, "good", `得到 ${nameOf(charId)}！`, "");
 	}
 	return true;
@@ -738,20 +771,29 @@ function tryPick(model: Model, thief: Player): void {
 	const npc = cities.get(ownerId);
 	const owner = npc ? undefined : playerById(ownerId);
 	const ownerProfile = owner === undefined ? undefined : getProfile(owner);
-	if ((!npc && (!owner || !ownerProfile)) || getProfile(thief) === undefined) {
+	if ((!npc && (!owner || !ownerProfile || !canShop(owner))) || !canShop(thief)) {
 		alert(thief, "info", "資料還沒載入，請稍後再試", "-");
 		return;
 	}
 	const status: StealStatus = model.GetAttribute("StealState") === "carried" ? "carried" : "stand";
 	const general = (npc?.troops ?? ownerProfile?.generals)?.find((g) => g.uid === uid);
+	const reclaim = general?.previousOwnerId === thief.UserId && (general.mergeUnlockAt ?? 0) > os.time();
+	if (general && ((general.mergeUnlockAt ?? 0) > os.time() && !reclaim ||
+		general.preTheftSalvageValue === undefined && general.acquiredSource === "steal" && (general.stolenAt ?? 0) + 30 > os.time())) {
+		alert(thief, "info", "武將保護中", "-");
+		return;
+	}
+	if (model.GetAttribute("Dropped") && ownerProfile?.companionId !== general?.instanceId) return;
+	if (isCarried(uid) && !model.GetAttribute("Dropped")) return;
+	if (model.GetAttribute("Revenge") && !reclaim) return;
 	const reason = canSteal({
 		thiefId: debugSelfSteal() ? -1 : thief.UserId,
 		victimId: ownerId,
 		victimOnline: npc !== undefined || owner?.Parent === Players,
 		victimPlaySeconds: owner ? currentPlaySeconds(owner) : math.huge,
-		disableProtectionInStudio: game.GetService("RunService").IsStudio() && Workspace.GetAttribute("DebugDisableNewPlayerProtection") === true,
+		disableProtectionInStudio: reclaim || game.GetService("RunService").IsStudio() && Workspace.GetAttribute("DebugDisableNewPlayerProtection") === true,
 		general,
-		inSlot: npc !== undefined || ownerProfile?.city.slots.some((s) => s.uid === uid) === true,
+		inSlot: reclaim || model.GetAttribute("Dropped") === true || npc !== undefined || ownerProfile?.city.slots.some((s) => s.uid === uid) === true,
 		status,
 		thiefHasCity: getPlotOf(thief.UserId) !== undefined,
 		thiefHolding: isHolding(thief.UserId),
@@ -775,14 +817,15 @@ function tryPick(model: Model, thief: Player): void {
 		pose: undefined,
 		tid: HttpService.GenerateGUID(false),
 		mutationId: general?.mutationId ?? "normal",
+		value: reclaim ? general?.preTheftSalvageValue : general?.salvageValue,
+		reclaim,
 		delivering: false,
 		holdUntil: undefined,
 	};
 	carries.set(uid, c);
-	// An answer the owner got on an earlier carry of this general ("kept") does not apply to this one.
-	task.spawn(() => clearKept(ownerId, uid));
 	model.Parent = carryFolder();
 	pickUp(c, thiefRoot, root);
+	if (reclaim) refreshCity(ownerId);
 	if (owner && ownerProfile) c.observation = new TheftObservation(owner, ownerProfile.generals);
 }
 
@@ -790,6 +833,7 @@ function tryPick(model: Model, thief: Player): void {
 function step(): void {
 	for (const c of carriesList()) {
 		if (c.delivering || carries.get(c.uid) !== c) continue;
+		if (c.owner && c.owner.Parent !== Players && c.holdUntil === undefined && getProfile(c.owner)) continue;
 		if (c.owner && c.owner.Parent !== Players && (c.holdUntil === undefined || os.time() >= c.holdUntil)) {
 			// No hold on the owner's save (or it ran out): nothing protects the carry any more, so it ends with no change.
 			cancelCarry(c);
@@ -868,21 +912,28 @@ export function stealTargets(attacker: Player): { list: Target[]; hits: Map<numb
  * waits for that write: the owner's save cannot come back without the hold. The carry then goes on until delivery or until
  * the hold runs out (step). If the hold cannot be written the carry ends with no change.
  */
-function onRelease(player: Player): void {
+function onRelease(player: Player, checkpoint: () => boolean): void {
 	stopRaid(player);
+	let saved: boolean | undefined;
 	for (const c of carriesList()) {
+		if (c.owner !== player && c.holder !== player) continue;
+		while (c.delivering && carries.get(c.uid) === c) task.wait();
 		if (carries.get(c.uid) !== c) continue;
 		if (c.holder === player) {
 			if (!c.delivering) giveBack(c, "info", `${nameOf(c.charId)} 已收回`, "");
 		} else if (c.owner === player && c.holdUntil === undefined) {
 			const now = os.time();
 			const holdEnd = now + HOLD_SECONDS;
-			const info: TransferInfo = { charId: c.charId, from: player.UserId, to: c.holder.UserId, mutationId: c.mutationId };
+			if (saved === undefined) saved = checkpoint();
+			if (carries.get(c.uid) !== c) continue;
+			if (!saved) {
+				cancelCarry(c);
+				continue;
+			}
+			const info: TransferInfo = { charId: c.charId, from: player.UserId, to: c.holder.UserId, mutationId: c.mutationId, value: c.value, reclaim: c.reclaim };
 			if (writeHold(player.UserId, c.uid, c.tid, now, holdEnd, info)) {
 				c.holdUntil = holdEnd;
-			} else if (c.delivering) {
-				warn(`[steal] hold for ${c.uid} not written while delivering; the delivery's claim decides`);
-			} else {
+			} else if (carries.get(c.uid) === c) {
 				cancelCarry(c);
 			}
 		}
@@ -890,6 +941,51 @@ function onRelease(player: Player): void {
 	stuns.delete(player);
 	plainMoves.delete(player);
 }
+
+// A token identifies one exact copy even if it is now in storage.
+remotes.Reclaim.OnServerEvent.Connect((player, uid: unknown) => {
+	if (!typeIs(uid, "string") || !canShop(player) || isHolding(player.UserId) || isCarried(uid) || player.GetAttribute("Capturing") || isStunned(player)) return;
+	const token = getProfile(player)?.revenge.find(t => t.generalUid === uid && t.at + 600 > os.time());
+	const root = aliveRootOf(player);
+	if (!token || !root) return;
+	const owner = playerById(token.thiefId);
+	const target = owner && aliveRootOf(owner);
+	const g = owner && getProfile(owner)?.generals.find(item => item.uid === uid);
+	if (!owner || !target || !g || g.previousOwnerId !== player.UserId || (g.mergeUnlockAt ?? 0) <= os.time()) {
+		alert(player, "info", "小偷目前不在場上", "-");
+		return;
+	}
+	const plot = getPlotOf(owner.UserId);
+	if (plot && !insidePlot(plot, root.Position)) {
+		const gate = plotCFrame(plot - 1).mul(new CFrame(0, 0, -PLOT_DEPTH / 2));
+		const city = Workspace.FindFirstChild("World")?.FindFirstChild(string.format("Plot%02d", plot));
+		if (city?.GetAttribute("GateKind") === "locked" && insidePlot(plot, target.Position)) {
+			if (token.usedPass || root.Position.sub(gate.Position).Magnitude > 10) {
+				alert(player, "info", token.usedPass ? "已用過穿牆機會" : "靠近小偷城門再按復仇", "-");
+				return;
+			}
+			updateProfile(player, () => { token.usedPass = true; });
+			root.CFrame = gate.mul(new CFrame(0, 4, 6));
+			return;
+		}
+	}
+	if (root.Position.sub(target.Position).Magnitude > 10) {
+		alert(player, "info", "跟著箭頭靠近小偷再按復仇", "-");
+		return;
+	}
+	const model = generalModel(g.charId, Color3.fromRGB(92, 123, 165));
+	if (isCarried(uid) || !rootOf(model) || !target.Parent || target.Position.sub(root.Position).Magnitude > 10) { model.Destroy(); return; }
+	model.SetAttribute("Revenge", true);
+	model.SetAttribute("OwnerUserId", owner.UserId);
+	model.SetAttribute("GeneralUid", uid);
+	model.SetAttribute("CharId", g.charId);
+	model.SetAttribute("MutationId", g.mutationId);
+	if (g.mutationId !== "normal") model.AddTag("MutationFx");
+	model.Parent = carryFolder();
+	placeRoot(model, rootOf(model)!, target.CFrame);
+	tryPick(model, player);
+	if (carries.get(uid)?.model !== model) model.Destroy();
+});
 
 ProximityPromptService.PromptTriggered.Connect((prompt, thief) => {
 	if (prompt.Name !== STEAL_PROMPT) return;

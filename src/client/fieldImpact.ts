@@ -19,7 +19,7 @@ function freeze(model: Model | undefined, resumeAt: number) {
 	if (!animator) return;
 	for (const track of animator.GetPlayingAnimationTracks()) {
 		const prev = paused.get(track);
-		if (prev) prev.resumeAt = resumeAt;
+		if (prev) prev.resumeAt = math.max(prev.resumeAt, resumeAt);
 		else if (track.Speed !== 0) {
 			paused.set(track, { speed: track.Speed, resumeAt });
 			track.AdjustSpeed(0);
@@ -45,14 +45,14 @@ run.BindToRenderStep("FieldImpact", Enum.RenderPriority.Camera.Value + 1, (dt) =
 	}
 });
 
-const pool: ParticleEmitter[] = [];
+const pool: { spark: ParticleEmitter; chip: ParticleEmitter }[] = [];
 function sparks(point: Vector3, color: Color3, heavy: boolean) {
-	let p = pool.pop();
-	if (!p) {
+	let pair = pool.pop();
+	if (!pair) {
 		const a = new Instance("Attachment");
 		a.Name = "FieldSparks";
 		a.Parent = world.Terrain;
-		p = new Instance("ParticleEmitter");
+		const p = new Instance("ParticleEmitter");
 		p.Enabled = false;
 		p.Texture = "rbxasset://textures/particles/sparkles_main.dds";
 		p.LightEmission = 0.85;
@@ -62,14 +62,26 @@ function sparks(point: Vector3, color: Color3, heavy: boolean) {
 		p.Size = new NumberSequence(0.88,0);
 		p.Acceleration = new Vector3(0,-48,0);
 		p.Parent = a;
+		const chip = p.Clone();
+		chip.Texture = "rbxasset://textures/particles/smoke_main.dds";
+		chip.LightEmission = 0;
+		chip.Size = new NumberSequence(0.32, 0.08);
+		chip.Color = new ColorSequence(Color3.fromRGB(249, 188, 98), Color3.fromRGB(78, 47, 35));
+		chip.Speed = new NumberRange(7, 18);
+		chip.RotSpeed = new NumberRange(-320, 320);
+		chip.Acceleration = new Vector3(0, -75, 0);
+		chip.Parent = a;
+		pair = { spark: p, chip };
 	}
-	const emitter = p;
+	const item = pair;
+	const emitter = item.spark;
 	(emitter.Parent as Attachment).WorldPosition = point;
 	emitter.Color = new ColorSequence(Color3.fromRGB(255,249,200), color);
 	emitter.Speed = new NumberRange(10, heavy ? 39 : 24);
 	emitter.Emit(heavy ? 36 : 17);
+	item.chip.Emit(heavy ? 12 : 5);
 	task.delay(0.4, () => {
-		if (pool.size() < 12) pool.push(emitter);
+		if (pool.size() < 12) pool.push(item);
 		else emitter.Parent?.Destroy();
 	});
 }
@@ -77,10 +89,10 @@ function sparks(point: Vector3, color: Color3, heavy: boolean) {
 // Animate only the visual waist joint. Never rotate or translate the physics root.
 type Waist = Motor6D | AnimationConstraint;
 const recoils = new Map<Waist, () => void>();
-function flinch(target: Model, heavy: boolean, side: number) {
+function flinch(target: Model, heavy: boolean, side: number, source?: Model) {
 	const waist = target.FindFirstChild("Waist", true);
 	const root = target.FindFirstChild("HumanoidRootPart");
-	const attacker = me.Character?.FindFirstChild("HumanoidRootPart");
+	const attacker = source?.FindFirstChild("HumanoidRootPart");
 	if (!(waist?.IsA("Motor6D") || waist?.IsA("AnimationConstraint")) || !root?.IsA("BasePart") || !attacker?.IsA("BasePart")) return;
 	recoils.get(waist)?.();
 	const offset = root.CFrame.PointToObjectSpace(attacker.Position);
@@ -113,25 +125,27 @@ function flinch(target: Model, heavy: boolean, side: number) {
 	};
 	recoils.set(waist,stop);
 }
-export function impact(target: Model | undefined, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number, kill: boolean) {
+export function impact(target: Model | undefined, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number, kill: boolean, source?: Model) {
 	const heavy = count === 0 || count === 4 || kill;
 	const now = os.clock();
 	const resumeAt = now + (kill ? 0.12 : heavy ? 0.115 : weapon === "spear" ? 0.092 : 0.071);
-	if (now - last > 0.1) {
+	const attacker = source ?? me.Character;
+	freeze(attacker, resumeAt);
+	if (attacker === me.Character || target === me.Character) freezeUntil = math.max(freezeUntil, resumeAt);
+	if (now - last > 0.1 || (heavy && amplitude < 0.029)) {
 		last = now;
 		direction = count%2 === 1 ? 1 : -1;
 		amplitude = heavy ? 0.029 : weapon === "spear" ? 0.018 : 0.012;
-		freezeUntil = resumeAt;
-		freeze(me.Character, resumeAt);
-		armImpact(id, point, count === 0);
-		if (count !== 0) {
+		if (attacker !== me.Character && target !== me.Character) amplitude *= 0.48;
+		if (!source) armImpact(id, point, count === 0);
+		if (count !== 0 && target !== me.Character) {
 			if (!id) play(weapon === "spear" ? "armor" : "hit_" + weapon);
 			play(heavy ? "heavy" : "punch");
 		}
 	}
 	if (target && target.Parent) {
 		freeze(target, resumeAt);
-		flinch(target,heavy,direction);
+		flinch(target,heavy,direction,attacker);
 		const flash = new Instance("Highlight");
 		flash.DepthMode = Enum.HighlightDepthMode.Occluded;
 		flash.FillColor = Color3.fromRGB(255,255,255);

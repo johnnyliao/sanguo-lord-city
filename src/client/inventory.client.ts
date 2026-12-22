@@ -1,5 +1,6 @@
-import { updateGuideTips } from "./guideTips";
 import { play as cue } from "./sfx";
+import { placeQuickSlots } from "./mobileControls";
+import { updateGuideTips } from "./guideTips";
 import { itemIcon } from "./inventoryIcons";
 import { ARMS, ARMORY_RANGE, POTION, type ArmorySave } from "shared/armory";
 import { getProfileRemotes, type Profile } from "shared/profileTypes";
@@ -158,7 +159,7 @@ for (let i = 0; i < capacity; i++) {
 function fit() {
 	const size = gui.AbsoluteSize;
 	if (size.X < 1 || size.Y < 1) return;
-	barScale.Scale = math.min(1, size.X * (input.TouchEnabled && size.X > size.Y ? 0.49 : 0.9) / 376);
+	placeQuickSlots(size, input.TouchEnabled, bar, barScale);
 	scale.Scale = math.min(1, (size.X - 16) / 362, (size.Y - 12) / 285);
 	const width = math.floor((size.X - 16) / scale.Scale);
 	const w = math.min(shop ? 456 : 812, width, math.max(460, math.floor(size.X * 0.82 / scale.Scale)));

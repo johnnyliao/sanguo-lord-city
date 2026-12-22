@@ -113,8 +113,8 @@ function mount(): void {
 		input.Text = "";
 		busy = false;
 	});
-	open.Activated.Connect(() => { choose(0); panel.Visible = true; open.Visible = false; });
-	close.Activated.Connect(() => { panel.Visible = false; open.Visible = true; });
+	open.Activated.Connect(() => { choose(0); gui.DisplayOrder = 110; panel.Visible = true; open.Visible = false; });
+	close.Activated.Connect(() => { gui.DisplayOrder = 80; panel.Visible = false; open.Visible = true; });
 	gui.Parent = player.WaitForChild("PlayerGui");
 	resize();
 }

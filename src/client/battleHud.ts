@@ -1,4 +1,5 @@
 import { play as cue } from "./sfx";
+import { LORD_MAX_LEVEL, xpToNext } from "shared/rank";
 import { getCityRemotes } from "shared/cityNet";
 import type { FieldRemotes } from "shared/fieldNet";
 import { frame, text } from "./ui";
@@ -86,7 +87,8 @@ function meter(box: Frame, left: number, title: string, tint: Color3) {
 	value.Name = "Amount";
 	value.AnchorPoint = new Vector2(1, 0);
 	value.TextXAlignment = Enum.TextXAlignment.Right;
-	const rail = frame(box, new UDim2(1, -left - 9, 0, 13), UDim2.fromOffset(left, 31), Color3.fromRGB(65, 42, 48), 0);
+	const ownPanel = box.Name === "Lord";
+	const rail = frame(box, new UDim2(1, -left - 9, 0, ownPanel ? 8 : 13), UDim2.fromOffset(left, ownPanel ? 24 : 31), Color3.fromRGB(65, 42, 48), 0);
 	trim(rail, 3, Color3.fromRGB(106, 91, 75)).Thickness = 1;
 	const trail = frame(rail, UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0), ivory, 0);
 	const fill = frame(rail, UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0), tint, 0);
@@ -113,13 +115,23 @@ function meter(box: Frame, left: number, title: string, tint: Color3) {
 	};
 }
 
+// Stagger simultaneous damage labels for clustered targets.
+const recent: { x: number; y: number; at: number }[] = [];
 function floating(root: Instance, amount: number, position?: Vector3): void {
 	const cam = world.CurrentCamera;
 	let pos = UDim2.fromScale(0.42, 0.64);
 	if (position && cam) {
 		const [point, visible] = cam.WorldToScreenPoint(position.add(new Vector3(0, 2, 0)));
 		if (!visible) return;
-		pos = UDim2.fromOffset(math.clamp(point.X + math.random(-23, 23), 46, math.max(46, cam.ViewportSize.X - 46)), math.max(100, point.Y));
+		const x = math.clamp(point.X, 46, math.max(46, cam.ViewportSize.X - 46));
+		let y = math.max(100, point.Y);
+		const now = os.clock();
+		while (recent.size() > 0 && now - recent[0].at > 0.32) recent.shift();
+		for (let slot = 0; slot < 5 && recent.some(v => math.abs(v.x - x) < 48 && math.abs(v.y - y) < 26); slot++) {
+			y += point.Y < 190 ? 28 : -28;
+		}
+		recent.push({ x, y, at: now });
+		pos = UDim2.fromOffset(x, y);
 	}
 	const label = caption(root, `−${math.ceil(amount)}`, UDim2.fromOffset(94, 30), pos, 24, position ? brass : red);
 	label.AnchorPoint = new Vector2(0.5, 0.5);
@@ -137,12 +149,36 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 	root.Name = "Status";
 	const lord = panel(root, "Lord", 9, 0, brass);
 	const portrait = new Instance("ImageLabel");
-	portrait.Size = UDim2.fromOffset(40, 40);
-	portrait.Position = UDim2.fromOffset(6, 6);
+	portrait.Size = UDim2.fromOffset(29, 29);
+	portrait.Position = UDim2.fromOffset(12, 4);
 	portrait.BackgroundColor3 = Color3.fromRGB(68, 55, 49);
 	portrait.Image = `rbxthumb://type=AvatarHeadShot&id=${me.UserId}&w=150&h=150`;
 	trim(portrait, 20, brass);
 	portrait.Parent = lord;
+
+	const level = caption(lord, "", UDim2.fromOffset(48, 18), UDim2.fromOffset(3, 34), 15, brass);
+	level.Name = "Level";
+	const bar = frame(lord, new UDim2(1, -63, 0, 14), UDim2.fromOffset(54, 36), Color3.fromRGB(42, 37, 51), 0);
+	trim(bar, 3, Color3.fromRGB(133, 102, 53)).Thickness = 1;
+	const xp = frame(bar, UDim2.fromScale(0, 1), UDim2.fromScale(0, 0), brass, 0);
+	shade(xp);
+	const progressText = caption(bar, "", UDim2.fromScale(1, 1), UDim2.fromScale(0, 0), 13);
+	progressText.Name = "Experience";
+	progressText.TextStrokeTransparency = 0;
+	function refreshXp(): void {
+		const lv = me.GetAttribute("LordLevel");
+		const amount = me.GetAttribute("LordXp");
+		if (!typeIs(lv, "number") || !typeIs(amount, "number")) return;
+		const full = lv >= LORD_MAX_LEVEL;
+		const required = xpToNext(lv);
+		level.Text = "Lv." + lv;
+		progressText.Text = full ? "已滿級" : `經驗 ${amount} / ${required}`;
+		const ratio = full ? 1 : math.clamp(amount / required, 0, 1);
+		tweens.Create(xp, new TweenInfo(0.25), { Size: UDim2.fromScale(ratio, 1) }).Play();
+	}
+	me.GetAttributeChangedSignal("LordLevel").Connect(refreshXp);
+	me.GetAttributeChangedSignal("LordXp").Connect(refreshXp);
+	refreshXp();
 	const enemy = panel(root, "Target", 0, 0.5, Color3.fromRGB(207, 95, 68));
 	const progress = new Map<Model, number>();
 	const capture = frame(enemy, new UDim2(1, -18, 0, 29), UDim2.fromOffset(9, 51), ink, 1);
@@ -172,7 +208,7 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 		if (w <= 0) return;
 		const narrow = w < 560;
 		const width = math.min(264, math.floor(w * (narrow ? 0.53 : 0.36)) - 10);
-		lord.Size = UDim2.fromOffset(width, 52);
+		lord.Size = UDim2.fromOffset(width, 54);
 		wallet.Size = UDim2.fromOffset(math.min(158, math.floor(w * 0.25) - 12), 52);
 		wallet.Visible = me.GetAttribute("InTutorial") !== true && !(narrow && target);
 		enemy.Size = UDim2.fromOffset(math.min(246, math.floor(w * (narrow ? 0.47 : 0.33)) - 16), 52);
@@ -215,7 +251,7 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 		else focus(hum);
 	});
 	remotes.Hit.OnClientEvent.Connect((model: Model | undefined, damage: number, point: Vector3) => {
-		if (!gui.Enabled) return;
+		if (!gui.Enabled || (model && model === me.Character)) return; // HealthChanged already shows incoming damage.
 		floating(root, damage, point);
 		const hum = model?.FindFirstChildOfClass("Humanoid");
 		if (!hum || hum.Health <= 0) return;

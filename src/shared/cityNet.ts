@@ -1,6 +1,6 @@
 // Remotes of the lord city panel (武將庫). The client only sends intents (put a stock general into a slot, recall a slot
 // general, ask for the roster); the server checks every one and answers with the roster.
-import type { OwnedGeneral } from "shared/city";
+import type { RevengeToken, OwnedGeneral } from "shared/city";
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
 const RunService = game.GetService("RunService");
 
@@ -9,6 +9,8 @@ export const CITY_NET_FOLDER = "CityNet";
 /** Server -> client: the lord's generals, the slot order (uids, 0 = first slot), the total income per minute and the gold. */
 export interface CityRoster {
 	generals: OwnedGeneral[];
+	discovered: string[];
+	revenge: RevengeToken[];
 	slots: string[];
 	companionId?: string;
 	slotCapacity: number;

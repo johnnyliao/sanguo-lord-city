@@ -21,7 +21,7 @@ gui.Name = "CaptureShow";
 gui.DisplayOrder = 27;
 gui.ResetOnSpawn = false;
 gui.Parent = player.WaitForChild("PlayerGui");
-const caption = text(gui, "", UDim2.fromScale(0.72, 0.073), UDim2.fromScale(0.14, 0.81));
+const caption = text(gui, "", UDim2.fromScale(0.72, 0.073), UDim2.fromScale(0.14, 0.67));
 caption.TextColor3 = gold;
 soundTemplate("chain");
 
@@ -253,6 +253,7 @@ function animate(b: CaptureOffer, failures: number, mutation: string) {
 		pose.Disconnect();
 		for (const [part, value] of hidden) if (part.Parent) part.LocalTransparencyModifier = value;
 		run.UnbindFromRenderStep("CaptureScene");
+		gui.SetAttribute("Playing", false);
 		camera.CameraType = mode;
 		camera.FieldOfView = fov;
 		camera.CFrame = previous;
@@ -262,6 +263,7 @@ function animate(b: CaptureOffer, failures: number, mutation: string) {
 		rig.Destroy();
 	};
 	task.delay(CAPTURE.duration + 0.1, finish);
+	gui.SetAttribute("Playing", true);
 	camera.CameraType = Enum.CameraType.Scriptable;
 	play("swing_whip");
 	play("chain");

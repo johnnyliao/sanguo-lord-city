@@ -51,6 +51,7 @@ export interface CitySave {
 export interface RevengeToken {
 	thiefId: number;
 	thiefName: string;
+	usedPass?: boolean;
 	generalUid: string;
 	charId: string;
 	at: number;

@@ -1,3 +1,4 @@
+import { strikeTrail } from "shared/strikeTrail";
 import { mountArmIdle } from "./armoryIdle";
 import { armReady } from "./armoryFx";
 import type { Arm } from "shared/armory";
@@ -174,7 +175,7 @@ export function makeArm(item: Arm, preview = false): Model {
 			}
 		}
 		piece("Collar", V(0.28, 0.36, 0.28), at(0, 2.51), trim, metal, true);
-		// Spear thrusts use the shaft as their anchor in lordAttackFx.
+		tips.push(V(0, 2.56 + length, 0));
 	} else {
 		main = piece("Fan", V(0.155, 1.18, 0.12), at(0, 0), lacquer);
 		gripY = -0.27;
@@ -213,6 +214,11 @@ export function makeArm(item: Arm, preview = false): Model {
 			link.Part1 = p;
 			link.Parent = p;
 		}
+	}
+	if (!preview) {
+		const tip = tips[math.floor(tips.size() / 2)];
+		const tint = item.kind === "spear" ? rgb("63BCFF") : item.kind === "fan" ? rgb("3EFFCA") : rgb("FF972D");
+		strikeTrail(main, tip.mul(0.72), tip, tint);
 	}
 	if (red && !preview) legendary(main, item, tips, base);
 	return model;

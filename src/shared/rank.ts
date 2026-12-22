@@ -21,6 +21,18 @@ export interface RankDef {
 }
 
 export const LORD_MAX_LEVEL = 30;
+export const LORD_XP = { normal: 20, elite: 40, general: 80 };
+
+export function addLordXp(p: { lordLevel: number; lordXp: number }, amount: number): boolean {
+	const before = p.lordLevel;
+	p.lordXp += amount;
+	while (p.lordLevel < LORD_MAX_LEVEL && p.lordXp >= xpToNext(p.lordLevel)) {
+		p.lordXp -= xpToNext(p.lordLevel);
+		p.lordLevel++;
+	}
+	if (p.lordLevel >= LORD_MAX_LEVEL) p.lordXp = 0;
+	return p.lordLevel > before;
+}
 
 export const RANKS: RankDef[] = [
 	{ tier: 1, minLevel: 1, name: "小兵", headwear: "cloth", metal: "cloth", cape: "none", backFlags: 0, glow: false },

@@ -13,6 +13,8 @@ export interface Quote {
 	cost: number;
 	materials: string[];
 	block?: string;
+	salvage: number;
+	salvageBlock?: string;
 }
 
 export function quote(p: Profile, uid: string, now: number, carried: (id: string) => boolean): Quote | undefined {
@@ -39,7 +41,8 @@ export function quote(p: Profile, uid: string, now: number, carried: (id: string
 	const rarity = rarityOf(base.charId);
 	const balance = p.shards[rarity];
 	const block = !to ? "已達最高階" : blocked(base) ?? (cost > balance ? `還差 ${cost - balance} 片` : undefined);
-	return { uid, charId: base.charId, from: base.mutationId, to: to ?? base.mutationId, materials, cost, rarity, balance, block };
+	const salvageBlock = base.bound || base.isStarter ? "本命不可分解" : blocked(base);
+	return { salvage: value(base), salvageBlock, uid, charId: base.charId, from: base.mutationId, to: to ?? base.mutationId, materials, cost, rarity, balance, block };
 }
 
 // Compare the exact preview before spending. A replay no longer matches the source tier.
@@ -54,6 +57,14 @@ export function merge(p: Profile, shown: Quote, now: number, carried: (id: strin
 		...g, mutationId: q.to, salvageValue: math.min(total, standardSalvage(q.to)),
 	});
 	p.shards[q.rarity] -= q.cost;
+	return true;
+}
+
+export function salvage(p: Profile, shown: Quote, now: number, carried: (id: string) => boolean) {
+	const q = quote(p, shown.uid, now, carried);
+	if (!q || q.salvageBlock || q.from !== shown.from || q.charId !== shown.charId || q.salvage !== shown.salvage) return false;
+	p.generals = p.generals.filter(g => g.uid !== q.uid);
+	p.shards[q.rarity] += q.salvage;
 	return true;
 }
 

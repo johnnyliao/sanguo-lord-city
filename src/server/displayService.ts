@@ -62,7 +62,7 @@ function nameOf(charId: string): string {
 /** Income counts only the generals that are not being stolen (a carried general earns nothing). */
 function rosterOf(p: Profile): CityRoster {
 	const standing = p.city.slots.filter((s) => !isCarried(s.uid));
-	return { companionId: p.companionId, slotCapacity: p.slotCapacity, generals: p.generals, slots: p.city.slots.map((s) => s.uid), incomePerMin: incomePerMin({ slots: standing }, p.generals), gold: p.coins };
+	return { revenge: p.revenge, discovered: p.discovered, companionId: p.companionId, slotCapacity: p.slotCapacity, generals: p.generals, slots: p.city.slots.map((s) => s.uid), incomePerMin: incomePerMin({ slots: standing }, p.generals), gold: p.coins };
 }
 
 /** Sends the roster to one player (for changes made by other services, e.g. a delivered general). */
@@ -343,7 +343,7 @@ remotes.Companion.OnServerEvent.Connect((player, uid) => {
 	const g = p?.generals.find((item) => item.uid === uid);
 	const hum = player.Character?.FindFirstChildOfClass("Humanoid");
 	if (!p || !g || !hum || hum.Health <= 0 || isHolding(player.UserId) || isCarried(uid) ||
-		p.city.slots.some((s) => s.uid === uid)) return;
+		(p.companionId !== undefined && isCarried(p.companionId)) || p.city.slots.some((s) => s.uid === uid)) return;
 	const recall = g.instanceId === p.companionId;
 	const saved = updateProfile(player, (prof) => {
 		prof.companionId = recall ? undefined : g.instanceId;

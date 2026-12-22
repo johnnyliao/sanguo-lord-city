@@ -2,7 +2,8 @@
 // losing it. Every save keeps a ledger keyed by the general's instanceId. The owner's ledger decides who may take the general
 // (claimOut / claimKept: one winner); the thief's ledger records what it received (addIn). Pure functions only: no Roblox
 // services, no clock. `now` (unix seconds) is passed in. Functions never mutate their inputs; they return new values.
-import { type OwnedGeneral } from "shared/city";
+import type { Profile } from "./profileTypes";
+import { standardSalvage, type OwnedGeneral } from "shared/city";
 
 /** in: received by this save. out: given away. hold: the owner left while carried. kept: the owner came back in time. */
 export type LedgerDir = "in" | "out" | "hold" | "kept";
@@ -22,13 +23,18 @@ export interface LedgerEntry {
 	/** Unix second when a hold runs out. */
 	holdUntil?: number;
 	mutationId?: string;
+	value?: number;
+	reclaim?: boolean;
 }
 
 /** Both live delivery and recovery must preserve the same provenance. */
-export function receivedGeneral(uid: string, charId: string, mutationId: string, from: number, at: number): OwnedGeneral {
+export function receivedGeneral(uid: string, charId: string, mutationId: string, from: number, at: number, value = standardSalvage(mutationId), reclaim = false): OwnedGeneral {
 	return {
 		uid, instanceId: uid, charId, mutationId, bound: false, isStarter: false, gotAt: at,
 		acquiredAt: at, acquiredSource: "steal", previousOwnerId: from, stolenAt: at,
+		mergeUnlockAt: reclaim ? undefined : at + 600,
+		preTheftSalvageValue: reclaim ? undefined : value,
+		salvageValue: reclaim ? value : math.min(value, math.floor(standardSalvage(mutationId) / 2)),
 	};
 }
 
@@ -40,6 +46,8 @@ export interface TransferInfo {
 	from: number;
 	to: number;
 	mutationId?: string;
+	value?: number;
+	reclaim?: boolean;
 }
 
 /** Entries older than this are dropped by prune. */
@@ -68,8 +76,8 @@ function setEntry(l: Ledger, instanceId: string, entry: LedgerEntry): Ledger {
 	return out;
 }
 
-function infoFields(info: TransferInfo): Pick<LedgerEntry, "charId" | "from" | "to" | "mutationId"> {
-	return { charId: info.charId, from: info.from, to: info.to, mutationId: info.mutationId };
+function infoFields(info: TransferInfo): TransferInfo {
+	return { charId: info.charId, from: info.from, to: info.to, mutationId: info.mutationId, value: info.value, reclaim: info.reclaim };
 }
 
 /**
@@ -77,13 +85,16 @@ function infoFields(info: TransferInfo): Pick<LedgerEntry, "charId" | "from" | "
  * (in, done), when it is a hold (the owner left and has not come back in time), or when it is already out with the same tid
  * (a resend). Loses when the owner came back (kept), when it went out with another tid, or when a receipt is still pending.
  */
-export function claimOut(ownerLedger: Ledger, instanceId: string, tid: string, now: number, info: TransferInfo): LedgerClaim {
+export function claimOut(ownerLedger: Ledger, instanceId: string, tid: string, now: number, info: TransferInfo, offline = false): LedgerClaim {
 	const cur = ownerLedger[instanceId];
-	if (cur === undefined || (cur.dir === "in" && cur.stage === "done") || cur.dir === "hold") {
+	const matching = cur !== undefined && cur.tid === tid && cur.from === info.from && cur.to === info.to && cur.charId === info.charId;
+	if (cur?.dir === "out") return { ok: matching, ledger: ownerLedger };
+	const held = cur?.dir === "hold" && matching && now < (cur.holdUntil ?? 0);
+	const available = !offline && (!cur || (cur.dir === "in" && cur.stage === "done") || (cur.dir === "kept" && cur.tid !== tid));
+	if (held || available) {
 		const entry: LedgerEntry = { ...infoFields(info), tid, dir: "out", at: now, stage: "done" };
 		return { ok: true, ledger: setEntry(ownerLedger, instanceId, entry) };
 	}
-	if (cur.dir === "out" && cur.tid === tid) return { ok: true, ledger: ownerLedger };
 	return { ok: false, ledger: ownerLedger };
 }
 
@@ -93,7 +104,7 @@ export function claimOut(ownerLedger: Ledger, instanceId: string, tid: string, n
  */
 export function markHold(ledger: Ledger, instanceId: string, tid: string, now: number, holdEnd: number, info: TransferInfo): Ledger {
 	const cur = ledger[instanceId];
-	if (cur !== undefined && cur.dir === "out") return ledger;
+	if (cur !== undefined && (cur.dir === "out" || cur.dir === "hold" || (cur.dir === "kept" && cur.tid === tid))) return ledger;
 	if (cur !== undefined && cur.dir === "in" && cur.stage === "pending") return ledger;
 	const entry: LedgerEntry = { ...infoFields(info), tid, dir: "hold", at: now, stage: "done", holdUntil: holdEnd };
 	return setEntry(ledger, instanceId, entry);
@@ -122,6 +133,7 @@ export function claimKept(ledger: Ledger, instanceId: string, now: number): Ledg
 export function addIn(thiefLedger: Ledger, instanceId: string, tid: string, stage: LedgerStage, now: number, info: TransferInfo): LedgerClaim {
 	const cur = thiefLedger[instanceId];
 	if (cur !== undefined && cur.dir === "in" && cur.tid === tid) {
+		if (cur.from !== info.from || cur.to !== info.to || cur.charId !== info.charId) return { ok: false, ledger: thiefLedger };
 		if (cur.stage === "pending" && stage === "done") {
 			const nxt: LedgerEntry = { ...cur, stage: "done", at: now };
 			return { ok: true, ledger: setEntry(thiefLedger, instanceId, nxt) };
@@ -169,17 +181,17 @@ export function applyLedger(generals: OwnedGeneral[], ledger: Ledger): OwnedGene
 		const e = ledger[id];
 		if (e.dir !== "in" || e.stage !== "done") continue;
 		if (out.some((g) => g.instanceId === id)) continue;
-		out.push(receivedGeneral(id, e.charId, e.mutationId ?? "normal", e.from, e.at));
+		out.push(receivedGeneral(id, e.charId, e.mutationId ?? "normal", e.from, e.at, e.value, e.reclaim));
 	}
 	return out;
 }
 
 /** Drops entries older than LEDGER_KEEP_SECONDS, except "out": the giver's save may still hold the general until they log in again. */
-export function prune(ledger: Ledger, now: number): Ledger {
+export function prune(ledger: Ledger, now: number, receipts: Record<string, number> = {}): Ledger {
 	const out: Ledger = {};
 	for (const [k, v] of pairs(ledger)) {
 		const e = v as LedgerEntry;
-		if (e.dir === "out" || now - e.at <= LEDGER_KEEP_SECONDS) out[k as string] = { ...e };
+		if (e.dir === "out" || (e.dir === "in" && receipts[e.tid] === undefined) || now - e.at <= LEDGER_KEEP_SECONDS) out[k as string] = { ...e };
 	}
 	return out;
 }
@@ -189,11 +201,14 @@ export function prune(ledger: Ledger, now: number): Ledger {
  * when `confirmed` says the giver's ledger shows the same tid as out; otherwise it is dropped once PENDING_GRACE_SECONDS have
  * passed. Then old entries are pruned. `confirmed` is keyed by instanceId.
  */
-export function settleOnLoad(ledger: Ledger, now: number, confirmed: Record<string, boolean>): Ledger {
+export function settleOnLoad(ledger: Ledger, now: number, confirmed: Record<string, boolean>, receipts: Record<string, number> = {}): Ledger {
 	let out = ledger;
 	for (const [id, v] of pairs(ledger)) {
 		const e = v as LedgerEntry;
-		if (e.dir === "hold") out = claimKept(out, id as string, now).ledger;
+		if (e.dir === "hold") {
+			const kept = claimKept(out, id as string, now);
+			out = kept.ok ? kept.ledger : setEntry(out, id as string, { ...e, dir: "kept", holdUntil: undefined, at: now });
+		}
 	}
 	const res: Ledger = {};
 	for (const [id, v] of pairs(out)) {
@@ -201,7 +216,7 @@ export function settleOnLoad(ledger: Ledger, now: number, confirmed: Record<stri
 		const e = v as LedgerEntry;
 		if (e.dir === "in" && e.stage === "pending") {
 			if (confirmed[key] === true) {
-				res[key] = { ...e, stage: "done", at: now };
+				res[key] = { ...e, stage: "done" };
 			} else if (now - e.at < PENDING_GRACE_SECONDS) {
 				res[key] = { ...e };
 			}
@@ -209,7 +224,7 @@ export function settleOnLoad(ledger: Ledger, now: number, confirmed: Record<stri
 		}
 		res[key] = { ...e };
 	}
-	return prune(res, now);
+	return prune(res, now, receipts);
 }
 
 /** Reads a raw DataStore value as a Ledger. Entries with a wrong shape are dropped. */
@@ -232,16 +247,48 @@ export function parseLedger(raw: unknown): Ledger {
 		if (!DIRS.includes(dir as LedgerDir)) continue;
 		const entry: LedgerEntry = { tid, dir: dir as LedgerDir, charId, from, to, at, stage };
 		if (typeIs(e.holdUntil, "number")) entry.holdUntil = e.holdUntil;
+		if (typeIs(e.value, "number") && e.value >= 0) entry.value = e.value;
+		if (e.reclaim === true) entry.reclaim = true;
 		if (typeIs(e.mutationId, "string")) entry.mutationId = e.mutationId;
 		out[k as string] = entry;
 	}
 	return out;
 }
 
-/**
- * Runs the transfer rules over the claims above. Returns one message per failed check (an empty array means all passed).
- * Needs no Roblox services.
- */
+export function canDeliver(p: Profile, charId: string, tier: string, now: number, reclaim = false) {
+	return reclaim || (p.thefts[theftKey(charId, tier, now)] ?? 0) < 3;
+}
+
+export function theftKey(charId: string, tier: string, now: number) {
+	return `${math.floor(now / 86400)}:${charId}:${tier}`;
+}
+
+// Save receipt acknowledgement together with the inventory. Consumed copies must never be granted again.
+export function accountTransfers(p: Profile, ledger: Ledger, now: number) {
+	const replay: Ledger = {};
+	const today = tostring(math.floor(now / 86400)) + ":";
+	for (const [key] of pairs(p.thefts)) if ((key as string).sub(1, today.size()) !== today) delete p.thefts[key as string];
+	// Only settleOnJoin sees the full ledger and can safely retire acknowledged receipts.
+	p.revenge = p.revenge.filter(t => t.at + 600 > now);
+	for (const [key, raw] of pairs(ledger)) {
+		const e = raw as LedgerEntry;
+		const uid = key as string;
+		if (e.dir === "out" && !e.reclaim && e.at + 600 > now && !p.revenge.some(t => t.generalUid === uid && t.at === e.at))
+			p.revenge.push({ thiefId: e.to, thiefName: tostring(e.to), generalUid: uid, charId: e.charId, at: e.at });
+		if (e.dir === "in" && e.stage === "done") {
+			if (p.receipts[e.tid] !== undefined) continue;
+			p.receipts[e.tid] = e.at;
+			if (e.reclaim) p.revenge = p.revenge.filter(t => t.generalUid !== uid);
+			else if (math.floor(e.at / 86400) === math.floor(now / 86400)) {
+				const k = theftKey(e.charId, e.mutationId ?? "normal", e.at);
+				p.thefts[k] = (p.thefts[k] ?? 0) + 1;
+			}
+		}
+		replay[uid] = e;
+	}
+	p.generals = applyLedger(p.generals, replay);
+}
+
 export function selfTestTransfer(): string[] {
 	const fails: string[] = [];
 	const expect = (ok: boolean, name: string): void => {
@@ -261,12 +308,18 @@ export function selfTestTransfer(): string[] {
 	expect(kept.ok && kept.ledger["g1"].dir === "kept", "claimKept: an unexpired hold becomes kept when the owner comes back");
 	expect(!claimOut(kept.ledger, "g1", "t1", 130, info).ok, "kept beats a late delivery");
 
+	expect(!claimOut(held, "g1", "t1", 160, info, true).ok, "expired hold");
+	expect(!claimOut(held, "g1", "other", 110, info, true).ok, "foreign hold");
+	expect(!claimOut(empty, "g1", "t1", 110, info, true).ok, "missing hold");
+	const returned = settleOnLoad(held, 161, {});
+	expect(!claimOut(returned, "g1", "t1", 162, info, true).ok && claimOut(returned, "g1", "new", 162, info).ok, "rejoin fences previous carry");
 	const delivered = claimOut(held, "g1", "t1", 130, info);
 	expect(delivered.ok, "hold: a delivery inside the hold wins");
 	expect(!claimKept(delivered.ledger, "g1", 131).ok, "delivery beats a late kept");
 	expect(!claimKept(held, "g1", 200).ok, "claimKept: an expired hold does not become kept");
 
 	const receivedDone = addIn(empty, "g1", "t1", "done", 130, info).ledger;
+	expect(prune(receivedDone, LEDGER_KEEP_SECONDS + 200).g1 !== undefined, "unacknowledged delivery survives long absence");
 	const once = applyLedger([], receivedDone);
 	const twice = applyLedger(once, receivedDone);
 	expect(once.size() === 1 && twice.size() === 1 && twice[0].instanceId === "g1", "applyLedger: a done receipt adds the general once; applying again changes nothing");
@@ -284,7 +337,7 @@ export function selfTestTransfer(): string[] {
 			g2: { ...first.ledger["g1"], dir: "in", at: 1000000 },
 			g3: { ...first.ledger["g1"], dir: "out", at: 0 },
 		} as Ledger,
-		LEDGER_KEEP_SECONDS + 100,
+		LEDGER_KEEP_SECONDS + 100, { t1: 0 },
 	);
 	expect(pruned["g1"] === undefined && pruned["g2"] !== undefined && pruned["g3"] !== undefined, "prune: old entries dropped except out, newer kept");
 

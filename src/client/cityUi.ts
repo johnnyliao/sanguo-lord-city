@@ -11,7 +11,7 @@ import { COUNTRY_INFO, RAW_CHARACTERS } from "shared/combat/data";
 import { getCityRemotes, type CityRoster } from "shared/cityNet";
 import { factionColor } from "shared/factionColor";
 import { portraitFor } from "./artIds";
-import { mutationDef } from "shared/mutationRules";
+import { MUTATIONS, mutationRates, mutationDef } from "shared/mutationRules";
 import { button, frame, GREY, text } from "./ui";
 
 const Players = game.GetService("Players");
@@ -152,6 +152,7 @@ function stockOf(r: CityRoster): OwnedGeneral[] {
 function setOpen(value: boolean): void {
 	closeMerge();
 	if (open !== value) cue("click");
+	book = false;
 	open = value;
 	scrollTop = 0;
 	area.BackgroundTransparency = open ? 0.38 : 1;
@@ -269,8 +270,20 @@ function buildSlotCard(r: CityRoster, index: number): void {
 	btn.Activated.Connect(action);
 }
 
+const expanded = new Set<string>();
 function buildStock(r: CityRoster): void {
-	const stock = stockOf(r);
+	const groups = new Map<string, OwnedGeneral[]>();
+	for (const g of stockOf(r)) {
+		const key = g.charId + ":" + g.mutationId;
+		const group = groups.get(key) ?? [];
+		group.push(g);
+		groups.set(key, group);
+	}
+	const stock = new Array<OwnedGeneral>();
+	for (const [key, group] of groups) {
+		if (expanded.has(key)) for (const g of group) stock.push(g);
+		else stock.push(group.find(g => g.instanceId === r.companionId || g.uid === selected) ?? group[0]);
+	}
 	const activeIndex = stock.findIndex((g) => g.instanceId === r.companionId);
 	if (activeIndex > 0) {
 		const buddy = stock[activeIndex];
@@ -315,13 +328,15 @@ function buildStock(r: CityRoster): void {
 		portrait(line, g, 6, 6, icon);
 		const start = icon + 15;
 		const space = w - start - 3 * bw - 24;
-		const title = titleOf(g) + (g.bound ? "・本命" : "");
+		const key = g.charId + ":" + g.mutationId;
+		const count = groups.get(key)!.size();
+		const title = titleOf(g) + (g.bound ? "・本命" : "") + (count > 1 ? expanded.has(key) ? " #" + g.uid.sub(1, 5) : " ×" + count : "");
 		caption(line, title, start, 5, space, compact ? 18 : 21, GOLD_TEXT, true);
 		const detail = SUPPORT[g.charId] ?? "普攻協戰";
 		caption(line, compact ? detail : active ? `${country}  ·  ${detail}  ·  不產金` : `${country}  ·  +${goldPerMin(g.mutationId)} 金/分   |   隨行：${detail}`, start, rowHeight - 24, space, 17, MUTED, true);
 		const bx = w - 2 * bw - 14;
 		const mx = bx - bw - 6;
-		const evolve = command(line, "異變", mx, y, bw, bh, Color3.fromHex("80499c"));
+		const evolve = command(line, "異變/拆", mx, y, bw, bh, Color3.fromHex("80499c"));
 		evolve.Name = "Merge";
 		evolve.Activated.Connect(() => openMerge(area, g.uid, nameOfCharId(g.charId)));
 		if (active) caption(line, "隨行中", bx, y + 12, bw, 19, MINT);
@@ -335,6 +350,15 @@ function buildStock(r: CityRoster): void {
 			const pickArea = command(line, "", 0, 0, mx - 2, rowHeight, CARD);
 			pickArea.BackgroundTransparency = 1;
 			pickArea.Activated.Connect(pick);
+		}
+		if (count > 1) {
+			const toggle = command(line, expanded.has(key) ? "−" : "+", 4, y, 40, bh, ROW);
+			toggle.BackgroundTransparency = 0.35;
+			toggle.Activated.Connect(() => {
+				if (expanded.has(key)) expanded.delete(key);
+				else expanded.add(key);
+				render();
+			});
 		}
 		const follow = command(line, active ? "收回" : r.companionId ? "換將" : "隨行", w - bw - 7, y, bw, bh, active ? ROW : JADE);
 		follow.Activated.Connect(() => {
@@ -371,6 +395,44 @@ function buildConfirm(r: CityRoster, action: Pending): void {
 	});
 }
 
+let book = false;
+let entry = "";
+function renderBook(r: CityRoster, head: number) {
+	const list = new Instance("ScrollingFrame");
+	list.Name = "Collection";
+	list.Size = offset(panelWidth - 24, panel.Size.Y.Offset - head - 52);
+	list.Position = offset(12, head + 44);
+	list.BackgroundTransparency = 1;
+	list.ScrollBarThickness = 5;
+	list.BorderSizePixel = 0;
+	list.CanvasSize = offset(0, RAW_CHARACTERS.size() * 50);
+	list.Parent = panel;
+	const width = math.floor((panelWidth - 114) / 5);
+	const held = new Set(r.generals.map(g => g.charId + ":" + g.mutationId));
+	const discovered = new Set(r.discovered);
+	let count = 0;
+	for (let i = 0; i < RAW_CHARACTERS.size(); i++) {
+		const d = RAW_CHARACTERS[i];
+		caption(list, d.name, 0, i * 50 + 10, 73, 23, GOLD_TEXT);
+		for (let j = 0; j < 5; j++) {
+			const tier = MUTATIONS[j];
+			const key = d.id + ":" + tier.id;
+			const known = discovered.has(key);
+			if (known) count++;
+			const cell = command(list, (held.has(key) ? "有" : known ? "曾" : "？") + tier.name,
+				76 + j * width, 50 * i, width - 4, 44, held.has(key) ? JADE : known ? Color3.fromHex("795d32") : ROW);
+			cell.Activated.Connect(() => {
+				const zone = d.country === "wei" ? "許昌" : d.country === "wu" ? "赤壁" : "桃園";
+				const storm = (game.GetService("Workspace").GetAttribute("ThunderstormUntil") as number ?? 0) > game.GetService("Workspace").GetServerTimeNow();
+				entry = `${zone} · ${tier.name}${d.name} · 捕捉成功後 ${mutationRates(storm)[j] / 100}%`;
+				const info = panel.FindFirstChild("BookHint") as TextLabel;
+				info.Text = entry;
+			});
+		}
+	}
+	caption(panel, entry !== "" ? entry : `圖鑑 ${count}/${RAW_CHARACTERS.size()*5}  ·  有＝持有　曾＝曾取得　點格子看出沒地`, 12, head + 8, panelWidth - 24, 24, MINT).Name = "BookHint";
+}
+
 function render(): void {
 	for (const child of panel.GetChildren()) {
 		if (child !== scale) child.Destroy();
@@ -383,7 +445,8 @@ function render(): void {
 	const small = compact || short;
 	const head = small ? 44 : 66;
 	const titleW = small ? 65 : 124;
-	caption(panel, "武將庫", 15, small ? 10 : 15, titleW, small ? 23 : 34, GOLD_TEXT, true);
+	const tab = command(panel, book ? "回武將庫" : "圖鑑", 10, (head - 40) / 2, titleW + 10, 40, ROW);
+	tab.Activated.Connect(() => { book = !book; entry = ""; render(); });
 	frame(panel, offset(panelWidth - 32, 1), offset(16, head), BRASS, 0.25);
 	const close = command(panel, "×", panelWidth - 48, (head - 44) / 2, 44, 44, ROW, 25);
 	close.BackgroundTransparency = 1;
@@ -394,6 +457,7 @@ function render(): void {
 		text(panel, "讀取中…", UDim2.fromOffset(panelWidth - 32, 40), UDim2.fromOffset(16, compact ? 100 : 180));
 		return;
 	}
+	if (book) return renderBook(r, head);
 	if (selected !== undefined && generalOf(r, selected) === undefined) selected = undefined;
 	if (selected !== undefined && (r.slots.includes(selected) || generalOf(r, selected)?.instanceId === r.companionId)) selected = undefined;
 
@@ -584,3 +648,14 @@ task.spawn(() => {
 	const notice = merge.WaitForChild("Notice") as RemoteEvent;
 	notice.OnClientEvent.Connect((message: string) => showToast(message));
 });
+game.GetService("ProximityPromptService").PromptTriggered.Connect((prompt, who) => {
+	if (who === player && prompt.Name === "MutationAltar") setOpen(true);
+});
+const sky = game.GetService("Workspace");
+function stormNotice() {
+	const deadline = sky.GetAttribute("ThunderstormUntil");
+	if (typeIs(deadline, "number") && deadline > sky.GetServerTimeNow()) showToast("雷暴降臨！雷霆機率 12% · 剩 " + tostring(math.ceil(deadline - sky.GetServerTimeNow())) + " 秒");
+	else showToast("雷暴結束，捕捉機率已恢復");
+}
+sky.GetAttributeChangedSignal("ThunderstormUntil").Connect(stormNotice);
+if (sky.GetAttribute("ThunderstormUntil") !== undefined) stormNotice();

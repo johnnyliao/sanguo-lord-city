@@ -1,12 +1,15 @@
+import { placeControls } from "./mobileControls";
 import { play as cue } from "./sfx";
 import { rechargeTime } from "shared/companionRules";
+import { levelBurst } from "./levelBurst";
+import { assistAttack, clearAim } from "./fieldAim";
 import { impact } from "./fieldImpact";
 import { armById } from "shared/armory";
 import { mountBattleHud, styleSkill } from "./battleHud";
 // Field combat input + HUD. InputContext / InputAction (not ContextActionService): Attack = left mouse / J / gamepad R2 / touch button,
-// Ultimate = L / gamepad Y / touch button. Aim = the character's look direction. Visuals play locally at once, then the remote is fired;
+// Ultimate = L / gamepad Y / touch button. Basics assist nearby enemies. Ultimates use facing. Visuals play locally at once, then the remote is fired;
 // the server validates and decides hits.
-import { ATTACKS, ULTIMATES } from "shared/fieldCombat";
+import { ATTACKS, meleeGap, MELEE_HEIGHT, ULTIMATES } from "shared/fieldCombat";
 import { getFieldRemotes } from "shared/fieldNet";
 import type { LordWeapon } from "shared/net";
 import { equipFieldWeapon } from "./fieldWeapon";
@@ -27,12 +30,64 @@ let ultTotal = ULTIMATES.sword.cooldown;
 let attackHeld = false;
 let buffered = false;
 
+// Slide beside live enemies. Keep the exit direction free and leave jumps and knockback to physics.
+const enemies = new Set<Model>();
+const tags = game.GetService("CollectionService");
+function trackEnemy(m: Instance) {
+	if (m.IsA("Model")) enemies.add(m);
+}
+tags.GetInstanceAddedSignal("FieldEnemy").Connect(trackEnemy);
+tags.GetInstanceRemovedSignal("FieldEnemy").Connect(m => { if (m.IsA("Model")) enemies.delete(m); });
+for (const m of tags.GetTagged("FieldEnemy")) trackEnemy(m);
+RunService.BindToRenderStep("FieldSpacing", Enum.RenderPriority.Input.Value + 5, (dt) => {
+	const hum = player.Character?.FindFirstChildOfClass("Humanoid");
+	const root = hum?.RootPart;
+	if (!hum || !root || hum.Health <= 0 || hum.PlatformStand || hum.Sit || hum.MoveDirection.Magnitude < 0.01) return;
+	const initial = hum.MoveDirection;
+	let move = initial;
+	let correction = Vector3.zero;
+	const velocity = root.AssemblyLinearVelocity;
+	const brake = math.max(0.6, hum.WalkSpeed * (dt + 0.065));
+	for (const model of enemies) {
+		const other = model.PrimaryPart;
+		if (!other) continue;
+		const delta = other.Position.sub(root.Position);
+		if (math.abs(delta.Y) > MELEE_HEIGHT || delta.Magnitude > 10 + brake) continue;
+		const owner = model.GetAttribute("TutorialOwner");
+		if (owner !== undefined && owner !== player.UserId) continue;
+		const flat = new Vector3(delta.X, 0, delta.Z);
+		const dist = flat.Magnitude;
+		if (dist < 0.01) continue;
+		// Account for the enemy running back after a launch, before its stop replicates.
+		const incoming = math.clamp(-other.AssemblyLinearVelocity.Dot(flat.Unit), 0, 20);
+		const gap = meleeGap(model.GetAttribute("EnemyKind"));
+		const room = dist - gap - incoming * 0.15;
+		// Input alone cannot stop residual speed in a head-on chase. Resolve only the
+		// deepest contact and keep jump, sideways motion and outward knockback intact.
+		if (dist < gap && initial.Dot(flat.Unit) > 0 && !root.Anchored) {
+			const push = math.min(14, (gap - dist) * 18 + incoming);
+			const amount = velocity.Dot(flat.Unit) + push;
+			if (amount > correction.Magnitude) correction = flat.Unit.mul(amount);
+		}
+		const limit = math.max(0, room / brake);
+		const inward = move.Dot(flat.Unit);
+		if (inward > limit) {
+			// Tiny sideways errors must not turn a head-on attack into an orbit.
+			move = inward >= move.Magnitude * 0.97
+				? move.mul(limit / inward)
+				: move.sub(flat.Unit.mul(inward - limit));
+		}
+	}
+	if (move !== initial) hum.Move(move);
+	if (correction.Magnitude > 0) root.AssemblyLinearVelocity = velocity.sub(correction);
+});
+
 function watchEquipment(p: Player) {
 	const sync = () => {
 		const id = p.GetAttribute("FieldArm");
 		const kind = armById(id)?.kind ?? id;
 		if (kind !== "sword" && kind !== "fan" && kind !== "spear") return;
-		if (p === player) weapon = kind;
+		if (p === player && weapon !== kind) { clearAim(); weapon = kind; }
 		const ch = p.Character;
 		if (ch?.FindFirstChild("RightHand")) equipFieldWeapon(ch, kind);
 	};
@@ -48,10 +103,13 @@ function watchEquipment(p: Player) {
 Players.PlayerAdded.Connect(watchEquipment);
 for (const p of Players.GetPlayers()) watchEquipment(p);
 remotes.Weapon.OnClientEvent.Connect((w: LordWeapon, id: string) => {
+	if (weapon !== w) clearAim();
 	weapon = w;
 	if (player.Character) equipFieldWeapon(player.Character, w, id);
 });
-remotes.Hit.OnClientEvent.Connect((target: Model | undefined, _damage: number, point: Vector3, id: string | undefined, kind: LordWeapon, count: number, kill: boolean) => impact(target, point, id, kind, count, kill));
+remotes.Hit.OnClientEvent.Connect((target: Model | undefined, _damage: number, point: Vector3, id: string | undefined, kind: LordWeapon | undefined, count: number, kill?: boolean, source?: Model) => {
+	if (kind && count >= 0) impact(target, point, id, kind, count, kill === true, source);
+});
 remotes.Fx.OnClientEvent.Connect((userId: number, kind: "attack" | "ultimate", w: LordWeapon, origin: Vector3, aim: Vector3) => {
 	fieldFx.play(userId, kind, w, origin, aim);
 });
@@ -68,18 +126,21 @@ function aimDir(): Vector3 | undefined {
 function doAttack(): void {
 	if (player.GetAttribute("Capturing")) return;
 	const now = os.clock();
-	const aim = aimDir();
-	if (aim === undefined || now < attackReady) return;
+	if (now < attackReady) return;
+	const facing = aimDir();
+	if (!facing) return;
 	buffered = false;
 	attackReady = now + ATTACKS[weapon].cooldown / (player.GetAttribute("CompanionChar") === "zhangliao" ? 1.08 : 1);
 	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
+	const { dir: aim, target } = assistAttack(weapon, root, facing, enemies);
 	fieldFx.play(player.UserId, "attack", weapon, root.Position, aim);
-	remotes.Attack.FireServer(aim);
+	remotes.Attack.FireServer(aim, target);
 }
 
-// Only the server's city arrival acknowledgement clears the cooldown.
-remotes.Ultimate.OnClientEvent.Connect(() => {
+// City arrival and level gains share the server's cooldown acknowledgement.
+remotes.Ultimate.OnClientEvent.Connect((level?: number) => {
 	ultReady = 0;
+	if (level !== undefined) levelBurst(player, level);
 });
 
 function doUltimate(): void {
@@ -87,6 +148,7 @@ function doUltimate(): void {
 	const now = os.clock();
 	const aim = aimDir();
 	if (aim === undefined || now < ultReady) return;
+	clearAim();
 	ultTotal = rechargeTime(player, ULTIMATES[weapon].cooldown);
 	ultReady = now + ultTotal;
 	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
@@ -122,21 +184,13 @@ function roundButton(name: string, label: string, size: number, pos: UDim2, colo
 
 const attackButton = roundButton("AttackButton", "攻擊", 84, new UDim2(1, -70, 1, -90), Color3.fromRGB(150, 50, 40));
 const ultButton = roundButton("UltimateButton", "必殺", 66, new UDim2(1, -160, 1, -60), Color3.fromRGB(40, 70, 130));
-// Keep the lower right free for Jump. Follow the actual touch control when available.
+// Keep Roblox's native jump input, including hold and respawn behavior.
 if (game.GetService("UserInputService").TouchEnabled) {
 	const root = player.WaitForChild("PlayerGui") as PlayerGui;
 	let jump: GuiObject | undefined;
 	let listeners: RBXScriptConnection[] = [];
 	function layout(): void {
-		const size = gui.AbsoluteSize;
-		const diameter = math.clamp(math.floor(size.Y * 0.22), 56, 76);
-		const side = diameter - 8;
-		const edge = jump && jump.Visible ? gui.AbsolutePosition.X + size.X - jump.AbsolutePosition.X : 128;
-		const x = math.max(112, edge) + 10 + diameter / 2;
-		attackButton.Size = UDim2.fromOffset(diameter, diameter);
-		ultButton.Size = UDim2.fromOffset(side, side);
-		attackButton.Position = new UDim2(1, -x, 1, -diameter / 2 - 14);
-		ultButton.Position = new UDim2(1, -x, 1, -diameter - side / 2 - 24);
+		if (gui.Enabled) placeControls(gui, attackButton, ultButton, jump);
 	}
 	function bindJump(): void {
 		for (const connection of listeners) connection.Disconnect();
@@ -145,7 +199,7 @@ if (game.GetService("UserInputService").TouchEnabled) {
 		jump = candidate?.IsA("GuiObject") ? candidate : undefined;
 		if (jump) {
 			listeners.push(jump.GetPropertyChangedSignal("AbsolutePosition").Connect(layout));
-			listeners.push(jump.GetPropertyChangedSignal("Visible").Connect(layout));
+			listeners.push(jump.GetPropertyChangedSignal("Size").Connect(layout));
 		}
 		layout();
 	}
@@ -156,6 +210,10 @@ if (game.GetService("UserInputService").TouchEnabled) {
 		if (child === jump) task.defer(bindJump);
 	});
 	gui.GetPropertyChangedSignal("AbsoluteSize").Connect(layout);
+	gui.GetPropertyChangedSignal("AbsolutePosition").Connect(layout);
+	gui.GetPropertyChangedSignal("Enabled").Connect(() => {
+		if (gui.Enabled) task.defer(layout);
+	});
 	bindJump();
 }
 
@@ -195,7 +253,24 @@ function ringHalf(parent: GuiObject, right: boolean): UIGradient {
 	grad.Parent = stroke;
 	return grad;
 }
-styleSkill(attackButton, false);
+const attackTrim = styleSkill(attackButton, false);
+attackTrim.Thickness = 3;
+attackButton.BackgroundColor3 = Color3.fromRGB(211, 65, 32);
+attackButton.BackgroundTransparency = 0.07;
+ultButton.BackgroundColor3 = Color3.fromRGB(47, 96, 194);
+for (const button of [attackButton, ultButton]) {
+	const inset = new Instance("Frame");
+	inset.Name = "InnerRim";
+	inset.BackgroundTransparency = 1;
+	inset.Size = new UDim2(1, -10, 1, -10);
+	inset.Position = UDim2.fromOffset(5, 5);
+	const round = new Instance("UICorner", inset);
+	round.CornerRadius = new UDim(0.5, 0);
+	const line = new Instance("UIStroke", inset);
+	line.Color = Color3.fromRGB(255, 232, 169);
+	line.Transparency = 0.49;
+	inset.Parent = button;
+}
 const readyTrim = styleSkill(ultButton, true);
 const ringRight = ringHalf(ultButton, true);
 const ringLeft = ringHalf(ultButton, false);
@@ -223,6 +298,10 @@ RunService.RenderStepped.Connect(() => {
 	cdText.Text = left > 0 ? tostring(math.ceil(left)) : "";
 	if (wasReady !== (left <= 0)) {
 		wasReady = left <= 0;
+		for (const name of ["RingLeft", "RingRight"]) {
+			const half = ultButton.FindFirstChild(name);
+			if (half?.IsA("Frame")) half.Visible = !wasReady;
+		}
 		ultButton.Text = wasReady ? "必殺" : "";
 		ultButton.BackgroundTransparency = wasReady ? 0.08 : 0.28;
 		readyTrim.Color = wasReady ? Color3.fromRGB(255, 221, 122) : Color3.fromRGB(72, 80, 100);
@@ -281,7 +360,10 @@ const syncContext = (): void => {
 		player.GetAttribute("ArmoryOpen") !== true &&
 		player.GetAttribute("RosterOpen") !== true;
 	gui.Enabled = context.Enabled;
-	if (!context.Enabled) attackHeld = buffered = false;
+	if (!context.Enabled) {
+		attackHeld = buffered = false;
+		clearAim();
+	}
 };
 player.GetAttributeChangedSignal("InventoryOpen").Connect(syncContext);
 player.GetAttributeChangedSignal("ArmoryOpen").Connect(syncContext);

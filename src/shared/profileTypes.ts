@@ -64,11 +64,13 @@ export interface Profile {
 	capturePity: Record<string, number>;
 	nextLegendaryCaptureAt: number;
 	dailyStealCount: number;
+	receipts: Record<string, number>;
+	thefts: Record<string, number>;
 	shards: Record<import("shared/mutationRules").Rarity, number>;
 	/** The lord city: up to 3 general slots that produce gold. */
 	slotCapacity: number;
 	city: CitySave;
-	/** 變異條 per charId: duplicates counted toward the next upgrade of that general (mutationRules.ts). Never cleared by steals. */
+	/** Legacy counters, read only to migrate old saves. */
 	mutationBars: Record<string, number>;
 	/** Fragments per charId: duplicates of a thunder or higher general (mutationRules.ts). */
 	fragments: Record<string, number>;
@@ -108,7 +110,7 @@ export function defaultProfile(): Profile {
 		discovered: [],
 		capturePity: {},
 		nextLegendaryCaptureAt: 0,
-		dailyStealCount: 0,
+		dailyStealCount: 0, receipts: {}, thefts: {},
 		shards: { common: 0, rare: 0, legendary: 0 },
 		city: { slots: [] },
 		mutationBars: {},

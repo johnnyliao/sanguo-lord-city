@@ -89,7 +89,7 @@ export function openMerge(area: Frame, uid: string, name: string) {
 		l.TextStrokeTransparency = 1;
 		return l;
 	}
-	const title = label(name + "  ·  異變", 18, 13, 410, 26, GOLD);
+	const title = label(name + "  ·  異變", 18, 13, 250, 26, GOLD);
 	title.TextXAlignment = Enum.TextXAlignment.Left;
 	const back = button(box, "返回", off(76, 40), off(432, 7), Color3.fromHex("395675"));
 	back.Activated.Connect(closeMerge);
@@ -125,10 +125,10 @@ export function openMerge(area: Frame, uid: string, name: string) {
 		if (loaded && built) loading.Destroy();
 		else if (loading.Parent) loading.Text = "造型暫時無法顯示";
 	});
-	label(max ? to.name : from.name + "  →  " + to.name, 236, 57, 270, 27, accent);
+	const pathLabel = label(max ? to.name : from.name + "  →  " + to.name, 236, 57, 270, 27, accent);
 	const before = goldPerMin(q.from);
 	const after = goldPerMin(q.to);
-	label(max ? `駐城每分鐘 ${after} 金` : `駐城每分鐘 ${before} → ${after} 金  (+${after - before})`, 236, 94, 270, 22, mint);
+	const incomeLabel = label(max ? `駐城每分鐘 ${after} 金` : `駐城每分鐘 ${before} → ${after} 金  (+${after - before})`, 236, 94, 270, 22, mint);
 	const rarity = { common: "普通", rare: "稀有", legendary: "傳說" }[q.rarity];
 	const cost = label(max ? "不需再升級" : `${rarity}碎片  需要 ${q.cost} 片 · 有 ${q.balance} 片`, 236, 130, 270, 20, GOLD);
 	const copies = label(q.materials.size() ? `消耗 ${from.name}${name} × ${q.materials.size()}` : "不消耗其他武將", 236, 164, 270, 19);
@@ -139,12 +139,43 @@ export function openMerge(area: Frame, uid: string, name: string) {
 	const limit = new Instance("UITextSizeConstraint");
 	limit.MaxTextSize = 22;
 	limit.Parent = apply;
+	const dismantle = button(box, q.salvageBlock ?? `分解 +${q.salvage} 片`, off(145, 40), off(277, 7), Color3.fromHex(q.salvageBlock ? "475568" : "963f36"));
+	const cap = new Instance("UITextSizeConstraint");
+	cap.MaxTextSize = 17;
+	cap.Parent = dismantle;
+	let breaking = false;
 	let confirm = false;
 	let finished = q.block !== undefined;
 	let busy = false;
+	dismantle.Activated.Connect(() => {
+		if (busy || confirm || q.salvageBlock) return;
+		breaking = true;
+		finished = false;
+		confirm = q.from === "normal" || q.from === "silver";
+		dismantle.Visible = false;
+		title.Text = "分解武將";
+		view.Visible = false;
+		loading.Visible = false;
+		caption.Text = "將失去此武將";
+		label(from.name + name, 16, 123, 208, 36, GOLD);
+		label("#" + uid.sub(1, 8), 16, 168, 208, 25);
+		pathLabel.Visible = false;
+		incomeLabel.Visible = false;
+		cost.Text = `獲得 ${q.salvage} 片${rarity}碎片`;
+		copies.Text = `目前持有 ${q.balance} 片`;
+		status.Text = "分解後無法復原";
+		apply.Text = confirm ? "確認分解" : "分解高階武將";
+		apply.BackgroundColor3 = Color3.fromHex("963f36");
+	});
 	apply.Activated.Connect(() => {
 		if (busy) return;
 		if (finished) { closeMerge(); return; }
+		dismantle.Visible = false;
+		if (breaking && !confirm) {
+			confirm = true;
+			apply.Text = "再次確認分解";
+			return;
+		}
 		if (!confirm) {
 			confirm = true;
 			apply.Text = "確認異變";
@@ -159,11 +190,16 @@ export function openMerge(area: Frame, uid: string, name: string) {
 			return;
 		}
 		busy = true;
-		apply.Text = "異變中…";
-		const [sent, response] = pcall(() => remote.InvokeServer("merge", uid, q.from) as unknown);
+		apply.Text = breaking ? "分解中…" : "異變中…";
+		const [sent, response] = pcall(() => remote.InvokeServer(breaking ? "salvage" : "merge", uid, q.from) as unknown);
 		if (!overlay.Parent) return;
 		cue(sent && response === "ok" ? "reward" : "knock");
-		if (sent && response === "ok") {
+		if (sent && response === "ok" && breaking) {
+			title.Text = "分解成功";
+			caption.Text = "已分解";
+			copies.Text = "";
+			status.Text = "碎片已入庫";
+		} else if (sent && response === "ok") {
 			title.Text = name + "  ·  異變成功！";
 			cost.Text = `已使用 ${q.cost} 片${rarity}碎片`;
 			copies.Text = "";

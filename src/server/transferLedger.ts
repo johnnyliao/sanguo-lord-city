@@ -1,16 +1,16 @@
-// Server: transfer ledgers (武將交易紀錄) in DataStore. One key per lord ("xf_<userId>", store XferLedger_v1) holds that lord's
+// Server: transfer ledgers (武將交易紀錄) in DataStore. One key per lord ("xf_<userId>", store LordCityTransfers_v1) holds that lord's
 // Ledger from shared/transferRules.ts. In memory mode (profile.ts isMemoryMode) the ledgers live in memory. update() runs its
 // transform inside UpdateAsync: the transform must not yield, and it must not keep state between runs (it can run again on a
 // conflict).
 import type { Profile } from "shared/profileTypes";
 import type { OwnedGeneral } from "shared/city";
 import {
+	accountTransfers,
 	addIn,
 	applyLedger,
 	claimKept,
 	claimOut,
 	copyLedger,
-	dropKept,
 	dropPending,
 	type Ledger,
 	type LedgerEntry,
@@ -50,23 +50,28 @@ function checkedLedger(raw: unknown): Ledger {
 	return ledger;
 }
 
-export function update(userId: number, transform: (old: Ledger) => Ledger | undefined): LedgerResult {
-	if (memoryMode) {
-		const cur = memory.get(userId) ?? {};
+// Share the exact UpdateAsync callback with Studio. A dictionary must be returned as one value.
+function ledgerCallback(transform: (old: Ledger) => Ledger | undefined, observe: (ledger: Ledger) => void) {
+	return (old: unknown) => {
+		const cur = checkedLedger(old);
 		const nxt = transform(cur);
-		if (nxt !== undefined) memory.set(userId, copyLedger(nxt));
-		return { kind: "ok", ledger: nxt ?? cur };
-	}
+		observe(nxt ?? cur);
+		return $tuple(nxt);
+	};
+}
+
+export function update(userId: number, transform: (old: Ledger) => Ledger | undefined): LedgerResult {
 	let latest: Ledger = {};
+	const callback = ledgerCallback(transform, (value) => { latest = value; });
+	if (memoryMode) {
+		const [nxt] = callback(memory.get(userId));
+		if (nxt !== undefined) memory.set(userId, copyLedger(nxt));
+		return { kind: "ok", ledger: latest };
+	}
 	let lastErr = "";
 	for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
 		const [ok, res] = pcall(() => {
-			DataStoreService.GetDataStore(STORE_NAME).UpdateAsync<unknown, Ledger>(keyOf(userId), (old: unknown) => {
-				const cur = checkedLedger(old);
-				const nxt = transform(cur);
-				latest = nxt ?? cur;
-				return nxt as unknown as LuaTuple<[Ledger]>;
-			});
+			DataStoreService.GetDataStore(STORE_NAME).UpdateAsync<unknown, Ledger>(keyOf(userId), callback);
 		});
 		if (ok) return { kind: "ok", ledger: latest };
 		lastErr = tostring(res);
@@ -75,34 +80,17 @@ export function update(userId: number, transform: (old: Ledger) => Ledger | unde
 	return { kind: "failed", err: lastErr };
 }
 
-/** Reads one lord's ledger (with retries). */
+/** Use UpdateAsync with a cancelled write so a quick rejoin never consults a cached GetAsync. */
 export function read(userId: number): LedgerResult {
-	if (memoryMode) return { kind: "ok", ledger: copyLedger(memory.get(userId) ?? {}) };
-	let lastErr = "";
-	for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
-		const [ok, res] = pcall(() => {
-			const [value] = DataStoreService.GetDataStore(STORE_NAME).GetAsync<unknown>(keyOf(userId));
-			return checkedLedger(value);
-		});
-		if (ok) return { kind: "ok", ledger: res };
-		lastErr = tostring(res);
-		if (attempt < ATTEMPTS) task.wait(RETRY_WAIT);
-	}
-	return { kind: "failed", err: lastErr };
-}
-
-/** The owner's general is being stolen again: an old "kept" answer for it is removed (no write when there is none). */
-export function clearKept(userId: number, instanceId: string): void {
-	update(userId, (l) => {
-		const nxt = dropKept(l, instanceId);
-		return nxt === l ? undefined : nxt;
-	});
+	return update(userId, () => undefined);
 }
 
 /** Writes the owner's hold for a carry the owner has left. Returns true when the hold is on record. */
 export function writeHold(ownerId: number, instanceId: string, tid: string, now: number, holdEnd: number, info: TransferInfo): boolean {
-	const r = update(ownerId, (l) => markHold(l, instanceId, tid, now, holdEnd, info));
-	return r.kind === "ok";
+	const r = update(ownerId, (l) => os.time() < holdEnd ? markHold(l, instanceId, tid, now, holdEnd, info) : undefined);
+	if (r.kind !== "ok") return false;
+	const entry = r.ledger[instanceId];
+	return entry?.dir === "hold" && entry.tid === tid && entry.to === info.to && entry.holdUntil === holdEnd;
 }
 
 /** Removes the thief's pending receipt of tid (the owner refused). Returns true when the write went through. */
@@ -124,7 +112,11 @@ export function settleOnJoin(player: Player, p: Profile): boolean {
 	const now = os.time();
 	const mine = read(userId);
 	if (mine.kind !== "ok") return false;
-	const confirmed: Record<string, boolean> = {};
+	if (next(mine.ledger)[0] === undefined) {
+		accountTransfers(p, {}, now);
+		return true;
+	}
+	const confirmed = new Map<string, string>();
 	const givers = new Map<number, Ledger>();
 	for (const [id, v] of pairs(mine.ledger)) {
 		const e = v as LedgerEntry;
@@ -137,11 +129,20 @@ export function settleOnJoin(player: Player, p: Profile): boolean {
 			givers.set(e.from, giver);
 		}
 		const g = giver[id as string];
-		if (g !== undefined && g.dir === "out" && g.tid === e.tid) confirmed[id as string] = true;
+		if (e.to !== userId) return false;
+		if (g?.dir === "out" && g.tid === e.tid && g.from === e.from && g.to === userId && g.charId === e.charId)
+			confirmed.set(id as string, e.tid);
 	}
-	const settled = update(userId, (old) => settleOnLoad(old, now, confirmed));
+	const settled = update(userId, (old) => {
+		const valid: Record<string, boolean> = {};
+		for (const [uid, tid] of confirmed) if (old[uid]?.tid === tid) valid[uid] = true;
+		return settleOnLoad(old, now, valid, p.receipts);
+	});
 	if (settled.kind !== "ok") return false;
-	p.generals = applyLedger(p.generals, settled.ledger);
+	const active = new Set<string>();
+	for (const [, entry] of pairs(settled.ledger)) active.add((entry as LedgerEntry).tid);
+	for (const [tid] of pairs(p.receipts)) if (!active.has(tid as string)) delete p.receipts[tid as string];
+	accountTransfers(p, settled.ledger, now);
 	if (!p.generals.some((g) => g.instanceId === p.companionId)) p.companionId = undefined;
 	const kept = p.generals;
 	p.city = { slots: p.city.slots.filter((s) => kept.some((g) => g.uid === s.uid)) };

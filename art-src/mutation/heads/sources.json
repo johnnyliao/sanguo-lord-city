@@ -1,0 +1,70 @@
+{
+  "caocao_Head": {
+    "mesh": "rbxassetid://94595023814357",
+    "uri": "rbxassetid://100808250035515"
+  },
+  "daqiao_Head": {
+    "mesh": "rbxassetid://135372087865366",
+    "uri": "rbxassetid://140076097242942"
+  },
+  "guanyu_Head": {
+    "mesh": "rbxassetid://83864364148669",
+    "uri": "rbxassetid://101522543835135"
+  },
+  "machao_FaceMask": {
+    "mesh": "rbxassetid://77805970916159",
+    "uri": "rbxassetid://102168011432932"
+  },
+  "machao_Head": {
+    "mesh": "rbxassetid://83341312933682",
+    "uri": "rbxassetid://81204526484874"
+  },
+  "simayi_Head": {
+    "mesh": "rbxassetid://132211003353843",
+    "uri": "rbxassetid://103026573872193"
+  },
+  "sunce_Head": {
+    "mesh": "rbxassetid://131043719427140",
+    "uri": "rbxassetid://109877212858161"
+  },
+  "sunquan_Head": {
+    "mesh": "rbxassetid://115781729675811",
+    "uri": "rbxassetid://131511534054551"
+  },
+  "xiaoqiao_Head": {
+    "mesh": "rbxassetid://139032221830317",
+    "uri": "rbxassetid://131007515809919"
+  },
+  "xuchu_Head": {
+    "mesh": "rbxassetid://133787127484449",
+    "uri": "rbxassetid://72330305010494"
+  },
+  "xuchu_TigerPelt": {
+    "mesh": "rbxassetid://81492124674307",
+    "uri": "rbxassetid://111588701159588"
+  },
+  "zhangfei_Head": {
+    "mesh": "rbxassetid://115303882921344",
+    "uri": "rbxassetid://88539828973129"
+  },
+  "zhangliao_Head": {
+    "mesh": "rbxassetid://104687799985578",
+    "uri": "rbxassetid://102757939851468"
+  },
+  "zhaoyun_Head": {
+    "mesh": "rbxassetid://134576361191417",
+    "uri": "rbxassetid://127498307663531"
+  },
+  "zhenji_Head": {
+    "mesh": "rbxassetid://100248647999571",
+    "uri": "rbxassetid://134870620292905"
+  },
+  "zhouyu_Head": {
+    "mesh": "rbxassetid://71264336441740",
+    "uri": "rbxassetid://118027942988454"
+  },
+  "zhugeliang_Head": {
+    "mesh": "rbxassetid://122399670216232",
+    "uri": "rbxassetid://103156184754985"
+  }
+}

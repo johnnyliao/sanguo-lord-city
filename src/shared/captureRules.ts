@@ -22,6 +22,7 @@ export interface CaptureOffer {
 	charId: string;
 	position: Vector3;
 	rarity: Rarity;
+	storm?: boolean;
 	expires: number;
 }
 

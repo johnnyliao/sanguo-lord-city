@@ -1,3 +1,4 @@
+import { armorPlate } from "./goldArmor";
 import { shadeWarriorHead } from "./demonHead";
 // The carved armour and the luminous channels are separate, pre-baked meshes.
 // Fit both from the same local frame so the lines always sit in the engraving.
@@ -116,6 +117,10 @@ function mantleCloth(b: Build, r: Rig, frame: CFrame, span: number, depth: numbe
 
 export function equipDemonArmor(b: Build, r: Rig): void {
 	horns(b, r);
+	const plated = new Set<BasePart>();
+	for (const part of r.model.GetChildren()) {
+		if (part.IsA("MeshPart") && armorPlate(b, part, "demon")) plated.add(part);
+	}
 	if (!wearsDemonRobes(r)) shadeWarriorHead(b, r);
 	const gear = storage.FindFirstChild("GearMeshes");
 	if (!gear) return;
@@ -142,7 +147,7 @@ export function equipDemonArmor(b: Build, r: Rig): void {
 		b.restore.push(() => { part.LocalTransparencyModifier = old; });
 	}
 	function line(limb: BasePart): void {
-		if (lined.has(limb)) return;
+		if (plated.has(limb) || lined.has(limb)) return;
 		lined.add(limb);
 		const surface = limb.FindFirstChildOfClass("SurfaceAppearance");
 		const tint = surface ?? limb;
@@ -209,7 +214,7 @@ export function equipDemonArmor(b: Build, r: Rig): void {
 	if (wearsDemonRobes(r)) {
 		// TextureID ignores the part tint. Use the same mesh and UVs with a vertex tint.
 		for (const limb of r.model.GetChildren()) {
-			if (!limb.IsA("MeshPart") || limb.Name === "Head" || limb.Name === "HumanoidRootPart") continue;
+			if (!limb.IsA("MeshPart") || plated.has(limb) || limb.Name === "Head" || limb.Name === "HumanoidRootPart") continue;
 			// These two hand meshes also contain the ends of the sleeves.
 			const hand = limb.Name === "LeftHand" || limb.Name === "RightHand";
 			if (hand && id !== "zhouyu" && id !== "daqiao") continue;

@@ -1,3 +1,5 @@
+import { getFieldRemotes } from "shared/fieldNet";
+import { meleeGap, MELEE_HEIGHT } from "shared/fieldCombat";
 import { ENEMY_GROUP } from "./collisionGroups";
 // Field enemies: 黃巾賊 and 黃巾精英賊 (R15 bandits with a spear) and wild generals. They run at the nearest lord and swing at it
 // when it is in reach (a short wind-up, then the blow lands). Damage to players goes through the player's Humanoid. Damage to enemies
@@ -6,9 +8,10 @@ import { COUNTRY_INFO, RAW_CHARACTERS } from "shared/combat/data";
 import { factionColor } from "shared/factionColor";
 import { applyBlow, recordHit, startFight } from "./contribution";
 import { attachEnemyPlate } from "./enemyPlate";
-import { attachEnemyWeapon } from "./enemyWeapon";
+import { attachEnemyWeapon, npcHit, npcSweep } from "./enemyWeapon";
 import { generalModel } from "./generalModel";
 
+const field = getFieldRemotes();
 const Players = game.GetService("Players");
 const Workspace = game.GetService("Workspace");
 const ServerStorage = game.GetService("ServerStorage");
@@ -303,7 +306,7 @@ function strike(e: Enemy, target: BasePart): void {
 	if (hum === undefined || hum.Health <= 0) return;
 	const to = new Vector3(target.Position.X - e.root.Position.X, 0, target.Position.Z - e.root.Position.Z);
 	const dist = to.Magnitude;
-	if (math.abs(target.Position.Y - e.root.Position.Y) > 5 || dist > e.reach + REACH_SLACK) return;
+	if (math.abs(target.Position.Y - e.root.Position.Y) > MELEE_HEIGHT || dist > e.reach + REACH_SLACK) return;
 	if (dist > 0.01) {
 		const look = e.root.CFrame.LookVector;
 		const facing = new Vector3(look.X, 0, look.Z).Unit.Dot(to.Unit);
@@ -322,9 +325,13 @@ function strike(e: Enemy, target: BasePart): void {
 			player.SetAttribute("GuardHP", shield - absorbed);
 			damage -= absorbed;
 		}
-	}
-	if (player) applyBlow(e.model, player, hum, damage, absorbed);
-	else hum.TakeDamage(damage);
+		const before = hum.Health;
+		applyBlow(e.model, player, hum, damage, absorbed);
+		npcHit(player, e.model, hum, before);
+		if (hum.Health > 0 && hum.Health < before && dist > 0.01 && !target.Anchored && target.AssemblyMass < math.huge && !hum.PlatformStand) {
+			target.ApplyImpulse(to.Unit.mul(target.AssemblyMass * 7));
+		}
+	} else hum.TakeDamage(damage);
 }
 
 /** Advances the swing in progress: clip start, the blow, and the end (the idle clip comes back). */
@@ -334,9 +341,12 @@ function updateSwing(e: Enemy, now: number): void {
 	if (!s.played && now >= s.playAt) {
 		s.played = true;
 		// Commit to the direction shown during windup. Sidestepping still dodges.
-		if (e.kind !== "normal" && s.target.Parent && s.target.Position.sub(e.root.Position).Magnitude > e.reach - 1) {
-			e.humanoid.MoveTo(e.root.Position.add(e.root.CFrame.LookVector.mul(3.5)));
+		if (e.kind !== "normal" && s.target.Parent) {
+			const forward = e.root.CFrame.LookVector;
+			const room = s.target.Position.sub(e.root.Position).Dot(forward) - meleeGap(e.kind);
+			if (room > 0.5) e.humanoid.MoveTo(e.root.Position.add(forward.mul(math.min(room, 3.5))));
 		}
+		npcSweep(e.model);
 		e.anims.attack?.Play(0.05);
 	}
 	if (!s.resolved && now >= s.impactAt) {
@@ -358,8 +368,9 @@ function step(): void {
 			const offset = e.pullCenter.sub(e.root.Position);
 			const flat = new Vector3(offset.X, 0, offset.Z);
 			// Ease to a stop outside the lord. Physics still blocks the slide at walls.
-			if (flat.Magnitude > 3.3) {
-				const speed = math.min(29, (flat.Magnitude - 3.3) * 12);
+			const gap = meleeGap(e.kind);
+			if (flat.Magnitude > gap) {
+				const speed = math.min(29, (flat.Magnitude - gap) * 12);
 				const y = math.clamp(e.root.AssemblyLinearVelocity.Y, -24, 0);
 				e.root.AssemblyLinearVelocity = flat.Unit.mul(speed).add(Vector3.yAxis.mul(y));
 			}
@@ -371,6 +382,23 @@ function step(): void {
 			e.root.AssemblyAngularVelocity = Vector3.zero;
 			e.root.CFrame = new CFrame(e.root.Position);
 			e.humanoid.ChangeState(Enum.HumanoidStateType.GettingUp);
+		}
+		// Counter movement overshoot without teleporting through walls or imparting vertical force.
+		const foe = e.target;
+		if (foe?.Parent) {
+			const delta = e.root.Position.sub(foe.Position);
+			const away = new Vector3(delta.X, 0, delta.Z);
+			const short = meleeGap(e.kind) - away.Magnitude;
+			if (short > -4 && math.abs(delta.Y) <= MELEE_HEIGHT) {
+				const axis = away.Magnitude > 0.01 ? away.Unit : Vector3.xAxis;
+				const v = e.root.AssemblyLinearVelocity;
+				const approach = math.clamp(foe.AssemblyLinearVelocity.Dot(axis), 0, 20);
+				const room = -short - approach * 0.12;
+				// Brake before contact when both sides are closing. Retain sideways and upward velocity.
+				const correction = (short > 0 ? math.min(12, short * 16) : -math.max(0, room) * 10) - v.Dot(axis);
+				if (correction > 0) e.root.AssemblyLinearVelocity = v.add(axis.mul(correction));
+				if (short > 0.1 || (approach > 1 && room <= 0)) e.humanoid.Move(Vector3.zero);
+			}
 		}
 		if (e.swing !== undefined) {
 			updateSwing(e, now);
@@ -389,15 +417,19 @@ function step(): void {
 				const v = target.AssemblyLinearVelocity;
 				const lead = new Vector3(v.X, 0, v.Z).mul(e.kind === "normal" ? 0 : 0.22);
 				const flank = e.owner !== undefined || planar.Magnitude <= e.reach ? 0 : planar.Magnitude > 9 ? 2.6 : 1.4;
-				const goal = target.Position.add(side.mul(flank)).sub(toward.mul(3.3));
-				e.humanoid.MoveTo(lead.Magnitude < 5 ? goal.add(lead) : goal);
+				const gap = meleeGap(e.kind);
+				const goal = target.Position.add(side.mul(flank)).sub(toward.mul(gap - 0.85));
+				const safeLead = lead.sub(toward.mul(math.min(0, lead.Dot(toward))));
+				e.humanoid.MoveTo(lead.Magnitude < 5 ? goal.add(safeLead) : goal);
 			}
 		}
 		const t = e.target;
 		if (t === undefined || t.Parent === undefined) continue;
-		const dist = t.Position.sub(e.root.Position).Magnitude;
+		const delta = t.Position.sub(e.root.Position);
+		if (math.abs(delta.Y) > MELEE_HEIGHT) continue;
+		const dist = new Vector3(delta.X, 0, delta.Z).Magnitude;
 		const rush = e.kind !== "normal" && dist <= e.reach + 3;
-		if ((dist <= e.reach || rush) && now >= e.nextAttack) startSwing(e, t, now);
+		if ((dist <= e.reach + 0.2 || rush) && now >= e.nextAttack) startSwing(e, t, now);
 	}
 }
 
@@ -523,7 +555,7 @@ export function livingEnemies(): EnemyView[] {
 }
 
 /** Applies damage (through the Humanoid) and remembers the attacker so EnemyDefeated can name the killer. */
-export function damageEnemy(model: Model, amount: number, attacker: Player): void {
+export function damageEnemy(model: Model, amount: number, attacker: Player, secondary = false): void {
 	const e = enemies.get(model);
 	if (e === undefined || e.dead) return;
 	const before = e.humanoid.Health;
@@ -531,11 +563,15 @@ export function damageEnemy(model: Model, amount: number, attacker: Player): voi
 	e.lastAttacker = attacker;
 	e.humanoid.TakeDamage(amount);
 	// TakeDamage can leave Health negative until the next simulation step.
-	if (e.kind === "general") recordHit(model, attacker, before - math.max(0, e.humanoid.Health));
+	const dealt = before - math.max(0, e.humanoid.Health);
+	if (e.kind === "general") recordHit(model, attacker, dealt);
+	if (secondary && dealt > 0 && attacker.Parent === Players) {
+		field.Hit.FireClient(attacker, model, dealt, e.root.Position, undefined, undefined, -1);
+	}
 }
 
 /** Keep the humanoid upright. A committed swing resists light taps. */
-export function knockEnemy(model: Model, velocity: Vector3, force: "light" | "heavy" = "light", pullCenter?: Vector3): void {
+export function knockEnemy(model: Model, velocity: Vector3, force: "light" | "heavy" = "light", pullCenter?: Vector3, attacker?: Player): void {
 	const heavy = force !== "light";
 	const e = enemies.get(model);
 	if (!e || e.dead || e.humanoid.Health <= 0) return;
@@ -551,6 +587,28 @@ export function knockEnemy(model: Model, velocity: Vector3, force: "light" | "he
 	e.root.AssemblyAngularVelocity = Vector3.zero;
 	const flat = new Vector3(velocity.X, 0, velocity.Z);
 	const impulse = flat.mul(heavy ? 0.82 : 0.29);
+	if (heavy && attacker && !pullCenter && flat.Magnitude > 0) {
+		const axis = flat.Unit;
+		e.stunUntil = now + 0.42;
+		e.humanoid.PlatformStand = true;
+		e.root.AssemblyAngularVelocity = Vector3.yAxis.Cross(axis).mul(14);
+		e.root.AssemblyLinearVelocity = impulse.add(new Vector3(0, 21, 0));
+		const params = new RaycastParams();
+		params.RespectCanCollide = true;
+		params.FilterDescendantsInstances = [model];
+		params.FilterType = Enum.RaycastFilterType.Exclude;
+		task.spawn(() => {
+			while (os.clock() < now + 0.32 && !e.dead && e.root.Parent && e.humanoid.PlatformStand) {
+				const wall = game.GetService("Workspace").Raycast(e.root.Position, axis.mul(2.2), params);
+				if (wall && wall.Instance.Anchored && wall.Normal.Dot(axis) < -0.6) {
+					if (attacker.Parent && visibleTo(model, attacker)) damageEnemy(model, 5, attacker, true);
+					break;
+				}
+				task.wait(0.04);
+			}
+		});
+		return;
+	}
 	e.root.AssemblyLinearVelocity = new Vector3(impulse.X, math.clamp(e.root.AssemblyLinearVelocity.Y, -24, 0), impulse.Z);
 }
 

@@ -1,10 +1,11 @@
+import { armorPlate, sweepGold, type Finish } from "./goldArmor";
 import { paintEyes, type EyeLight } from "./mutationEyes";
 import { rimSpread } from "shared/mutationVisual";
 import { GLOW_DOT } from "./lightningPreviewFx";
 import type { Build } from "./mutationLooks";
+import { headMaps } from "./headMaps";
 import { silverAtlas } from "./silverAtlas";
 
-type Finish = "silver" | "gold" | "thunder" | "demon";
 const assets = game.GetService("AssetService");
 const white = Color3.fromRGB(246, 250, 255);
 const steel = Color3.fromRGB(177, 193, 209);
@@ -51,10 +52,11 @@ interface AtlasBatch {
 }
 const batches = new Map<string, AtlasBatch>();
 
+let imageAccessDenied = false;
 function metalMap(uri: string, head: boolean, finish: Finish, batch: AtlasBatch, regrade?: (image: EditableImage) => void): EditableImage | undefined {
 	let source: EditableImage | undefined;
 	let image: EditableImage | undefined;
-	const [ok] = pcall(() => {
+	const [ok, reason] = pcall(() => {
 		const size = head ? new Vector2(256, 256) : new Vector2(128, 128);
 		let pixels: buffer;
 		if (batch.pixels) {
@@ -151,6 +153,10 @@ function metalMap(uri: string, head: boolean, finish: Finish, batch: AtlasBatch,
 	});
 	source?.Destroy();
 	if (ok) return image;
+	if (tostring(reason).find("EditableImage is not accessible", 1, true)[0] !== undefined) {
+		imageAccessDenied = true;
+		warn("[mutation] EditableImage 未開放，未烘焙部位使用備援材質");
+	}
 	image?.Destroy();
 	return undefined;
 }
@@ -178,9 +184,9 @@ function request(build: Build, uri: string, head: boolean, finish: Finish, meshI
 	const waiting = batches.get(sourceKey);
 	const batch: AtlasBatch = waiting ?? { jobs: [] };
 	const job = () => {
-		if (entry.users === 0) return;
+		if (entry.users === 0 || imageAccessDenied) return;
 		let image = metalMap(uri, head, finish, batch, regrade);
-		if (!image && priority && entry.users > 0) {
+		if (!image && !imageAccessDenied && priority && entry.users > 0) {
 			task.wait(0.5);
 			if (entry.users > 0) image = metalMap(uri, head, finish, batch, regrade);
 		}
@@ -233,12 +239,14 @@ export function coat(build: Build, part: BasePart, robes: boolean, finish: Finis
 		(part.Name === "FaceMask" || part.Name === "TigerPelt"));
 	const cloth = robes && part.Parent === build.rig.model &&
 		["Torso", "Leg", "Arm"].some((region) => part.Name.find(region)[0] !== undefined);
+	if (part.IsA("MeshPart") && armorPlate(build, part, finish)) return;
 	const material = part.Material;
 	const reflectance = part.Reflectance;
 	const color = part.Color;
 	const mesh = part.IsA("MeshPart") ? part : undefined;
 	const surface = part.FindFirstChildOfClass("SurfaceAppearance");
 	const texture = mesh?.TextureContent;
+	const originalTint = surface?.Color;
 	const uri = mesh && (surface ? silverAtlas.get(mesh.MeshId) ?? mesh.TextureID : mesh.TextureID);
 	build.restore.push(() => {
 		if (!part.Parent) return;
@@ -246,16 +254,55 @@ export function coat(build: Build, part: BasePart, robes: boolean, finish: Finis
 		part.Reflectance = reflectance;
 		part.Color = color;
 		if (mesh && texture) mesh.TextureContent = texture;
-		if (surface) surface.Parent = part;
+		if (surface && originalTint) {
+			surface.Color = originalTint;
+			surface.Parent = part;
+		}
 	});
-	if (!head) {
+	// Faces, helmets and the outer mask/pelt have baked colour and eye pixels.
+	// Resolve these before any editable-image access or device quality checks.
+	const baked = mesh && headMaps.get(mesh.MeshId)?.[finish];
+	if (mesh && baked) {
 		if (surface) surface.Parent = undefined;
-		if (mesh) mesh.TextureID = "";
-		part.Material = finish === "thunder" && part.Name === "Blade" ? Enum.Material.Neon : cloth ? Enum.Material.SmoothPlastic : Enum.Material.Metal;
-		part.Reflectance = finish === "gold" ? (cloth ? 0.065 : 0.13) : (cloth ? 0.045 : 0.085);
-		part.Color = finish === "demon" ? Color3.fromRGB(113, 48, 177) : finish === "thunder" ? Color3.fromRGB(137, 211, 255) : finish === "gold" ? (cloth ? sunlight : amber) : (cloth ? white : steel);
+		mesh.TextureID = baked;
+		mesh.Color = new Color3(1, 1, 1);
+		return;
 	}
-	if (!mesh || !uri || uri === "") return;
+	// Keep the source engravings even while the processed atlas loads or is unavailable.
+	if (part !== build.rig.head) {
+		const tint = finish === "demon" ? Color3.fromRGB(157, 83, 255)
+			: finish === "thunder" ? Color3.fromRGB(110, 203, 255)
+			: finish === "gold" ? Color3.fromRGB(255, 191, 62) : Color3.fromRGB(204, 228, 255);
+		if (surface) {
+			surface.Color = tint;
+			return;
+		}
+		// A plain MeshPart texture ignores part.Color. Reuse the robe technique on
+		// rigid textured pieces only. The original still drives joints and grips.
+		if (mesh && mesh.TextureID !== "" && math.min(mesh.MeshSize.X, mesh.MeshSize.Y, mesh.MeshSize.Z) > 0) {
+			const shell = build.part("MutationDetail", Enum.PartType.Block, mesh.Size, mesh.CFrame,
+				mesh, new Color3(1, 1, 1), Enum.Material.SmoothPlastic);
+			const detail = new Instance("SpecialMesh");
+			detail.MeshType = Enum.MeshType.FileMesh;
+			detail.MeshId = mesh.MeshId;
+			detail.TextureId = mesh.TextureID;
+			detail.Scale = mesh.Size.div(mesh.MeshSize);
+			detail.VertexColor = finish === "gold" ? new Vector3(1.5, 0.86, 0.18)
+				: finish === "thunder" ? new Vector3(0.3, 0.92, 1.55)
+				: finish === "demon" ? new Vector3(0.64, 0.23, 1.18) : new Vector3(0.86, 1.05, 1.3);
+			detail.Parent = shell;
+			shell.Transparency = mesh.Transparency;
+			const previous = mesh.LocalTransparencyModifier;
+			mesh.LocalTransparencyModifier = 1;
+			build.restore.push(() => { if (mesh.Parent) mesh.LocalTransparencyModifier = previous; });
+			return;
+		} else {
+			part.Material = cloth ? Enum.Material.SmoothPlastic : Enum.Material.Metal;
+			part.Reflectance = cloth ? 0.025 : 0.055;
+			part.Color = tint;
+		}
+	}
+	if (imageAccessDenied || !mesh || !uri || uri === "") return;
 	const priority = head || part.Name === "FaceMask" || part.Name === "TigerPelt" || part.Parent?.Name === "Weapon";
 	request(build, uri, head, finish, mesh.MeshId, priority, regrade, (image, light) => {
 		if (!mesh.Parent) return;
@@ -289,6 +336,7 @@ export function equipMetal(build: Build, robes: boolean, star: string, finish: F
 		light.Range = r.h * 0.88;
 		light.Enabled = false;
 		light.Parent = r.upper;
+		sweepGold(build, light);
 		build.extras.push(light);
 		build.onFull.push((full) => { light.Enabled = full; });
 	}
@@ -322,7 +370,7 @@ export function addRim(build: Build, id: string): void {
 	edge.Adornee = r.model;
 	edge.DepthMode = Enum.HighlightDepthMode.Occluded;
 	edge.FillColor = color;
-	edge.FillTransparency = id === "thunder" ? 0.92 : 1;
+	edge.FillTransparency = id === "demon" ? 1 : id === "silver" ? 0.78 : 0.74;
 	edge.OutlineColor = color;
 	edge.OutlineTransparency = 0;
 	edge.Parent = build.folder;

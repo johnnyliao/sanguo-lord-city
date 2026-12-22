@@ -1,11 +1,26 @@
 // Field combat tuning and pure hit rules (studs, seconds). No Instances here: positions and look vectors in, hit target ids out.
 // The server calls these with server-side positions; the client only uses the numbers for its cooldown ring.
-import type { LordWeapon } from "shared/net";
+import { TICK_RATE, type LordWeapon } from "shared/net";
+import { LORD_FAN_SPAWN_TICK } from "shared/combat/constants";
 
 export type AttackShape = "arc" | "thrust" | "projectile";
+/** NPC strikes and separation must agree at camp and platform edges. */
+export const MELEE_HEIGHT = 5;
+
+/** Centre spacing includes the forward hand on the swing. Elite bandits are scaled 1.3x. */
+export function meleeGap(kind: unknown) {
+	return kind === "elite" ? 5.6 : kind === "general" ? 5.2 : 4.8;
+}
+
 export const FAN_OFFSET = 1.5;
 export const FAN_RELEASE_RADIUS = 16;
 export const SPEAR_CONTACT = 0.145;
+
+/** Keep a committed thrust inside a 60-degree turn, even if the target crosses behind us. */
+export function spearFacing(aim: Vector3, offset: Vector3): Vector3 {
+	const live = flatDir(offset);
+	return live && live.Dot(aim) > 0.5 ? live : aim;
+}
 
 export interface AttackDef {
 	shape: AttackShape;
@@ -169,7 +184,21 @@ export function dps(weapon: LordWeapon): number {
 	return d.damage / d.cooldown;
 }
 
-/** Runs the pure checks; returns the failed ones (empty = all passed). */
+/** Lead the initial cast only. The wave still flies straight and can be dodged. */
+export function fanAim(delta: Vector3, velocity: Vector3, delay = 0): Vector3 | undefined {
+	const offset = new Vector3(delta.X, 0, delta.Z);
+	const speed = ATTACKS.fan.speed;
+	const travel = (distance: number) => delay + LORD_FAN_SPAWN_TICK / TICK_RATE + math.max(0, distance - FAN_OFFSET) / speed;
+	const motion = new Vector3(velocity.X, 0, velocity.Z);
+	// Short launches and knockback do not predict a sustained running direction.
+	if (motion.Magnitude > 24 || offset.Magnitude < 5) return flatDir(offset);
+	const estimate = offset.add(motion.mul(travel(offset.Magnitude)));
+	const lead = motion.mul(travel(estimate.Magnitude));
+	const predicted = offset.add(lead);
+	return predicted.Dot(offset) > 0 ? flatDir(predicted) : flatDir(offset);
+}
+
+/** Runs the pure checks and returns failures. */
 export function selfTestFieldCombat(): string[] {
 	const fails: string[] = [];
 	const check = (name: string, ok: boolean): void => {
@@ -196,6 +225,20 @@ export function selfTestFieldCombat(): string[] {
 	check("spear ultimate edge: 4 studs aside hits, 6 misses", ultimateHits("spear", o, fwd, [at(5, 4, -10), at(3, 6, -10)]).size() === 1);
 	check("dps of the three weapons within 5 percent", math.abs(dps("sword") - dps("spear")) / dps("sword") < 0.05 && math.abs(dps("sword") - dps("fan")) / dps("sword") < 0.05);
 	check("combo resets and wraps", comboStep(3, 0.7) === 4 && comboStep(4, 0.5) === 1 && comboStep(2, 1.2) === 1);
+	for (const kind of ["normal", "elite", "general"]) {
+		const target = at(1, 0, -meleeGap(kind));
+		for (const weapon of ["sword", "spear"] as const) {
+			check(weapon + " reaches " + kind + " outside hand clearance", attackHits(weapon, o, fwd, [target]).size() === 1);
+		}
+	}
+	check("spear tracks side movement", spearFacing(fwd, new Vector3(3, 1, -8)).X > 0.3);
+	check("spear never turns around mid-thrust", spearFacing(fwd, new Vector3(0, 0, 3)) === fwd);
+	const across = fanAim(new Vector3(0, 0, -30), new Vector3(16, 0, 0));
+	check("fan leads a running enemy", across !== undefined && across.X > 0.2 && across.X < 0.25 && across.Y === 0);
+	const delayed = fanAim(fwd.mul(30), new Vector3(16, 0, 0), 0.1);
+	check("fan accounts for replicated movement", delayed !== undefined && across !== undefined && delayed.X > across.X);
+	check("fan ignores launch velocity", fanAim(fwd.mul(20), new Vector3(38, 21, 0)) === fwd);
+	check("fan skips coincident target", fanAim(Vector3.zero, Vector3.zero) === undefined);
 	check("flatDir rejects zero", flatDir(new Vector3(0, 5, 0)) === undefined);
 	check("flatDir rejects NaN", flatDir(new Vector3(0 / 0, 0, 1)) === undefined);
 	check("flatDir normalises", math.abs((flatDir(new Vector3(3, 9, 4)) as Vector3).Magnitude - 1) < 1e-6);

@@ -1,3 +1,4 @@
+import { sweep } from "shared/strikeTrail";
 import { combatClock } from "./fieldImpact";
 import { ultimateFx } from "./fieldUltimate";
 import { LORD_FAN_SPAWN_TICK } from "shared/combat/constants";
@@ -167,9 +168,12 @@ export function createFieldFx(): FieldFx {
 			const idx = idxOf(userId);
 			const model = modelOf(idx);
 			if (model === undefined) return;
+			const attack = attackOf(model, weapon);
+			const tip = model.FindFirstChild("Weapon")?.FindFirstChild("StrikeTrail", true);
+			if (tip?.IsA("Trail")) sweep(tip, kind === "ultimate" ? 0.58 : 0.32);
 			armSwing(model, kind === "ultimate");
 			if (kind === "attack") {
-				attackOf(model, weapon).play();
+				attack.play();
 				if (weapon === "fan") {
 					const def = ATTACKS.fan;
 					const arm = armById(model.GetAttribute("FieldWeapon"));
@@ -185,7 +189,7 @@ export function createFieldFx(): FieldFx {
 				return;
 			}
 			ultimateFx(weapon, origin, aim, idx === 0);
-			attackOf(model, weapon).play();
+			attack.play();
 		},
 	};
 }

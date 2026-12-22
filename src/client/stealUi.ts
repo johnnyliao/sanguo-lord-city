@@ -98,15 +98,27 @@ function ownPlot(): number | undefined {
 }
 
 /** Where the arrow points now: the own gate, or the root of the general (followed while it moves). */
+let orders: import("shared/cityNet").CityRoster["revenge"] = [];
+let orderIndex = 0;
 const reclaim = button(gui, "復仇", UDim2.fromOffset(152, 42), new UDim2(0.5, -76, 0, 65), Color3.fromHex("9a3d37"));
 reclaim.Visible = false;
+remotes.Roster.OnClientEvent.Connect((r: import("shared/cityNet").CityRoster) => { orders = r.revenge ?? []; });
+function currentOrder() {
+	const active = orders.filter(t => t.at + 600 > Workspace.GetServerTimeNow());
+	return active.size() ? active[orderIndex % active.size()] : undefined;
+}
 reclaim.Activated.Connect(() => {
 	const uid = player.GetAttribute("NpcRevenge");
 	if (typeIs(uid, "string")) {
 		remotes.Reclaim.FireServer(uid);
 		return;
 	}
+	const order = currentOrder();
+	if (order) remotes.Reclaim.FireServer(order.generalUid);
 });
+const nextOrder = button(gui, "換", UDim2.fromOffset(40, 42), new UDim2(0.5, 80, 0, 65), PANEL_COLOR);
+nextOrder.Visible = false;
+nextOrder.Activated.Connect(() => { orderIndex++; });
 player.GetAttributeChangedSignal("GuideNpcTheft").Connect(() => {
 	guideName = "";
 	nextGuide = 0;
@@ -145,9 +157,18 @@ function targetOf(): Vector3 | undefined {
 	const revenge = player.GetAttribute("NpcRevenge");
 	if (track === "npc" || (player.GetAttribute("NpcPursuit") && track === "")) {
 		reclaim.Visible = revenge !== undefined;
+		nextOrder.Visible = false;
 		reclaim.Text = "復仇 · NPC 太守";
 		const guard = Workspace.FindFirstChild(`NpcRaid${player.UserId}`);
 		return guard?.IsA("Model") ? guard.PrimaryPart?.Position : undefined;
+	}
+	const order = currentOrder();
+	reclaim.Visible = order !== undefined && track === "";
+	nextOrder.Visible = reclaim.Visible && orders.size() > 1;
+	if (order && reclaim.Visible) {
+		const thief = Players.GetPlayerByUserId(order.thiefId);
+		reclaim.Text = `復仇 · ${thief?.DisplayName ?? "離線"} ${math.ceil(order.at + 600 - Workspace.GetServerTimeNow())}秒`;
+		return thief?.Character?.PrimaryPart?.Position;
 	}
 	if (track === "") return player.GetAttribute("GuideNpcTheft") ? guideCity() : undefined;
 	if (track === "gate") {

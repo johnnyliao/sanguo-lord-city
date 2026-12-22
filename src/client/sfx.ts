@@ -22,6 +22,11 @@ function cue(id: number, volume: number, maxLen = 0, gap = 0.05): Cue {
 
 const CUES: Record<string, Cue> = {
 	// 主城。音量依素材最響的 20 ms 和用途調整。
+	// 升級專用的重拍、上行三音與尾韻。
+	levelDrum: cue(9113535176, 0.17, 0.65),
+	levelLow: cue(9119447936, 1.4, 0.35),
+	levelMid: cue(9119447936, 1.2, 0.35),
+	levelHigh: cue(9119447936, 1.6, 1.35),
 	click: cue(9119717523, 0.16, 0, 0.09),
 	coin: cue(9113849492, 0.76, 0.72, 0.45),
 	reward: cue(9119447936, 1.25, 1.55, 0.9),
@@ -184,6 +189,7 @@ export function preload(): void {
 
 // Skip leading silence only on direct playback. Armory layers have their own trim.
 const starts: Record<string, number> = {
+	levelLow: 0.43, levelMid: 0.43, levelHigh: 0.43,
 	coin: 0.085, ready: 0.43, reward: 0.43, equip: 0.045, travel: 0.71,
 	punch: 0.16, down: 0.06, swing_fan: 0.85, swing_glaive: 0.73,
 };
@@ -199,6 +205,10 @@ export function play(key: string): void {
 	const s = t.Clone();
 	s.Parent = t.Parent;
 	s.TimePosition = starts[key] ?? 0;
+	if (key === "levelDrum") s.PlaybackSpeed = 0.78;
+	if (key === "levelLow") s.PlaybackSpeed = 0.8;
+	if (key === "levelMid") s.PlaybackSpeed = 1;
+	if (key === "levelHigh") s.PlaybackSpeed = 1.2;
 	if (key === "alarm") s.PlaybackSpeed = 0.72;
 	if (key === "knock") s.PlaybackSpeed = 1.28;
 	if (key === "heal") s.PlaybackSpeed = 1.4;

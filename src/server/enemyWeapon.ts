@@ -1,6 +1,36 @@
 // Server: a wild general holds its own weapon (ServerStorage.Weapons.<charId>, the same templates the lords' weapons come from),
 // welded to its hands the way client weapons.ts attachWeapons does. Done on the server so every client sees it and streaming
 // cannot drop it.
+import { strikeTrail, sweep } from "shared/strikeTrail";
+import { weaponTypeOf } from "shared/loadout";
+import { getFieldRemotes } from "shared/fieldNet";
+
+export function npcSweep(model: Model) {
+	const weapon = model.FindFirstChild("Weapon");
+	if (!weapon) return;
+	const existing = weapon.FindFirstChild("StrikeTrail", true);
+	if (existing?.IsA("Trail")) return sweep(existing, 0.48);
+	const grip = weapon.FindFirstChild("RightGrip", true) ?? weapon.FindFirstChild("LeftGrip", true);
+	const part = grip?.Parent;
+	if (!grip?.IsA("Attachment") || !part?.IsA("BasePart")) return;
+	const s = part.Size;
+	const axis = s.X >= math.max(s.Y, s.Z) ? Vector3.xAxis : s.Y >= s.Z ? Vector3.yAxis : Vector3.zAxis;
+	const tip = axis.mul(axis.Dot(s) * (grip.Position.Dot(axis) > 0 ? -0.5 : 0.5));
+	const color = model.GetAttribute("EnemyKind") ? Color3.fromRGB(255, 120, 55) : Color3.fromRGB(89, 227, 255);
+	sweep(strikeTrail(part, tip.mul(0.64), tip, color), 0.48);
+}
+
+const field = getFieldRemotes();
+export function npcHit(player: Player, attacker: Model, victim: Humanoid, before: number) {
+	const damage = before - math.max(0, victim.Health);
+	const root = victim.RootPart;
+	if (damage <= 0 || !root || !player.Parent) return;
+	const id = attacker.GetAttribute("CharId");
+	const kind = typeIs(id, "string") ? weaponTypeOf(id) : "polearm";
+	const weapon = kind === "fan" || kind === "sword" ? kind : "spear";
+	field.Hit.FireClient(player, victim.Parent, damage, root.Position, undefined, weapon, 1, victim.Health <= 0, attacker);
+}
+
 const ServerStorage = game.GetService("ServerStorage");
 
 /** Clones ServerStorage.Weapons.<charId> into `model`, welded by its RightGrip / LeftGrip attachments. Silent when there is none. */

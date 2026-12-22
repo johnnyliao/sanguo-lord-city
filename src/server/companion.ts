@@ -2,11 +2,13 @@ import { healLord } from "./contribution";
 import { scaleDisplay } from "shared/mutationVisual";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import { factionColor } from "shared/factionColor";
-import type { OwnedGeneral } from "shared/city";
-import { getProfile, isHolding } from "./profile";
-import { damageEnemy, playMoveAnims, visibleTo } from "./enemies";
+import { STEAL_PROMPT } from "shared/stealRules";
+import { STEAL_HOLD_SECONDS, type OwnedGeneral } from "shared/city";
+import { freezeCarried, releaseCarried, isCarried, getProfile, isHolding } from "./profile";
+import { meleeGap, MELEE_HEIGHT } from "shared/fieldCombat";
+import { damageEnemy, knockEnemy, playMoveAnims, visibleTo } from "./enemies";
 import { generalModel } from "./generalModel";
-import { attachEnemyWeapon } from "./enemyWeapon";
+import { attachEnemyWeapon, npcHit, npcSweep } from "./enemyWeapon";
 import { ENEMY_GROUP } from "./collisionGroups";
 import { isStunned, removeCompanionSpeed } from "./stealService";
 
@@ -29,11 +31,11 @@ interface Buddy {
 	hp: number;
 }
 
-function dismiss(player: Player) {
+function dismiss(player: Player, keep = false) {
 	const b = party.get(player);
 	if (!b) return;
 	party.delete(player);
-	b.model.Destroy();
+	if (!keep) b.model.Destroy();
 	if (b.lord.Parent) {
 		b.lord.MaxHealth -= b.hp;
 		if (b.speed !== 0) removeCompanionSpeed(player, b.lord, b.speed);
@@ -55,7 +57,7 @@ function summon(player: Player, lord: Humanoid, g: OwnedGeneral) {
 	}
 	model.Name = "Companion_" + player.UserId;
 	model.PrimaryPart = root;
-	scaleDisplay(model, g.mutationId);
+	scaleDisplay(model, g.mutationId, true);
 	model.SetAttribute("CharId", g.charId);
 	model.SetAttribute("GeneralUid", g.uid);
 	if (g.mutationId !== "normal") {
@@ -98,7 +100,38 @@ function step(player: Player, now: number) {
 	const lord = player.Character?.FindFirstChildOfClass("Humanoid");
 	const origin = lord?.RootPart;
 	const b = party.get(player);
-	if (!lord || !origin || lord.Health <= 0 || !p?.companionId || b && (b.id !== p.companionId ||
+	if (b && b.lord.Health <= 0 && b.id === p?.companionId && !isCarried(b.id) && b.root.IsDescendantOf(world) &&
+		p.generals.some(g => g.instanceId === b.id && !g.bound && !g.isStarter)) {
+		dismiss(player, true);
+		b.root.Anchored = true;
+		const ray = new RaycastParams();
+		ray.FilterType = Enum.RaycastFilterType.Exclude;
+		ray.FilterDescendantsInstances = [b.model, ...(player.Character ? [player.Character] : [])];
+		ray.RespectCanCollide = true;
+		const floor = world.Raycast(b.root.Position.add(Vector3.yAxis.mul(3)), Vector3.yAxis.mul(-32), ray);
+		if (!floor) {
+			b.model.Destroy();
+			return;
+		}
+		const height = b.hum.HipHeight + b.root.Size.Y / 2;
+		b.root.CFrame = b.root.CFrame.Rotation.add(floor.Position.add(Vector3.yAxis.mul(height)));
+		b.model.SetAttribute("Dropped", true);
+		b.model.SetAttribute("OwnerUserId", player.UserId);
+		const prompt = new Instance("ProximityPrompt");
+		prompt.Name = STEAL_PROMPT;
+		prompt.ActionText = "抱走隨行武將";
+		prompt.RequiresLineOfSight = false;
+		prompt.HoldDuration = STEAL_HOLD_SECONDS;
+		prompt.Parent = b.root;
+		freezeCarried(b.id, 0);
+		task.delay(12, () => {
+			if (b.model.GetAttribute("StealState") === "carried") return;
+			releaseCarried(b.id);
+			b.model.Destroy();
+		});
+		return;
+	}
+	if (!lord || !origin || lord.Health <= 0 || !p?.companionId || isCarried(p.companionId) || b && (b.id !== p.companionId ||
 		lord !== b.lord || b.hum.Health <= 0 || !b.root.IsDescendantOf(world))) {
 		dismiss(player);
 		return;
@@ -140,7 +173,7 @@ function step(player: Player, now: number) {
 	let goal = origin.CFrame.PointToWorldSpace(new Vector3(3, 0, 2));
 	const pos = b.root.Position;
 	if (pos.sub(origin.Position).Magnitude > 28) {
-		b.model.PivotTo(origin.CFrame.add(Vector3.yAxis));
+		b.model.PivotTo(origin.CFrame.mul(new CFrame(3, 1, 2)));
 		b.root.AssemblyLinearVelocity = Vector3.zero;
 		b.target = undefined;
 		return;
@@ -148,20 +181,30 @@ function step(player: Player, now: number) {
 	if (target && enemy && enemy.Health > 0 && victim && now < b.until && visibleTo(target, player) &&
 		victim.Position.sub(origin.Position).Magnitude <= 24) {
 		const delta = victim.Position.sub(pos);
-		if (delta.Magnitude <= 6) {
-			goal = pos;
-			const horizontal = new Vector3(delta.X, 0, delta.Z);
+		const horizontal = new Vector3(delta.X, 0, delta.Z);
+		const axis = horizontal.Magnitude > 0.1 ? horizontal.Unit : Vector3.zAxis;
+		const gap = meleeGap(target.GetAttribute("EnemyKind"));
+		// Allow for MoveTo's arrival tolerance, then brake against an oncoming target.
+		goal = victim.Position.sub(axis.mul(gap - 0.8));
+		if (horizontal.Magnitude <= 6 && math.abs(delta.Y) <= MELEE_HEIGHT) {
+			if (horizontal.Magnitude >= gap - 0.25) goal = pos;
+			else goal = victim.Position.sub(axis.mul(gap + 1.1));
 			if (horizontal.Magnitude > 0.1) b.root.CFrame = CFrame.lookAt(pos, pos.add(horizontal));
 			if (now >= b.ready && !player.GetAttribute("Capturing")) {
 				b.ready = now + 1.15;
+				npcSweep(b.model);
 				b.anim.attack?.Play();
+				const before = enemy.Health;
 				damageEnemy(target, 8, player);
+				npcHit(player, b.model, enemy, before);
+				if (enemy.Health < before) knockEnemy(target, axis.mul(16));
 			}
-		} else goal = victim.Position;
+		}
 	} else b.target = undefined;
 	const gap = goal.sub(pos).mul(new Vector3(1, 0, 1)).Magnitude;
-	if (gap > 1.4) {
-		b.hum.WalkSpeed = math.max(18, lord.WalkSpeed + math.min(14, gap));
+	if (gap > (b.target ? 0.8 : 1.4)) {
+		const speed = math.max(18, lord.WalkSpeed + math.min(14, gap));
+		b.hum.WalkSpeed = b.target ? math.min(speed, math.max(7, gap * 4)) : speed;
 		b.hum.MoveTo(goal);
 		if (!b.anim.run?.IsPlaying) b.anim.run?.Play();
 	} else {
@@ -176,7 +219,7 @@ function step(player: Player, now: number) {
 	}
 }
 
-Players.PlayerRemoving.Connect(dismiss);
+Players.PlayerRemoving.Connect(player => dismiss(player));
 let last = 0;
 game.GetService("RunService").Heartbeat.Connect(() => {
 	const now = os.clock();

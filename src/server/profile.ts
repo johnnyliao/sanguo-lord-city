@@ -18,7 +18,6 @@ import {
 	isCharId,
 	standardSalvage,
 	MAX_RAIDS,
-	MAX_REVENGE,
 	OFFLINE_CAP_SEC,
 	settleSlot,
 	slotUnitsPerSec,
@@ -103,7 +102,7 @@ function copyOutfitQuest(quest: OutfitsSave["quest"]): OutfitsSave["quest"] {
 function copyProfile(p: Profile): Profile {
 	return {
 		...p,
-		discovered: [...p.discovered],
+		discovered: [...p.discovered], receipts: { ...p.receipts }, thefts: { ...p.thefts },
 		capturePity: { ...p.capturePity },
 		shards: { ...p.shards },
 		mutationBars: { ...p.mutationBars },
@@ -263,7 +262,7 @@ function sanitizeCity(raw: unknown, generals: OwnedGeneral[], capacity: number):
 	return out;
 }
 
-/** Revenge tokens: entries with every field valid, latest MAX_REVENGE kept. */
+/** Revenge tokens: entries with every field valid, keep every active claim. */
 function sanitizeRevenge(raw: unknown): RevengeToken[] {
 	const out: RevengeToken[] = [];
 	if (typeIs(raw, "table")) {
@@ -277,10 +276,10 @@ function sanitizeRevenge(raw: unknown): RevengeToken[] {
 			const at = wholeNumber(e.at);
 			if (thiefId === undefined || at === undefined || !typeIs(thiefName, "string") || !typeIs(generalUid, "string")) continue;
 			if (!typeIs(charId, "string") || !isCharId(charId)) continue;
-			out.push({ thiefId, thiefName, generalUid, charId, at });
+			out.push({ thiefId, thiefName, generalUid, charId, at, usedPass: e.usedPass === true });
 		}
 	}
-	return keepLatest(out, MAX_REVENGE);
+	return out.filter(t => t.at + 600 > os.time());
 }
 
 /** Raid log: entries with every field valid, latest MAX_RAIDS kept. */
@@ -318,6 +317,7 @@ function sanitizeProfile(raw: unknown): Profile {
 	const shards = sanitizeCounts(r.shards);
 	const city = sanitizeCity(r.city, generals, slotCapacity);
 	const companion = generals.find((g) => g.instanceId === r.companionId);
+	const lordLevel = math.min(LORD_MAX_LEVEL, math.floor(asNumber(r.lordLevel, d.lordLevel, 1)));
 	const p: Profile = {
 		version: PROFILE_VERSION,
 		discovered: asStringArray(r.discovered).map((key) => key.gsub(":holy$", ":thunder")[0])
@@ -325,12 +325,13 @@ function sanitizeProfile(raw: unknown): Profile {
 		companionId: companion && !city.slots.some((s) => s.uid === companion.uid) ? companion.instanceId : undefined,
 		capturePity: sanitizeCounts(r.capturePity),
 		nextLegendaryCaptureAt: wholeNumber(r.nextLegendaryCaptureAt) ?? 0,
+		receipts: sanitizeCounts(r.receipts), thefts: sanitizeCounts(r.thefts),
 		dailyStealCount: wholeNumber(r.dailyStealCount) ?? 0,
 		shards: { common: shards.common ?? 0, rare: shards.rare ?? 0, legendary: shards.legendary ?? 0 },
 		country: parseCountry(r.country),
 		starter: typeIs(starter, "string") ? starter : undefined,
-		lordLevel: asNumber(r.lordLevel, d.lordLevel, 1),
-		lordXp: asNumber(r.lordXp, d.lordXp, 0),
+		lordLevel,
+		lordXp: lordLevel >= LORD_MAX_LEVEL ? 0 : math.floor(asNumber(r.lordXp, d.lordXp, 0)),
 		coins: asNumber(r.coins, d.coins, 0),
 		recruited,
 		cleared: asStringArray(r.cleared),
@@ -493,6 +494,12 @@ function checkedProfile(key: string, raw: unknown): Profile {
 	const p = migrateProfile(key, raw, os.time());
 	if (typeIs(raw, "table") && (raw as Profile).version === PROFILE_VERSION) {
 		const data = raw as Profile;
+		for (const counters of [data.receipts, data.thefts]) {
+			if (counters === undefined) continue;
+			assert(typeIs(counters, "table"), "invalid transfer history");
+			for (const [tid, count] of pairs(counters))
+				assert(typeIs(tid, "string") && wholeNumber(count) !== undefined, "invalid transfer counter");
+		}
 		assert(wholeNumber(data.coins) !== undefined && p.coins === data.coins, "invalid coins");
 		let converted = 0;
 		for (const [, count] of pairs(sanitizeCounts(data.mutationBars))) converted += count;
@@ -549,7 +556,7 @@ function updateStore(key: string, transform: (old: unknown) => StoredSave | unde
 		const [ok, res] = pcall(() => {
 			DataStoreService.GetDataStore(STORE_NAME).UpdateAsync<unknown, StoredSave>(
 				key,
-				(old: unknown) => transform(old) as unknown as LuaTuple<[StoredSave]>,
+				(old: unknown) => $tuple(transform(old)),
 			);
 		});
 		if (ok) return { kind: "ok" };
@@ -631,6 +638,7 @@ function fetchProfile(key: string, token: string): { profile: Profile; readOnly:
 /** 把等級與流派同步成玩家屬性（LordLevel、LordClass），大廳頭銜（lobbyPlayers.server.ts）監聽這兩個屬性。 */
 function syncLordAttributes(player: Player, p: Profile): void {
 	player.SetAttribute("LordLevel", p.lordLevel);
+	player.SetAttribute("LordXp", p.lordXp);
 	player.SetAttribute("LordClass", p.lordClass);
 }
 
@@ -700,9 +708,9 @@ export function isMemoryMode(): boolean {
 }
 
 /** Runs before a player's save is released (PlayerRemoving and server close). May yield. Set by stealService.ts. */
-const releaseHooks: ((player: Player) => void)[] = [];
+const releaseHooks: ((player: Player, checkpoint: () => boolean) => void)[] = [];
 
-export function onBeforeRelease(fn: (player: Player) => void): void {
+export function onBeforeRelease(fn: (player: Player, checkpoint: () => boolean) => void): void {
 	releaseHooks.push(fn);
 }
 
@@ -842,6 +850,11 @@ export function loadProfile(player: Player): Profile {
 		const data = fetchProfile(key, token);
 		if (data.readOnly) return data;
 		if (!settleOnJoin(player, data.profile)) error("transfer ledger unavailable");
+		// Recovery can span several stores. Recheck ownership before exposing the inventory.
+		if (!memoryMode) {
+			const saved = writeSession(key, token, checkedProfile(key, data.profile), false);
+			if (saved.locked || saved.result.kind !== "ok") error("session lost during recovery");
+		}
 		return data;
 	});
 	if (!ok || fetched.readOnly || closing || player.Parent !== Players) {
@@ -881,6 +894,13 @@ export function canShop(player: Player): boolean {
 	return cache.has(player) && !readOnly.has(player) && !releasing.has(player) && !closing;
 }
 
+/** Both sides checkpoint before delivery. An ambiguous claim must be reconciled before either side can spend. */
+export function suspendProfile(player: Player): void {
+	if (!cache.has(player)) return;
+	readOnly.add(player);
+	if (player.Parent === Players) player.Kick("武將歸屬確認中，請稍後重新加入。");
+}
+
 /** Mutates the cached profile, marks it dirty and notifies the client. Loads first if needed (yields). */
 export function updateProfile(player: Player, mutator: (p: Profile) => void, preserveSalvage = false): Profile {
 	let p = cache.get(player);
@@ -912,22 +932,22 @@ export function updateProfile(player: Player, mutator: (p: Profile) => void, pre
 }
 
 /** Saves the cached profile. release = true also drops our session lock (the last save of this session). Yields. */
-function persistProfile(player: Player, release: boolean): void {
+function persistProfile(player: Player, release: boolean): boolean {
 	const p = cache.get(player);
-	if (p === undefined) return;
+	if (p === undefined) return false;
 	if (readOnly.has(player)) {
 		warn("[profile] not saved (load failed this session, read-only): " + player.Name);
-		return;
+		return false;
 	}
 	const key = keyFor(player);
 	const token = sessions.get(player);
-	if (!token) return;
+	if (!token) return false;
 	const snapshot = copyProfile(p);
 	checkedProfile(key, snapshot);
 	dirty.delete(player);
 	if (memoryMode) {
 		memoryStore.set(key, snapshot);
-		return;
+		return true;
 	}
 	const written = writeSession(key, token, snapshot, release);
 	if (written.locked) {
@@ -940,19 +960,21 @@ function persistProfile(player: Player, release: boolean): void {
 		// Disconnect after retries. PlayerRemoving makes a final attempt while we still own the lock.
 		if (!release && player.Parent === Players) player.Kick("存檔連線中斷，最近進度可能未保存。請稍後重新加入。");
 	}
+	return !written.locked && written.result.kind === "ok";
 }
 
 /** Best-effort save of the cached profile. Yields. */
-export function saveProfile(player: Player): void {
+export function saveProfile(player: Player): boolean {
 	while (saving.has(player) && !releasing.has(player)) task.wait();
-	if (releasing.has(player) || !cache.has(player)) return;
+	if (releasing.has(player) || !cache.has(player)) return false;
 	saving.add(player);
-	const [ok, err] = pcall(() => persistProfile(player, false));
+	const [ok, result] = pcall(() => persistProfile(player, false));
 	saving.delete(player);
 	if (!ok) {
-		warn("[profile] save error", err);
+		warn("[profile] save error", result);
 		if (player.Parent === Players) player.Kick("無法安全保存進度，請稍後重新加入。");
 	}
+	return ok && result === true;
 }
 
 export function releaseProfile(player: Player): void {
@@ -967,7 +989,7 @@ export function releaseProfile(player: Player): void {
 	releasing.add(player);
 	while (saving.has(player)) task.wait();
 	for (const fn of releaseHooks) {
-		const [ok, err] = pcall(() => fn(player));
+		const [ok, err] = pcall(() => fn(player, () => persistProfile(player, false)));
 		if (!ok) warn("[profile] release hook failed", err);
 	}
 	const [ok, err] = pcall(() => {
@@ -1207,6 +1229,10 @@ export function selfTestSessions(): string[] {
 	damaged.coins = -1;
 	const [accepted] = pcall(() => checkedProfile("test", damaged));
 	if (accepted) fails.push("invalid balance");
+	const badReceipt = defaultProfile();
+	badReceipt.receipts.invalid = -1;
+	const [acceptedReceipt] = pcall(() => checkedProfile("test", badReceipt));
+	if (acceptedReceipt) fails.push("invalid receipt");
 	const a = claimOnce("test", "a", store);
 	const b = claimOnce("test", "b", store);
 	if (a.kind !== "ok" || a.busy || b.kind !== "ok" || !b.busy) fails.push("collision");

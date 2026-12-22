@@ -53,7 +53,10 @@ class Studio:
 
     def connect(self):
         batch = Path(os.environ["LOCALAPPDATA"]) / "Roblox" / "mcp.bat"
-        self.process = subprocess.Popen(["cmd.exe", "/c", str(batch)], stdin=subprocess.PIPE,
+        # Some Studio installs ship StudioMCP.exe without the mcp.bat launcher.
+        exe = os.environ.get("ROBLOX_STUDIO_MCP")
+        command = [exe] if exe else ["cmd.exe", "/c", str(batch)]
+        self.process = subprocess.Popen(command, stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, encoding="utf8")
         self.rpc("initialize", dict(protocolVersion="2025-03-26", capabilities={},
                                     clientInfo=dict(name="qa", version="2")))

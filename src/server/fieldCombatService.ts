@@ -4,12 +4,13 @@ import { rechargeTime } from "shared/companionRules";
 import { focusEnemy } from "./companion";
 import { LORD_FAN_SPAWN_TICK } from "shared/combat/constants";
 import { TICK_RATE } from "shared/net";
-import { FAN_OFFSET, FAN_RELEASE_RADIUS, SPEAR_CONTACT, comboStep, ULT_OPENING, attackHits, ATTACKS, COOLDOWN_SLACK, flatDir, isFinite, knockbackVelocity, segmentHits, BODY_RADIUS, ULTIMATES, ultimateDelay, ultimateHits, type Target } from "shared/fieldCombat";
+import { FAN_OFFSET, FAN_RELEASE_RADIUS, SPEAR_CONTACT, spearFacing, MELEE_HEIGHT, comboStep, ULT_OPENING, attackHits, ATTACKS, COOLDOWN_SLACK, flatDir, isFinite, knockbackVelocity, segmentHits, BODY_RADIUS, ULTIMATES, ultimateDelay, ultimateHits, type Target } from "shared/fieldCombat";
 import { armById, armDamage } from "shared/armory";
 import { getFieldRemotes } from "shared/fieldNet";
 import type { LordWeapon } from "shared/net";
 import { attackFor, effectiveWeapon } from "shared/loadout";
-import { getProfile, isHolding } from "./profile";
+import { LORD_MAX_LEVEL, LORD_XP, addLordXp } from "shared/rank";
+import { getProfile, isHolding, updateProfile } from "./profile";
 import { clearEnemies, damageEnemy, knockEnemy, livingEnemies, spawnBandit, visibleTo } from "./enemies";
 import { isStunned, stealTargets, type StealHit } from "./stealService";
 
@@ -117,14 +118,14 @@ function hit(player: Player, model: Model, damage: number, knock: number, from: 
 		if (hum.Health > 0) {
 			focusEnemy(player, model);
 			if (buddy === "zhouyu" && count > 0) task.delay(1, () => {
-				if (player.Parent === Players && !player.GetAttribute("Capturing") && hum.Health > 0 && aliveRoot(player) && visibleTo(model, player)) damageEnemy(model, 3, player);
+				if (player.Parent === Players && !player.GetAttribute("Capturing") && hum.Health > 0 && aliveRoot(player) && visibleTo(model, player)) damageEnemy(model, 3, player, true);
 			});
 		}
-		remotes.Hit.FireClient(player, model, before - hum.Health, position, armId, weapon, count, hum.Health <= 0);
+		remotes.Hit.FireClient(player, model, before - math.max(0, hum.Health), position, armId, weapon, count, hum.Health <= 0);
 	}
 	if (root && hum && before > hum.Health && knock > 0) {
 		const power = count === 4 ? (weapon === "spear" ? 56 : 38) : knock;
-		knockEnemy(model, knockbackVelocity(from, root.Position, look, buddy === "zhangfei" ? power * 1.2 : power), count === 0 || count === 4 ? "heavy" : "light");
+		knockEnemy(model, knockbackVelocity(from, root.Position, look, buddy === "zhangfei" ? power * 1.2 : power), count === 0 || count === 4 ? "heavy" : "light", undefined, player);
 	}
 }
 
@@ -134,7 +135,7 @@ function broadcast(player: Player, kind: "attack" | "ultimate", weapon: LordWeap
 	}
 }
 
-remotes.Attack.OnServerEvent.Connect((player, aim) => {
+remotes.Attack.OnServerEvent.Connect((player, aim, spearFocus: unknown) => {
 	const v = validate(player, aim, nextAttack);
 	if (v === undefined) return;
 	const [root, dir] = v;
@@ -154,8 +155,17 @@ remotes.Attack.OnServerEvent.Connect((player, aim) => {
 			return;
 		}
 		const point = weapon === "spear" ? root.Position : origin;
-		const facing = weapon === "spear" ? flatDir(root.CFrame.LookVector) ?? dir : dir;
 		const t = targets(player);
+		let facing = dir;
+		if (weapon === "spear") {
+			// Facing may replicate after the attack. Only steer toward a current server-listed NPC.
+			// No focus preserves manual thrust steering. A lost target leaves the original aim intact.
+			if (spearFocus === undefined) facing = flatDir(root.CFrame.LookVector) ?? dir;
+			else {
+				const match = t.list.find(v => v.id > 0 && t.byId.get(v.id) === spearFocus);
+				if (match && math.abs(match.pos.Y - point.Y) <= MELEE_HEIGHT) facing = spearFacing(dir, match.pos.sub(point));
+			}
+		}
 		for (const id of attackHits(weapon, point, facing, t.list)) {
 			if (seen.has(id)) continue;
 			seen.add(id);
@@ -255,10 +265,24 @@ RunService.Heartbeat.Connect((dt) => {
 	}
 });
 
-/** Called only after an accepted recruit/cityPrompt -> city transition. */
-export function resetCityUltimate(player: Player): void {
+/** Settle loot and experience in one profile update. Only a real level gain triggers the burst. */
+export function rewardDefeat(player: Player, kind: keyof typeof LORD_XP, gold = 0): void {
+	const current = getProfile(player);
+	if (!current || player.Parent !== Players || (gold === 0 && current.lordLevel >= LORD_MAX_LEVEL)) return;
+	let advanced = false;
+	const profile = updateProfile(player, (p) => {
+		p.coins += gold;
+		advanced = addLordXp(p, LORD_XP[kind]);
+	});
+	if (!advanced) return;
+	const hum = player.Character?.FindFirstChildOfClass("Humanoid");
+	if (hum && hum.Health > 0) hum.Health = hum.MaxHealth;
+	resetCityUltimate(player, profile.lordLevel);
+}
+
+export function resetCityUltimate(player: Player, level?: number): void {
 	nextUltimate.delete(player);
-	remotes.Ultimate.FireClient(player);
+	remotes.Ultimate.FireClient(player, level);
 }
 
 // Tell each client which weapon the server uses (for its local visuals and cooldown ring).
