@@ -1,3 +1,4 @@
+import { raidCombat, type Stun } from "./raidCombat";
 import { startWalkPose } from "./walkPose";
 import { STRUGGLE_HITS, type OwnedGeneral } from "shared/city";
 import { getCityRemotes } from "shared/cityNet";
@@ -79,7 +80,7 @@ function walker(id: string, pos: Vector3, label: string) {
 
 // The counterattack contests only the just-delivered general. Keep ownership in the save
 // throughout the lesson so a disconnect, timeout or retiring city cannot cost a new player a troop.
-export function beginRaid(player: Player, npc: NpcCity, general: OwnedGeneral): void {
+export function beginRaid(player: Player, npc: NpcCity, general: OwnedGeneral, stun: Stun): void {
 	const home = getPlotOf(player.UserId);
 	if (!home || raids.has(player) || general.bound || general.isStarter) return;
 	const last = player.GetAttribute("NpcRaidAt");
@@ -96,7 +97,8 @@ export function beginRaid(player: Player, npc: NpcCity, general: OwnedGeneral): 
 		remotes.StealAlert.FireClient(player, "bad", `${npc.name} 要來搶回武將！快到城門！`, "gate");
 		const gate = plotGatePosition(home - 1);
 		const start = gate.sub(gate.Unit.mul(9));
-		const guard = walker(general.charId === "xuchu" ? "zhaoyun" : "xuchu", start.sub(gate.Unit.mul(23)), npc.name);
+		const id = general.charId === "xuchu" ? "zhaoyun" : "xuchu";
+		const guard = walker(id, start.sub(gate.Unit.mul(23)), npc.name);
 		if (raids.get(player) !== raid) {
 			guard.model.Destroy();
 			return;
@@ -104,10 +106,15 @@ export function beginRaid(player: Player, npc: NpcCity, general: OwnedGeneral): 
 		raid.guard = guard.model;
 		guard.model.Name = `NpcRaid${player.UserId}`;
 		guard.hum.WalkSpeed = 6;
-		guard.hum.MoveTo(start);
+		const fight = raidCombat(player, raid.uid, npc.tier, guard.model, id, stun);
 		const plot = game.Workspace.FindFirstChild("World")?.FindFirstChild(string.format("Plot%02d", home));
 		const alreadyLocked = plot?.GetAttribute("GateKind") === "locked";
-		task.wait(5);
+		const entry = os.clock();
+		while (raids.get(player) === raid && os.clock() - entry < 5) {
+			if (cities.get(npc.id) !== npc || (!alreadyLocked && plot?.GetAttribute("GateKind") === "locked")) break;
+			if (!fight(false)) guard.hum.MoveTo(start);
+			task.wait(0.1);
+		}
 		if (raids.get(player) !== raid) return;
 		if (cities.get(npc.id) !== npc || (!alreadyLocked && plot?.GetAttribute("GateKind") === "locked")) {
 			stopRaid(player, "太守撤退了，守住武將了！");
@@ -144,7 +151,7 @@ export function beginRaid(player: Player, npc: NpcCity, general: OwnedGeneral): 
 				captive.hum.WalkSpeed = math.clamp(guard.hum.WalkSpeed + (gap.Magnitude - 6) * 0.8, 3, 16);
 				captive.hum.MoveTo(pos.sub(gap.Unit.mul(2)));
 			}
-			if (!raid.arrived && os.clock() - started > 3) {
+			if (!raid.arrived && !fight(true) && os.clock() - started > 3) {
 				const goal = polarAt(radius, (home - 1) * 30 + math.sign(delta) * step * 10);
 				guard.hum.MoveTo(goal);
 				if (goal.sub(pos).Magnitude < 6) step++;

@@ -601,7 +601,7 @@ function deliver(c: Carry, thief: Player, plot: number): boolean {
 		});
 		endCarry(c);
 		alert(thief, "good", `得到${nameOf(c.charId)}！`, "");
-		if (cities.get(npc.id) === npc) beginRaid(thief, npc, received);
+		if (cities.get(npc.id) === npc) beginRaid(thief, npc, received, stunOwner);
 		pushRoster(thief);
 		task.spawn(saveProfile, thief);
 		return true;
@@ -713,10 +713,10 @@ function struggleHit(c: Carry, thiefRoot: BasePart, from: Vector3, look: Vector3
  * The thief hit the owner: the owner is knocked back (no damage). The owner's own client moves the character: a velocity set on
  * the server is overwritten there. The owner is stunned for OWNER_STUN_SECONDS.
  */
-function stunOwner(c: Carry, owner: Player, root: BasePart, from: Vector3, look: Vector3): void {
+function stunOwner(uid: string, owner: Player, root: BasePart, from: Vector3, look: Vector3): void {
 	if (owner.GetAttribute("Capturing")) return;
 	remotes.StealHit.FireAllClients(owner.UserId, "owner", knockVelocity(from, root.Position, look, OWNER_KNOCK_SPEED));
-	const stun: Stun = { from: c.uid };
+	const stun: Stun = { from: uid };
 	stuns.set(owner, stun);
 	refreshMove(owner);
 	task.delay(OWNER_STUN_SECONDS * (owner.GetAttribute("CompanionChar") === "daqiao" ? 0.8 : 1), () => {
@@ -856,7 +856,7 @@ export function stealTargets(attacker: Player): { list: Target[]; hits: Map<numb
 			const id = -2 * c.owner.UserId;
 			list.push({ id, pos: ownerRoot.Position, radius: BODY_RADIUS });
 			const owner = c.owner;
-			hits.set(id, (from, look) => stunOwner(c, owner, ownerRoot, from, look));
+			hits.set(id, (from, look) => stunOwner(c.uid, owner, ownerRoot, from, look));
 		}
 	}
 	return { list, hits };
