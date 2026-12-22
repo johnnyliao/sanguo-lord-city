@@ -1,3 +1,4 @@
+import { createGuideTips } from "./guideTips";
 import { createGuideMarker } from "./guideMarker";
 import { BANDIT_GOLD, ELITE_GOLD } from "shared/city";
 import { bossCampPosition, campPositions, marketPadPosition, fieldPadPosition, plotGatePosition, plotCFrame, WILD_ZONES, zoneFirstCampIndex } from "shared/mapLayout";
@@ -17,6 +18,7 @@ const usePad = touch ? "點「傳送」" : "按 E";
 type Step = "intro" | "answer" | "stand" | "roster" | "gate" | "market" | "camp" | "hunt" | "wild" | "mutation" | "quiz" | "return" | "home" | "end";
 
 export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
+	const tips = createGuideTips(parent.Parent!);
 	const gui = new Instance("ScreenGui");
 	gui.Name = "WorldGuide";
 	gui.ResetOnSpawn = false;
@@ -88,6 +90,11 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 		return root?.IsA("BasePart") ? root : undefined;
 	}
 	function render(root: BasePart) {
+		if (tips.visible()) {
+			card.Visible = false;
+			marker.hide();
+			return;
+		}
 		const voice = voices[country];
 		const here = root.Position.mul(flat);
 		const gate = plot !== undefined ? plotGatePosition(plot - 1) : undefined;
@@ -254,6 +261,7 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 	});
 
 	function leave() {
+		tips.setCountry();
 		marker.hide();
 		generation++;
 		loop?.Disconnect();
@@ -264,6 +272,7 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 	}
 	function enter(faction: Country, ownerPlot: number | undefined, auto: boolean) {
 		leave();
+		tips.setCountry(faction);
 		const ticket = generation;
 		country = faction;
 		plot = ownerPlot;

@@ -1,0 +1,149 @@
+import { ARMS, POTION } from "shared/armory";
+import { CITY_SLOTS, FOURTH_SLOT_COST, STRUGGLE_HITS } from "shared/city";
+import { getCityRemotes } from "shared/cityNet";
+import { GUIDE_TIPS, getProfileRemotes, type GuideTip, type Profile } from "shared/profileTypes";
+import { ADVISORS } from "shared/tutorialNet";
+import { voices } from "./guideDialogue";
+import { button, frame, GOLD, text } from "./ui";
+
+const player = game.GetService("Players").LocalPlayer;
+const touch = game.GetService("UserInputService").TouchEnabled;
+const seen = new Set<GuideTip>();
+const pending = new Set<GuideTip>();
+let potions = 0;
+let upgrade = "";
+let loaded = false;
+
+function condition(id: GuideTip, eligible: boolean) {
+	if (!eligible) pending.delete(id);
+	else if (!seen.has(id)) pending.add(id);
+}
+
+// Use the same snapshots as the backpack. Don't give returning lords a queue of old milestones.
+export function updateGuideTips(p: Profile) {
+	for (const id of p.seenTips ?? []) seen.add(id);
+	potions = p.armory.potions ?? 0;
+	const count = p.generals.size();
+	const versions = new Set<string>();
+	const duplicate = p.generals.some((g) => {
+		const key = g.charId + "/" + g.mutationId;
+		if (versions.has(key)) return true;
+		versions.add(key);
+		return false;
+	});
+	let tier = 0;
+	for (const arm of ARMS) if (p.armory.owned.includes(arm.id)) tier = math.max(tier, arm.tier);
+	const better = ARMS.find((arm) => arm.tier === tier + 1);
+	upgrade = better ? better.label + "兵器要 " + better.price + " 金" : "";
+	const eligible = {
+		second: count >= 2,
+		duplicate,
+		full: p.slotCapacity === CITY_SLOTS && p.city.slots.size() === CITY_SLOTS,
+		weapon: tier > 0 && better !== undefined && p.coins >= better.price,
+	};
+	for (const id of ["second", "duplicate", "full", "weapon"] as const) {
+		if (!loaded && eligible[id]) seen.add(id);
+		condition(id, eligible[id]);
+	}
+	loaded = true;
+}
+
+function message(id: GuideTip): [string, string] {
+	switch (id) {
+		case "rescue": return ["快救武將！", `跟著箭頭追！打中押送的人 ${STRUGGLE_HITS} 次，武將就回家。`];
+		case "heal": return potions > 0
+			? ["快補血！", (touch ? "點下方紅藥水" : "按 1 或點紅藥水") + `，補 ${POTION.heal * 100}% 血。等 ${POTION.cooldown} 秒能再喝。`]
+			: ["血量低了！", `先退開！回市集找道具商店，${POTION.price} 金買一瓶補血藥水。`];
+		case "second": return ["有新夥伴了！", "打開武將庫。「駐城」能賺錢，「隨行」幫你打怪，但不賺錢。"];
+		case "duplicate": return ["有同名同階的武將！", "在武將庫點「異變/拆」。可用重複武將升階或拆成碎片。先看會用掉誰！"];
+		case "full": return ["駐城滿了！", `在武將庫選「駐城」，再點「替換」。想多放一位，也能花 ${FOURTH_SLOT_COST} 金開第 4 格。`];
+		case "weapon": return ["可以換更強的兵器了！", `${upgrade}。去市集找張飛比一比，買了再到背包按「換上」。`];
+	}
+}
+
+export function createGuideTips(parent: Instance) {
+	const gui = new Instance("ScreenGui");
+	gui.Name = "GuideTips";
+	gui.ResetOnSpawn = false;
+	gui.DisplayOrder = 25;
+	gui.Enabled = false;
+	gui.Parent = parent;
+	const card = frame(gui, new UDim2(touch ? 0.49 : 0.62, 0, 0, 84), new UDim2(touch ? 0.45 : 0.5, 0, 1, -78), Color3.fromRGB(19, 28, 43), 0.04);
+	card.AnchorPoint = new Vector2(0.5, 1);
+	new Instance("UISizeConstraint", card).MaxSize = new Vector2(480, 84);
+	new Instance("UICorner", card);
+	new Instance("UIStroke", card).Color = GOLD;
+	const title = text(card, "", new UDim2(1, -96, 0, 21), UDim2.fromOffset(12, 7));
+	const line = text(card, "", new UDim2(1, -24, 0, 43), UDim2.fromOffset(12, 33));
+	title.TextXAlignment = line.TextXAlignment = Enum.TextXAlignment.Left;
+	line.TextWrapped = true;
+	new Instance("UITextSizeConstraint", line).MaxTextSize = 17;
+	const dismiss = button(card, "知道了", UDim2.fromOffset(68, 28), new UDim2(1, -75, 0, 4), Color3.fromRGB(57, 75, 98));
+	const ack = getProfileRemotes().TipSeen;
+	let current: GuideTip | undefined;
+	let elapsed = 0;
+	let pause = 0;
+	function finish() {
+		if (current) pending.delete(current);
+		current = undefined;
+		gui.Enabled = false;
+		pause = os.clock() + 3;
+	}
+	dismiss.Activated.Connect(finish);
+	getCityRemotes().StealAlert.OnClientEvent.Connect((tone: string, _msg: string, track: string) => {
+		if (track !== "-") condition("rescue", tone === "bad" && track !== "" && track !== "gate");
+	});
+
+	let country: Profile["country"];
+	let last = 0;
+	game.GetService("RunService").Heartbeat.Connect(() => {
+		const now = os.clock();
+		if (!country || !loaded || now - last < 0.15) return;
+		const dt = now - last;
+		last = now;
+		const hum = player.Character?.FindFirstChildOfClass("Humanoid");
+		condition("heal", hum !== undefined && hum.Health > 0 && hum.Health <= hum.MaxHealth * 0.35);
+		if (pending.size() === 0) {
+			gui.Enabled = false;
+			current = undefined;
+			return;
+		}
+		const capture = parent.FindFirstChild("CaptureShow");
+		if (!hum || hum.Health <= 0 || player.GetAttribute("FieldInputLocked") || player.GetAttribute("RosterOpen")
+			|| player.GetAttribute("InventoryOpen") || player.GetAttribute("ArmoryOpen") || player.GetAttribute("Capturing")
+			|| parent.FindFirstChild("TeleportUi")?.FindFirstChild("TeleportPanel") || game.Workspace.GetAttribute("LookPreviewActive")
+			|| parent.FindFirstChild("RecruitShowUi")?.FindFirstChildOfClass("Frame") || capture?.GetAttribute("Playing")
+			|| capture?.GetChildren().some((child) => child.IsA("TextButton") && child.Visible)) {
+			gui.Enabled = false;
+			return;
+		}
+		const id = GUIDE_TIPS.find((key) => pending.has(key));
+		if (!id || (now < pause && id !== "rescue" && id !== "heal")) {
+			gui.Enabled = false;
+			current = undefined;
+			return;
+		}
+		if (current !== id) {
+			current = id;
+			elapsed = 0;
+			// A quick heal or rescue can end the hint before the timeout.
+			if (!seen.has(id)) {
+				seen.add(id);
+				ack.FireServer(id);
+			}
+		} else if (gui.Enabled) elapsed += dt;
+		if (elapsed >= 9) return finish();
+		const [heading, body] = message(id);
+		title.Text = ADVISORS[country].name + "  ·  " + heading;
+		title.TextColor3 = voices[country].color;
+		line.Text = body;
+		gui.Enabled = true;
+	});
+	return {
+		visible: () => gui.Enabled,
+		setCountry: (value?: Profile["country"]) => {
+			country = value;
+			gui.Enabled = false;
+		},
+	};
+}

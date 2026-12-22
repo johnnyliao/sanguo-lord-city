@@ -1,3 +1,4 @@
+import { updateGuideTips } from "./guideTips";
 import { play as cue } from "./sfx";
 import { itemIcon } from "./inventoryIcons";
 import { ARMS, ARMORY_RANGE, POTION, type ArmorySave } from "shared/armory";
@@ -308,6 +309,7 @@ game.GetService("RunService").Heartbeat.Connect(() => {
 	count.Text = seconds > 0 ? seconds + "秒" : "×" + (inventory.potions ?? 0);
 });
 function apply(p: Profile) {
+	updateGuideTips(p);
 	loaded = p.lordClass !== undefined;
 	inventory = p.armory;
 	wallet.Text = "金幣　" + p.coins;
