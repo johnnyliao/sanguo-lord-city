@@ -31,7 +31,11 @@ export interface Loadout {
 	special?: string;
 }
 
+export const GUIDE_TIPS = ["rescue", "heal", "second", "duplicate", "full", "weapon"] as const;
+export type GuideTip = typeof GUIDE_TIPS[number];
+
 export interface Profile {
+	seenTips?: GuideTip[];
 	armory: import("shared/armory").ArmorySave;
 	version: number;
 	country?: Country;
@@ -122,6 +126,7 @@ export function defaultProfile(): Profile {
 export const PROFILE_FOLDER = "ProfileNet";
 
 export interface ProfileRemotes {
+	TipSeen: RemoteEvent;
 	GetProfile: RemoteFunction; // client -> server: () => Profile
 	ProfileChanged: RemoteEvent; // server -> client: (profile: Profile)
 }
@@ -140,18 +145,25 @@ export function getProfileRemotes(): ProfileRemotes {
 			f.Name = "GetProfile";
 			f.Parent = folder;
 		}
+		if (!folder.FindFirstChild("TipSeen")) {
+			const tip = new Instance("RemoteEvent");
+			tip.Name = "TipSeen";
+			tip.Parent = folder;
+		}
 		if (!folder.FindFirstChild("ProfileChanged")) {
 			const e = new Instance("RemoteEvent");
 			e.Name = "ProfileChanged";
 			e.Parent = folder;
 		}
 		return {
+			TipSeen: folder.FindFirstChild("TipSeen") as RemoteEvent,
 			GetProfile: folder.FindFirstChild("GetProfile") as RemoteFunction,
 			ProfileChanged: folder.FindFirstChild("ProfileChanged") as RemoteEvent,
 		};
 	}
 	const folder = ReplicatedStorage.WaitForChild(PROFILE_FOLDER) as Folder;
 	return {
+		TipSeen: folder.WaitForChild("TipSeen") as RemoteEvent,
 		GetProfile: folder.WaitForChild("GetProfile") as RemoteFunction,
 		ProfileChanged: folder.WaitForChild("ProfileChanged") as RemoteEvent,
 	};

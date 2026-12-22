@@ -2,6 +2,7 @@ import { settleOnJoin } from "./transferLedger";
 // Server-side save data for player profiles. Studio uses isolated, in-memory records.
 import { rarityOf } from "shared/mutationRules";
 import { ARMS, sanitizeArmory } from "shared/armory";
+import { GUIDE_TIPS } from "shared/profileTypes";
 import { defaultProfile, getProfileRemotes, parseLordWeapon, PROFILE_VERSION, type Country, type Profile } from "shared/profileTypes";
 import { isSpecialId, isWeaponId, parseLordClass, settleLoadout } from "shared/loadout";
 import { RAW_CHARACTERS } from "shared/combat/data";
@@ -56,6 +57,17 @@ const dirty = new Set<Player>();
 const loading = new Set<Player>();
 /** Load failed after retries: defaults are used and nothing is written back, so real data is not overwritten. */
 const readOnly = new Set<Player>();
+
+// Only acknowledgements for the sender's six hints. No reward or gameplay state changes.
+remotes.TipSeen.OnServerEvent.Connect((player, raw: unknown) => {
+	const p = cache.get(player);
+	if (!p || readOnly.has(player)) return;
+	const id = GUIDE_TIPS.find((key) => key === raw);
+	if (!id || p.seenTips?.includes(id)) return;
+	if (!p.seenTips) p.seenTips = [];
+	p.seenTips.push(id);
+	dirty.add(player);
+});
 const memoryStore = new Map<string, Profile>();
 const memoryMode = RunService.IsStudio();
 const sessions = new Map<Player, string>();
@@ -343,6 +355,7 @@ function sanitizeProfile(raw: unknown): Profile {
 		fragments: sanitizeCounts(r.fragments),
 		playSeconds: asNumber(r.playSeconds, d.playSeconds, 0),
 		tutorialGoldPaid: r.tutorialGoldPaid === true,
+		seenTips: GUIDE_TIPS.filter((id) => typeIs(r.seenTips, "table") && (r.seenTips as defined[]).includes(id)),
 		revenge: sanitizeRevenge(r.revenge),
 		raids: sanitizeRaids(r.raids),
 	};
