@@ -1,3 +1,4 @@
+import { cities } from "./npcCities";
 // Server: the city display stands (主公城池 展示台). Each owned plot shows the generals standing in the player's city slots
 // (ProfileSave city.slots) on Stand1..Stand4, with a name tag (name + gold per minute). The server owns the slots: a client
 // only sends intents (Assign / Recall / RequestRoster), every one is validated here and answered with the roster.
@@ -242,9 +243,11 @@ function redraw(index: number): void {
 	const userId = plot.GetAttribute("OwnerUserId");
 	if (!typeIs(userId, "number")) return;
 	task.spawn(() => {
-		const player = Players.GetPlayerByUserId(userId) as Player | undefined;
-		if (player === undefined) return;
-		const profile = getProfile(player) ?? loadProfile(player);
+		const npc = cities.get(userId);
+		const player = npc ? undefined : Players.GetPlayerByUserId(userId);
+		const profile = npc ? { generals: npc.troops, slotCapacity: CITY_SLOTS, city: { slots: npc.troops } }
+			: player ? getProfile(player) ?? loadProfile(player) : undefined;
+		if (!profile) return;
 		if (generation.get(index) !== gen) return;
 		if (plot.GetAttribute("OwnerUserId") !== userId) return;
 
@@ -265,7 +268,11 @@ function redraw(index: number): void {
 			const stand = plot.FindFirstChild(`Stand${i + 1}`) as BasePart | undefined;
 			// A general being carried is not put back on its stand: stealService.ts owns that model.
 			if (general === undefined || stand === undefined || isCarried(general.uid)) continue;
-			buildStanding(general, i, stand, folder, userId);
+			const model = buildStanding(general, i, stand, folder, userId);
+			if (generation.get(index) !== gen) {
+				model?.Destroy();
+				return;
+			}
 		}
 	});
 }

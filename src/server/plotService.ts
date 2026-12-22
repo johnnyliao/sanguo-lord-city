@@ -1,3 +1,6 @@
+import "./worldMap";
+import { cities, createCity, desiredCities } from "./npcCities";
+import { RAW_CHARACTERS } from "shared/combat/data";
 // Server: city plot handout (主公城池). Each online player gets one plot (the lowest free number) once their Presence and
 // profile are ready, and gives it back on leave. Plot models come from worldMap.ts (Workspace.World.PlotNN).
 // The faction colour only goes on the flag and the gate sign; a plot whose lord has no faction yet is neutral grey.
@@ -113,6 +116,8 @@ function paintPlot(index: number): void {
 	}
 	const userId = plotOwner.get(index);
 	const lord = userId !== undefined ? lords.get(userId) : undefined;
+	const npc = userId !== undefined ? cities.get(userId) : undefined;
+	plot.SetAttribute("NpcTier", npc?.tier);
 	const color = lord === undefined ? NEUTRAL_COLOR : lord.faction !== undefined ? factionColor(lord.faction) : NEUTRAL_COLOR;
 
 	const flag = plot.FindFirstChild("Flag") as BasePart | undefined;
@@ -135,7 +140,7 @@ function paintPlot(index: number): void {
 	board.BackgroundColor3 = lord === undefined ? EMPTY_COLOR : color.Lerp(Color3.fromRGB(27, 32, 47), 0.58);
 	text.Text = lord === undefined ? EMPTY_TEXT : `${lord.name} 之城`;
 	const level = board.FindFirstChild("Level") as TextLabel;
-	level.Text = userId === undefined || lord === undefined ? "" : cityLevel(userId) === 2 ? "軍府 · 城等級 2" : "木柵軍營 · 城等級 1";
+	level.Text = npc ? (npc.tier === 3 ? "世界事件 · 強城" : "可偷武將") : userId === undefined || lord === undefined ? "" : cityLevel(userId) === 2 ? "軍府 · 城等級 2" : "木柵軍營 · 城等級 1";
 }
 
 /**
@@ -152,7 +157,7 @@ export function assignPlot(userId: number, lordName: string, faction?: Country):
 	}
 	let free: number | undefined;
 	for (let i = 1; i <= PLOT_COUNT; i++) {
-		if (!plotOwner.has(i)) {
+		if (!plotOwner.has(i) || cities.has(plotOwner.get(i)!)) {
 			free = i;
 			break;
 		}
@@ -161,6 +166,7 @@ export function assignPlot(userId: number, lordName: string, faction?: Country):
 		warn(`[plot] all ${PLOT_COUNT} plots are taken, userId ${userId} got none`);
 		return undefined;
 	}
+	dismiss(free);
 	lords.set(userId, { plot: free, name: lordName, faction });
 	plotOwner.set(free, userId);
 	paintPlot(free);
@@ -215,6 +221,48 @@ function joinPlot(player: Player): void {
 	assignPlot(player.UserId, player.DisplayName, profile?.country);
 }
 
+function dismiss(plot: number): void {
+	const id = plotOwner.get(plot);
+	if (id === undefined || !cities.has(id)) return;
+	cities.delete(id);
+	lords.delete(id);
+	plotOwner.delete(plot);
+	paintPlot(plot);
+}
+
+function populate(): void {
+	const free = new Array<number>();
+	for (let i = 1; i <= PLOT_COUNT; i++) {
+		const id = plotOwner.get(i);
+		if (id === undefined || cities.has(id)) free.push(i);
+	}
+	const wanted = desiredCities(free);
+	let retired = false;
+	for (const plot of free) {
+		const tier = wanted.get(plot);
+		const id = plotOwner.get(plot);
+		if (tier === undefined) {
+			if (id !== undefined && !retired) {
+				dismiss(plot);
+				retired = true;
+			}
+			continue;
+		}
+		if (id !== undefined && cities.get(id)?.tier === tier) continue;
+		dismiss(plot);
+		const npc = createCity(plot, tier);
+		lords.set(npc.id, { plot, name: npc.name, faction: RAW_CHARACTERS[plot % RAW_CHARACTERS.size()].country });
+		plotOwner.set(plot, npc.id);
+		paintPlot(plot);
+	}
+}
+
+task.spawn(() => {
+	while (true) {
+		if (plotModel(1)) populate();
+		task.wait(3);
+	}
+});
 Players.PlayerAdded.Connect((player) => {
 	task.spawn(() => joinPlot(player));
 });
