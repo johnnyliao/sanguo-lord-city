@@ -29,6 +29,11 @@ remotes.RecruitShow.OnClientEvent.Connect((charId: string, mutationId: string, d
 	cue("reward");
 	const root = panelRoot(gui);
 	current = root;
+	// The quick bar sits over the card's buttons, so inventory.client.ts hides it meanwhile.
+	player.SetAttribute("RecruitCardOpen", true);
+	root.Destroying.Connect(() => {
+		if (current === root) player.SetAttribute("RecruitCardOpen", undefined);
+	});
 	const country = RAW_CHARACTERS.find((d) => d.id === charId)?.country ?? "shu";
 	buildRecruitCard(root, charId, country, detail + "  每分鐘 +" + goldPerMin(mutationId) + " 金", mutationId);
 	const rate = text(root, "異變機率　一般 85%　白銀 10%　黃金 4%　雷霆 0.9%　魔化 0.1%",

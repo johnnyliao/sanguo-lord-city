@@ -44,10 +44,10 @@ Workspace.GetAttributeChangedSignal("StartThunderstorm").Connect(startStorm);
 startStorm();
 
 const battles = new Map<string, CaptureOffer>();
-export function offerCapture(players: Player[], charId: string, position: Vector3, id: string) {
+export function offerCapture(players: Player[], charId: string, position: Vector3, id: string, boosted = false) {
 	if (players.isEmpty() || battles.has(id)) return;
 	const rarity = rarityOf(charId);
-	const battle = { id, charId, position, rarity, storm: Workspace.GetServerTimeNow() < stormEnd, expires: Workspace.GetServerTimeNow() + CAPTURE.window };
+	const battle = { id, charId, position, rarity, storm: boosted || Workspace.GetServerTimeNow() < stormEnd, expires: Workspace.GetServerTimeNow() + CAPTURE.window };
 	const eligible = new Set<Player>();
 	offers.set(id, eligible);
 	battles.set(id, battle);

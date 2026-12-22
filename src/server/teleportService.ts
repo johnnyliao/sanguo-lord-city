@@ -20,6 +20,7 @@ import {
 	MARKET_PAD_SIZE,
 	marketPadPosition,
 	PLOT_DEPTH,
+	PLOT_WIDTH,
 	PLOT_SPOT_INSET,
 	plotCFrame,
 	polarAt,
@@ -47,6 +48,8 @@ const remotes = getTeleportRemotes();
 
 /** Length of the channel (seconds). */
 const CHANNEL_SECONDS = 1.5;
+/** A return scroll breaks when the player moves this far from where it was opened. */
+const SCROLL_SLACK = 3;
 /** Seconds between channel checks. */
 const CHANNEL_TICK = 0.1;
 /** A player hit within this many seconds cannot start a channel (and a channel is cancelled by any hit). */
@@ -142,7 +145,12 @@ const channelsOn = new Map<string, number>();
 interface Channel {
 	player: Player;
 	character: Model;
-	pad: PadDef;
+	/** Undefined for a return scroll. */
+	pad?: PadDef;
+	origin: Vector3;
+	seconds: number;
+	/** Pays for the trip on arrival; false cancels it. */
+	pay?: () => boolean;
 	dest: DestDef;
 	startedAt: number;
 	effect: Model;
@@ -270,7 +278,7 @@ function menuFor(player: Player, pad: PadDef): TeleportEntry[] {
 }
 
 /** The reason a Go is refused now, or undefined when the player may start (or finish) a channel to dest. */
-function refusalOf(player: Player, pad: PadDef, dest: DestDef): string | undefined {
+function refusalOf(player: Player, pad: PadDef | undefined, dest: DestDef): string | undefined {
 	const root = rootOf(player);
 	if (root === undefined) return "現在不能傳送";
 	if (offMap(root)) return "新手教學中不能傳送";
@@ -278,7 +286,7 @@ function refusalOf(player: Player, pad: PadDef, dest: DestDef): string | undefin
 	if (isHolding(player.UserId)) return "搬運中不能傳送";
 	const hurt = lastHurt.get(player);
 	if (hurt !== undefined && os.clock() - hurt < DAMAGE_LOCK_SECONDS) return "剛被攻擊，5 秒後才能傳送";
-	if (!nearPad(player, pad, PAD_STAND_SLACK)) return "請站在傳送陣上";
+	if (pad && !nearPad(player, pad, PAD_STAND_SLACK)) return "請站在傳送陣上";
 	if (landingOf(player.UserId, dest) === undefined) return "還沒有自己的城";
 	return undefined;
 }
@@ -449,14 +457,16 @@ function interrupted(ch: Channel): boolean {
 	const hurt = lastHurt.get(ch.player);
 	if (hurt !== undefined && hurt >= ch.startedAt) return true;
 	if (ch.player.GetAttribute("Capturing") || isHolding(ch.player.UserId)) return true;
-	return !nearPad(ch.player, ch.pad, PAD_STAND_SLACK);
+	if (ch.pad) return !nearPad(ch.player, ch.pad, PAD_STAND_SLACK);
+	const root = rootOf(ch.player);
+	return root === undefined || flatDistance(root.Position, ch.origin) > SCROLL_SLACK;
 }
 
 /** Removes the channel: its effect is destroyed, the pad's look is restored. Safe to call once per channel. */
 function endChannel(ch: Channel): void {
 	if (channels.get(ch.player) === ch) channels.delete(ch.player);
 	ch.effect.Destroy();
-	markChannel(ch.pad.id, -1);
+	if (ch.pad) markChannel(ch.pad.id, -1);
 }
 
 function cancelChannel(ch: Channel): void {
@@ -467,7 +477,7 @@ function cancelChannel(ch: Channel): void {
 function completeChannel(ch: Channel): void {
 	const reason = refusalOf(ch.player, ch.pad, ch.dest);
 	const landing = landingOf(ch.player.UserId, ch.dest);
-	if (reason !== undefined || landing === undefined) {
+	if (reason !== undefined || landing === undefined || (ch.pay && !ch.pay())) {
 		cancelChannel(ch);
 		return;
 	}
@@ -488,7 +498,7 @@ function runChannel(ch: Channel): void {
 				cancelChannel(ch);
 				return;
 			}
-			const p = (os.clock() - ch.startedAt) / CHANNEL_SECONDS;
+			const p = (os.clock() - ch.startedAt) / ch.seconds;
 			if (p >= 1) {
 				completeChannel(ch);
 				return;
@@ -504,7 +514,7 @@ function runChannel(ch: Channel): void {
 	});
 }
 
-function startChannel(player: Player, pad: PadDef, dest: DestDef): void {
+function startChannel(player: Player, pad: PadDef | undefined, dest: DestDef, seconds = CHANNEL_SECONDS, pay?: () => boolean): void {
 	const character = player.Character;
 	const root = rootOf(player);
 	if (character === undefined || root === undefined) return;
@@ -512,10 +522,25 @@ function startChannel(player: Player, pad: PadDef, dest: DestDef): void {
 	effect.Name = "TeleportChannel";
 	effect.Parent = Workspace;
 	const ring = decor(effect, "Ring", Enum.PartType.Cylinder, new Vector3(0.2, 5, 5), channelRingCFrame(root.Position, 0), GOLD_BRIGHT, 0.2, true);
-	const ch: Channel = { player, character, pad, dest, startedAt: os.clock(), effect, ring };
+	const ch: Channel = { player, character, pad, origin: root.Position, seconds, pay, dest, startedAt: os.clock(), effect, ring };
 	channels.set(player, ch);
-	markChannel(pad.id, 1);
+	if (pad) markChannel(pad.id, 1);
 	runChannel(ch);
+}
+
+/** Opens a return scroll where the player stands. Returns why it cannot start; `pay` runs only when the trip succeeds. */
+export function startScroll(player: Player, seconds: number, pay: () => boolean): string | undefined {
+	if (channels.has(player)) return "正在傳送中";
+	const dest = destById(PLOT_ID)!;
+	const reason = refusalOf(player, undefined, dest);
+	if (reason !== undefined) return reason;
+	const plot = getPlotOf(player.UserId);
+	const root = rootOf(player);
+	if (plot === undefined || root === undefined) return "現在不能傳送";
+	const at = plotCFrame(plot - 1).PointToObjectSpace(root.Position);
+	if (math.abs(at.X) <= PLOT_WIDTH / 2 && math.abs(at.Z) <= PLOT_DEPTH / 2) return "已經在自己的城裡";
+	startChannel(player, undefined, dest, seconds, pay);
+	return undefined;
 }
 
 // ---------- remotes and player tracking ----------

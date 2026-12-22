@@ -13,6 +13,7 @@ import { beginRaid, raidTarget, stopRaid } from "./npcRaid";
 import { generalModel } from "./generalModel";
 import { recordDeparture, TheftObservation } from "./retention";
 import { getCityRemotes } from "shared/cityNet";
+import { setBanter } from "shared/banter";
 import { CARRY_SPEED_MULT, MAX_GENERALS, OWNER_STUN_SECONDS, STRUGGLE_HITS } from "shared/city";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import { BODY_RADIUS, type Target } from "shared/fieldCombat";
@@ -525,6 +526,7 @@ function pickUp(c: Carry, thiefRoot: BasePart, root: BasePart): void {
 	if (modelHum) c.pose = startWalkPose(modelHum);
 	c.model.SetAttribute(HOLDER_ATTR, c.holder.UserId);
 	c.model.SetAttribute("StealState", "carried");
+	setBanter(c.model, c.charId, "carried");
 	const prompt = promptOf(c.model);
 	if (prompt !== undefined) prompt.Enabled = false;
 	buildStruggleBar(c.model);

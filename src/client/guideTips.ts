@@ -1,4 +1,4 @@
-import { ARMS, POTION } from "shared/armory";
+import { ARMS, POTION, cleanQuick } from "shared/armory";
 import { CITY_SLOTS, FOURTH_SLOT_COST, STRUGGLE_HITS } from "shared/city";
 import { getCityRemotes } from "shared/cityNet";
 import { GUIDE_TIPS, getProfileRemotes, type GuideTip, type Profile } from "shared/profileTypes";
@@ -11,6 +11,7 @@ const touch = game.GetService("UserInputService").TouchEnabled;
 const seen = new Set<GuideTip>();
 const pending = new Set<GuideTip>();
 let potions = 0;
+let potionSlot = 0;
 let upgrade = "";
 let loaded = false;
 
@@ -23,6 +24,7 @@ function condition(id: GuideTip, eligible: boolean) {
 export function updateGuideTips(p: Profile) {
 	for (const id of p.seenTips ?? []) seen.add(id);
 	potions = p.armory.potions ?? 0;
+	potionSlot = cleanQuick(p.armory.quick).indexOf("potion") + 1;
 	const count = p.generals.size();
 	const versions = new Set<string>();
 	const duplicate = p.generals.some((g) => {
@@ -52,7 +54,7 @@ function message(id: GuideTip): [string, string] {
 	switch (id) {
 		case "rescue": return ["快救武將！", `跟著箭頭追！打中押送的人 ${STRUGGLE_HITS} 次，武將就回家。`];
 		case "heal": return potions > 0
-			? ["快補血！", (touch ? "點下方紅藥水" : "按 1 或點紅藥水") + `，補 ${POTION.heal * 100}% 血。等 ${POTION.cooldown} 秒能再喝。`]
+			? ["快補血！", (potionSlot === 0 ? "打開背包用紅藥水" : touch ? "點下方紅藥水" : `按 ${potionSlot} 或點紅藥水`) + `，補 ${POTION.heal * 100}% 血。等 ${POTION.cooldown} 秒能再喝。`]
 			: ["血量低了！", `先退開！回市集找道具商店，${POTION.price} 金買一瓶補血藥水。`];
 		case "second": return ["有新夥伴了！", "打開武將庫。「駐城」能賺錢，「隨行」幫你打怪，但不賺錢。"];
 		case "duplicate": return ["有同名同階的武將！", "在武將庫點「異變/拆」。可用重複武將升階或拆成碎片。先看會用掉誰！"];

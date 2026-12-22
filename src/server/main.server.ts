@@ -8,6 +8,7 @@ import "./displayService";
 import "./gateService";
 import "./tutorial";
 import "./wildGenerals";
+import "./worldEvents";
 import "./teleportService";
 import "./armoryService";
 

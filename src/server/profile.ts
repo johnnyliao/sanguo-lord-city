@@ -2,7 +2,7 @@ import { settleOnJoin } from "./transferLedger";
 import { openStore, SIMULATED } from "./stores";
 // Server-side save data for player profiles. Studio runs the same code on the simulated store of stores.ts.
 import { rarityOf } from "shared/mutationRules";
-import { ARMS, sanitizeArmory } from "shared/armory";
+import { ARMS, ITEM_IDS, itemCount, sanitizeArmory } from "shared/armory";
 import { GUIDE_TIPS } from "shared/profileTypes";
 import { defaultProfile, getProfileRemotes, parseLordWeapon, PROFILE_VERSION, type Country, type Profile } from "shared/profileTypes";
 import { isSpecialId, isWeaponId, parseLordClass, settleLoadout } from "shared/loadout";
@@ -504,7 +504,7 @@ export function checkedProfile(key: string, raw: unknown): Profile {
 		assert(typeIs(data.generals, "table") && p.generals.size() === data.generals.size() + converted, "invalid generals");
 		assert(typeIs(data.city?.slots, "table") && p.city.slots.size() === data.city.slots.size(), "invalid city slots");
 		assert(typeIs(data.armory?.owned, "table") && p.armory.owned.size() === data.armory.owned.size(), "invalid armory");
-		assert((p.armory.potions ?? 0) === (data.armory.potions ?? 0), "invalid potions");
+		for (const id of ITEM_IDS) assert(itemCount(p.armory, id) === itemCount(data.armory, id), "invalid item count " + id);
 		assert(typeIs(data.gear?.owned, "table") && p.gear.owned.size() === data.gear.owned.size(), "invalid gear");
 		assert(typeIs(data.outfits?.owned, "table") && p.outfits.owned.size() === data.outfits.owned.size(), "invalid outfits");
 	}
@@ -1208,6 +1208,8 @@ export function selfTestSessions(): string[] {
 	const valid = defaultProfile();
 	valid.coins = 189;
 	valid.armory.potions = 3;
+	valid.armory.items = { scroll: 2, guard: 1 };
+	valid.armory.quick = ["guard", "", "potion", "", "scroll"];
 	valid.armory.owned = [ARMS[0].id];
 	valid.armory.equipped = ARMS[0].id;
 	valid.generals = ["xuchu", "zhangliao"].map((charId) => ({
@@ -1216,7 +1218,8 @@ export function selfTestSessions(): string[] {
 	valid.city.slots.push({uid: "xuchu", settledAt: 100, remainder: 1});
 	valid.companionId = "zhangliao";
 	const again = checkedProfile("test", copyProfile(valid));
-	if (again.coins !== 189 || again.armory.potions !== 3 || again.armory.equipped !== ARMS[0].id ||
+	if (again.coins !== 189 || again.armory.potions !== 3 || again.armory.items?.scroll !== 2 || again.armory.items?.guard !== 1 ||
+		again.armory.quick?.join(",") !== "guard,,potion,,scroll" || again.armory.equipped !== ARMS[0].id ||
 		again.companionId !== "zhangliao" || again.city.slots[0]?.uid !== "xuchu") fails.push("inventory round trip");
 	const damaged = defaultProfile();
 	damaged.coins = -1;

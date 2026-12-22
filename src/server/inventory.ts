@@ -1,5 +1,9 @@
 import { healLord } from "./contribution";
-import { ARMORY_RANGE, POTION, armById, useArm } from "shared/armory";
+import {
+	ARMORY_RANGE, ITEMS, POTION, QUICK_SLOTS, SCROLL, addItem, armById, itemCount, itemId, placeQuick, useArm, type ItemId,
+} from "shared/armory";
+import { startBuff } from "./itemBuffs";
+import { startScroll } from "./teleportService";
 import { canShop, getProfile, isHolding, updateProfile } from "./profile";
 import { sendWeapon } from "./fieldCombatService";
 import { isStunned } from "./stealService";
@@ -29,7 +33,7 @@ export function openInventoryService(shop: Model, origin: CFrame) {
 	const counter = shop.FindFirstChild("CounterTop") as BasePart;
 	const prompt = new Instance("ProximityPrompt");
 	prompt.ObjectText = "道具商店";
-	prompt.ActionText = "購買藥水";
+	prompt.ActionText = "購買道具";
 	prompt.RequiresLineOfSight = false;
 	prompt.MaxActivationDistance = ARMORY_RANGE;
 	prompt.Parent = counter;
@@ -38,7 +42,7 @@ export function openInventoryService(shop: Model, origin: CFrame) {
 	const remote = new Instance("RemoteEvent");
 	remote.Name = "LordInventory";
 	remote.Parent = game.GetService("ReplicatedStorage");
-	const ready = new Map<Player, number>();
+	const ready = new Map<Player, Partial<Record<ItemId, number>>>();
 	const last = new Map<Player, number>();
 	function nearby(player: Player) {
 		const root = player.Character?.FindFirstChild("HumanoidRootPart");
@@ -47,40 +51,69 @@ export function openInventoryService(shop: Model, origin: CFrame) {
 	prompt.Triggered.Connect((player) => {
 		if (nearby(player) && getProfile(player)?.lordClass) remote.FireClient(player, "shop", counter.Position);
 	});
-	remote.OnServerEvent.Connect((player, action: unknown, id: unknown) => {
+	const reply = (player: Player, message: string, sound = "knock") =>
+		remote.FireClient(player, message, ready.get(player) ?? {}, sound);
+
+	/** Takes one item and starts its cooldown. False when none is left. */
+	function spend(player: Player, id: ItemId): boolean {
+		const p = getProfile(player);
+		if (!p || !canShop(player) || itemCount(p.armory, id) < 1) return false;
+		ready.set(player, { ...ready.get(player), [id]: game.Workspace.GetServerTimeNow() + ITEMS[id].cooldown });
+		updateProfile(player, (profile) => addItem(profile.armory, id, -1));
+		return true;
+	}
+
+	function use(player: Player, hum: Humanoid, id: ItemId): void {
+		const info = ITEMS[id];
+		if (game.Workspace.GetServerTimeNow() < (ready.get(player)?.[id] ?? 0)) return reply(player, info.name + "冷卻中");
+		if (itemCount(getProfile(player)!.armory, id) < 1) return reply(player, "請到主城道具商店購買" + info.name);
+		if (id === "scroll") {
+			const refusal = startScroll(player, SCROLL.channel, () => {
+				if (isStunned(player) || !spend(player, id)) return false;
+				reply(player, "已回到自己的城", "travel");
+				return true;
+			});
+			return refusal !== undefined ? reply(player, refusal) : reply(player, "展開回城卷軸，站穩別動", "ready");
+		}
+		const root = player.Character?.FindFirstChild("HumanoidRootPart");
+		if (!root?.IsA("BasePart")) return;
+		if (id === "potion" && hum.Health >= hum.MaxHealth) return reply(player, "生命已滿");
+		if (!spend(player, id)) return reply(player, "現在無法操作，請稍後再試");
+		if (id === "potion") {
+			healLord(player, hum, hum.MaxHealth * POTION.heal * (player.GetAttribute("CompanionChar") === "xiaoqiao" ? 1.2 : 1));
+		} else startBuff(player, hum, root, id);
+		reply(player, "已使用" + info.name, id === "swift" ? "travel" : "heal");
+	}
+
+	remote.OnServerEvent.Connect((player, action: unknown, id: unknown, slot: unknown) => {
 		const now = game.Workspace.GetServerTimeNow();
 		if (now < (last.get(player) ?? 0)) return;
 		last.set(player, now + 0.18);
 		const p = getProfile(player);
 		const hum = player.Character?.FindFirstChildOfClass("Humanoid");
-		const reply = (message: string) => remote.FireClient(player, message, ready.get(player) ?? 0);
 		if (!p?.lordClass || !canShop(player) || !hum || hum.Health <= 0 || isHolding(player.UserId) || isStunned(player)) {
-			return reply("現在無法操作，請稍後再試");
+			return reply(player, "現在無法操作，請稍後再試");
 		}
-		const count = p.armory.potions ?? 0;
+		const item = itemId(id);
 		if (action === "equip") {
 			const arm = armById(id);
-			if (!arm || !p.armory.owned.includes(arm.id)) return reply("尚未擁有這把兵器");
+			if (!arm || !p.armory.owned.includes(arm.id)) return reply(player, "尚未擁有這把兵器");
 			updateProfile(player, (profile) => { useArm(profile, arm, false); });
 			sendWeapon(player);
-			reply("已裝備 " + arm.name);
-		} else if (action === "buy") {
-			if (!nearby(player)) return reply("請靠近道具商店");
-			if (p.coins < POTION.price) return reply("金幣不足");
+			reply(player, "已裝備 " + arm.name, "equip");
+		} else if (action === "quick") {
+			if (!typeIs(slot, "number") || slot % 1 !== 0 || slot < 0 || slot >= QUICK_SLOTS || (item === undefined && id !== "")) return;
+			updateProfile(player, (profile) => { profile.armory.quick = placeQuick(profile.armory.quick, slot, item ?? ""); });
+			reply(player, item ? ITEMS[item].name + " 放到快捷 " + (slot + 1) : "已取下快捷 " + (slot + 1), "click");
+		} else if (action === "buy" && item) {
+			if (!nearby(player)) return reply(player, "請靠近道具商店");
+			if (p.coins < ITEMS[item].price) return reply(player, "金幣不足");
 			updateProfile(player, (profile) => {
-				profile.coins -= POTION.price;
-				profile.armory.potions = count + 1;
+				profile.coins -= ITEMS[item].price;
+				addItem(profile.armory, item, 1);
 			});
-			reply("補血藥水 +1");
-		} else if (action === "drink") {
-			if (now < (ready.get(player) ?? 0)) return reply("藥水冷卻中");
-			if (count < 1) return reply("請到主城道具商店購買藥水");
-			if (hum.Health >= hum.MaxHealth) return reply("生命已滿");
-			ready.set(player, now + POTION.cooldown);
-			healLord(player, hum, hum.MaxHealth * POTION.heal * (player.GetAttribute("CompanionChar") === "xiaoqiao" ? 1.2 : 1));
-			updateProfile(player, (profile) => { profile.armory.potions = count - 1; });
-			reply("已使用補血藥水");
-		}
+			reply(player, ITEMS[item].name + " +1", "coin");
+		} else if (action === "use" && item) use(player, hum, item);
 	});
 	game.GetService("Players").PlayerRemoving.Connect((player) => {
 		ready.delete(player);

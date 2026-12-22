@@ -1,3 +1,4 @@
+import { setBanter } from "shared/banter";
 import { getFieldRemotes } from "shared/fieldNet";
 import { meleeGap, MELEE_HEIGHT } from "shared/fieldCombat";
 import { ENEMY_GROUP } from "./collisionGroups";
@@ -7,6 +8,7 @@ import { ENEMY_GROUP } from "./collisionGroups";
 import { COUNTRY_INFO, RAW_CHARACTERS } from "shared/combat/data";
 import { factionColor } from "shared/factionColor";
 import { applyBlow, recordHit, startFight } from "./contribution";
+import { GUARD } from "shared/armory";
 import { attachEnemyPlate } from "./enemyPlate";
 import { attachEnemyWeapon, npcHit, npcSweep } from "./enemyWeapon";
 import { generalModel } from "./generalModel";
@@ -319,6 +321,7 @@ function strike(e: Enemy, target: BasePart): void {
 	let damage = id === "xuchu" ? e.damage * 0.92 : e.damage;
 	if (player) {
 		player.SetAttribute("FieldCombatAt", os.clock());
+		if (((player.GetAttribute("GuardUntil") as number | undefined) ?? 0) > game.Workspace.GetServerTimeNow()) damage *= 1 - GUARD.cut;
 		if (id === "sunquan") {
 			const shield = (player.GetAttribute("GuardHP") as number | undefined) ?? 0;
 			absorbed = math.min(damage, shield);
@@ -447,6 +450,7 @@ function spawnEnemy(
 	owner: number | undefined,
 	attackId: string,
 	faction: Color3 | undefined,
+	hpMult = 1,
 ): Model {
 	model.Name = name;
 	model.SetAttribute("EnemyKind", kind);
@@ -455,7 +459,7 @@ function spawnEnemy(
 	}
 	const humanoid = model.FindFirstChildOfClass("Humanoid") as Humanoid;
 	const root = model.FindFirstChild("HumanoidRootPart") as BasePart;
-	const hp = kind === "elite" ? BANDIT_HP * ELITE_HP_MULT : kind === "general" ? BANDIT_HP * GENERAL_HP_MULT : BANDIT_HP;
+	const hp = (kind === "elite" ? BANDIT_HP * ELITE_HP_MULT : kind === "general" ? BANDIT_HP * GENERAL_HP_MULT : BANDIT_HP) * hpMult;
 	const stats = ATTACK_STATS[kind];
 	humanoid.DisplayName = name;
 	// The nameplate (enemyPlate.ts) replaces the Humanoid's own name tag.
@@ -524,9 +528,9 @@ export function spawnBandit(position: Vector3, home?: Vector3, owner?: number, k
 /**
  * A wild general of charId (a RAW_CHARACTERS id) at `position`, on the same AI as the bandits and leashed to `home`.
  * Its model is the stored general avatar (generalModel). Its weapon is attached on the client (src/client/enemyWeapons.client.ts).
- * Yields once (rig build).
+ * opts.hpMult scales the max HP (set before the fight starts); opts.title prefixes the shown name. Yields once (rig build).
  */
-export function spawnWildGeneral(position: Vector3, home: Vector3, charId: string): Model {
+export function spawnWildGeneral(position: Vector3, home: Vector3, charId: string, opts?: { hpMult?: number; title?: string }): Model {
 	const def = RAW_CHARACTERS.find((d) => d.id === charId);
 	if (def === undefined) error(`unknown general ${charId}`);
 	const cloth = Color3.fromHex(string.format("%06x", COUNTRY_INFO[def.country].color));
@@ -535,7 +539,9 @@ export function spawnWildGeneral(position: Vector3, home: Vector3, charId: strin
 	model.SetAttribute("CharId", charId);
 	attachEnemyWeapon(model, charId);
 	const attackId = GENERAL_ATTACK_IDS[charId] ?? BANDIT_ATTACK_ID;
-	return spawnEnemy(model, def.name, "general", position, home, undefined, attackId, factionColor(def.country));
+	const name = opts?.title !== undefined ? `${opts.title} ${def.name}` : def.name;
+	setBanter(model, charId, "wild");
+	return spawnEnemy(model, name, "general", position, home, undefined, attackId, factionColor(def.country), opts?.hpMult ?? 1);
 }
 
 export interface EnemyView {

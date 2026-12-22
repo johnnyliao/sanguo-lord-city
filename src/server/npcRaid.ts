@@ -2,6 +2,7 @@ import { raidCombat, type Stun } from "./raidCombat";
 import { startWalkPose } from "./walkPose";
 import { STRUGGLE_HITS, type OwnedGeneral } from "shared/city";
 import { getCityRemotes } from "shared/cityNet";
+import { setBanter } from "shared/banter";
 import { plotGatePosition, polarAt, PLOT_RING_RADIUS, PLOT_DEPTH } from "shared/mapLayout";
 import { ESCORT_GROUP } from "./collisionGroups";
 import { generalModel } from "./generalModel";
@@ -127,6 +128,7 @@ export function beginRaid(player: Player, npc: NpcCity, general: OwnedGeneral, s
 			return;
 		}
 		raid.captive = captive.model;
+		setBanter(captive.model, general.charId, "carried");
 		if (general.mutationId !== "normal") {
 			captive.model.SetAttribute("MutationId", general.mutationId);
 			captive.model.AddTag("MutationFx");

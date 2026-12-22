@@ -2,6 +2,7 @@ import { CAPTURE, odds, type CaptureOffer } from "shared/captureRules";
 import { mutationDef } from "shared/mutationRules";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import { getCityRemotes } from "shared/cityNet";
+import { setBanter } from "shared/banter";
 import { buildLook, type LookHandle } from "./mutationLooks";
 import { play, soundTemplate } from "./sfx";
 import { bindArms, bind } from "./escortPose";
@@ -122,6 +123,7 @@ function offer(b: CaptureOffer, failures: number, cooldown: number) {
 	const base = CFrame.lookAt(b.position, b.position.add(face.Magnitude > 0.1 ? face : Vector3.zAxis));
 	rig.PivotTo(base);
 	rig.Parent = world;
+	setBanter(rig, b.charId, "weak");
 	const prompt = new Instance("ProximityPrompt");
 	prompt.RequiresLineOfSight = false;
 	prompt.MaxActivationDistance = CAPTURE.range;
@@ -233,6 +235,7 @@ function animate(b: CaptureOffer, failures: number, mutation: string) {
 	const accent = success ? mutationDef(mutation).badge : undefined;
 	const color = accent ? Color3.fromRGB(...accent) : success ? gold : Color3.fromRGB(255, 103, 63);
 	const started = os.clock();
+	setBanter(rig, b.charId, "bound");
 	const pose = run.PreSimulation.Connect(() => {
 		bindArms(rig);
 		const actor = player.Character;
@@ -304,6 +307,7 @@ function animate(b: CaptureOffer, failures: number, mutation: string) {
 		}
 		if (!revealed) {
 			revealed = true;
+			setBanter(rig, b.charId, success ? "caught" : "escaped");
 			for (const part of lead) part.Destroy();
 			caption.TextColor3 = color;
 			caption.Text = success ? `收服成功・${mutationDef(mutation).name}` : `掙脫了！　保底 ${failures}/${odds[b.rarity].guarantee}`;
