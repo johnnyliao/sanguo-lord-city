@@ -25,7 +25,10 @@ function mount(): void {
 		b.Parent = parent;
 		return b;
 	}
-	const open = button(gui, "GM 管理", 9, 68, 88, 44);
+	// In the empty middle of the Roblox top bar, clear of every game control.
+	const open = button(gui, "GM 管理", 0, 0, 88, 44);
+	open.AnchorPoint = new Vector2(0.5, 0);
+	open.Position = new UDim2(0.5, 0, 0, -50);
 	const panel = new Instance("Frame");
 	panel.Name = "Panel";
 	panel.AnchorPoint = new Vector2(0.5, 0.5);

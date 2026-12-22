@@ -4,8 +4,10 @@ import { makeArm } from "./armoryModels";
 const rgb = Color3.fromHex;
 const gold = "FFBD4A";
 const light = "FFF0A2";
+/** Drawn from parts here; weapons come from armoryModels. */
+export type IconName = ItemId | "bag" | "general" | "locked" | "unlocked";
 
-function accessory(kind: ItemId | "bag") {
+function accessory(kind: IconName) {
 	const model = new Instance("Model");
 	function piece(color: string, x: number, y: number, z: number, w: number, h: number, d: number, angle = 0, shape: boolean | "roll" = false) {
 		const part = new Instance("Part");
@@ -35,6 +37,50 @@ function accessory(kind: ItemId | "bag") {
 		piece(gold, 0, 0, 1, 0.95, 0.95, 0.17, 45);
 		piece("009784", 0, 0, 1.12, 0.65, 0.65, 0.18, 45);
 		piece("95FFCB", -0.08, 0.1, 1.23, 0.24, 0.24, 0.08, 45);
+	} else if (kind === "general") {
+		// A general's face under a gold-rimmed helmet with a red plume.
+		piece("F03A2E", 0, 2.05, -0.1, 0.66, 1.3, 0.66, 0, true);
+		piece("FF7A4A", 0.1, 2.25, 0.16, 0.34, 0.8, 0.36, 0, true);
+		piece(gold, 0, 1.45, 0, 0.62, 0.4, 0.62);
+		piece("F5BE91", 0, -0.35, 0.1, 2.5, 2.7, 2.2, 0, true);
+		piece("3E6FA8", 0, 0.62, -0.08, 2.96, 1.9, 2.6, 0, true);
+		piece(gold, 0, 0.36, 0.5, 3.06, 0.4, 1.9);
+		piece(light, 0, 0.5, 1.46, 3, 0.1, 0.1);
+		piece(gold, 0, 0.78, 1.36, 0.74, 0.74, 0.3, 45);
+		piece("E63A35", 0, 0.78, 1.54, 0.42, 0.42, 0.16, 45);
+		for (const s of [-1, 1]) {
+			piece("315A8C", s * 1.3, -0.62, 0.15, 0.5, 1.7, 1.5, s * 7);
+			piece(gold, s * 1.3, -1.42, 0.2, 0.54, 0.2, 1.54, s * 7);
+			piece("2A1A18", s * 0.48, -0.36, 1.2, 0.3, 0.42, 0.2, 0, true);
+			piece("2A1A18", s * 0.5, -0.02, 1.2, 0.66, 0.16, 0.2, s * 14);
+			piece("2A1A18", s * 0.32, -0.98, 1.12, 0.7, 0.2, 0.2, s * -16);
+		}
+		piece("2A1A18", 0, -1.62, 0.72, 0.8, 1.1, 0.6, 0, true);
+	} else if (kind === "locked" || kind === "unlocked") {
+		// Locked: brass and shut. Open: green, and the shackle is lifted and swung clear of its right hole.
+		const open = kind === "unlocked";
+		const metal = open ? "DCE6F0" : "F3F6FA";
+		const lift = open ? 0.5 : 0;
+		const turn = open ? 30 : 0;
+		// The shackle swings about its left foot.
+		const place = (x: number, y: number, w: number, angle: number) => {
+			const a = math.rad(turn);
+			const dx = x + 0.86;
+			const dy = y - 0.2;
+			piece(metal, dx * math.cos(a) - dy * math.sin(a) - 0.86, dx * math.sin(a) + dy * math.cos(a) + 0.2 + lift, 0, w, 0.42, 0.42, angle + turn, "roll");
+		};
+		place(-0.86, 0.62, 1.1, 90);
+		place(0.86, 0.62, 1.1, 90);
+		for (let i = 0; i < 8; i++) {
+			const mid = math.rad(22.5 * (i + 0.5));
+			place(0.86 * math.cos(mid), 1.12 + 0.86 * math.sin(mid), 0.46, 22.5 * (i + 0.5) + 90);
+		}
+		piece(open ? "1E6B3A" : "8A5A14", 0, -0.92, -0.1, 3.02, 2.5, 1.2);
+		piece(open ? "4FC777" : gold, 0, -0.9, 0.1, 2.82, 2.3, 1.2);
+		piece(open ? "B9FFCB" : light, 0, 0.12, 0.72, 2.6, 0.16, 0.08);
+		piece(open ? "2C8A4C" : "B87A1E", 0, -1.92, 0.72, 2.6, 0.16, 0.08);
+		piece("3A2410", 0, -0.7, 0.74, 0.72, 0.72, 0.16, 0, true);
+		piece("3A2410", 0, -1.2, 0.76, 0.3, 0.8, 0.12);
 	} else if (kind === "scroll") {
 		// An open scroll: gold-capped rollers, warm paper, ink lines and a red city seal.
 		piece("F6E3B4", 0, 0, 0, 2.7, 3, 0.16);
@@ -98,7 +144,7 @@ function accessory(kind: ItemId | "bag") {
 }
 
 // A square viewport works at any inventory cell size, without publishing textures.
-export function itemIcon(parent: Instance, item: Arm | "bag" | ItemId) {
+export function itemIcon(parent: Instance, item: Arm | IconName) {
 	const view = new Instance("ViewportFrame");
 	view.Name = "Icon";
 	view.BackgroundTransparency = 1;
@@ -112,7 +158,7 @@ export function itemIcon(parent: Instance, item: Arm | "bag" | ItemId) {
 	const cam = new Instance("Camera", view);
 	cam.FieldOfView = 28;
 	const arm = typeIs(item, "string") ? undefined : item;
-	const model = arm ? makeArm(arm, true) : accessory(item as ItemId | "bag");
+	const model = arm ? makeArm(arm, true) : accessory(item as IconName);
 	model.Parent = view;
 	if (arm) {
 		model.PivotTo(CFrame.Angles(0, 0, math.rad(arm.kind === "fan" ? -12 : -44)));
@@ -120,7 +166,9 @@ export function itemIcon(parent: Instance, item: Arm | "bag" | ItemId) {
 		cam.CFrame = arm.kind === "fan" ? new CFrame(0.12, 0.62 + 0.075 * arm.tier, 6.9 + 0.43 * arm.tier)
 			: new CFrame(cf.Position.add(new Vector3(0, 0, math.max(size.Y, size.X) * 2.12 + size.Z / 2)));
 	} else {
-		cam.CFrame = item === "bag" ? CFrame.lookAt(new Vector3(3, 3.2, 8.9), Vector3.zero) : new CFrame(0, 0, 9.4);
+		cam.CFrame = item === "bag" ? CFrame.lookAt(new Vector3(3, 3.2, 8.9), Vector3.zero)
+			: item === "general" ? new CFrame(0, 0.26, 10.6) : item === "locked" ? new CFrame(0, 0, 9.6)
+			: item === "unlocked" ? new CFrame(0, 0.3, 11.6) : new CFrame(0, 0, 9.4);
 	}
 	view.CurrentCamera = cam;
 	return view;

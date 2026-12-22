@@ -1,6 +1,8 @@
 import { play as cue } from "./sfx";
-import { placeQuickSlots } from "./mobileControls";
+import { QUICK_WIDTH, placeQuickSlots } from "./mobileControls";
 import { updateGuideTips } from "./guideTips";
+import { menuEntry, updateRosterDot } from "./hudMenu";
+import { notify } from "./notice";
 import { itemIcon } from "./inventoryIcons";
 import {
 	ARMS, ARMORY_RANGE, ITEMS, ITEM_IDS, QUICK_SLOTS, cleanQuick, itemCount, itemId, type Arm, type ArmorySave, type ItemId,
@@ -53,15 +55,13 @@ function button(parent: Instance, name: string, line: string, x: number, y: numb
 	b.TextColor3 = rgb("FFF2D3");
 	return b;
 }
-const bar = box(new Instance("Frame"), gui, "QuickSlots", 0, 0, 376, 60);
+const bar = box(new Instance("Frame"), gui, "QuickSlots", 0, 0, QUICK_WIDTH, 60);
 bar.AnchorPoint = new Vector2(0.5, 1);
 bar.Position = new UDim2(0.5, 0, 1, -10);
 const barScale = new Instance("UIScale", bar);
-const bag = button(bar, "Bag", "", 0, 1, 76, 56, "583429", gold);
-const satchel = itemIcon(bag, "bag");
-satchel.Position = UDim2.fromOffset(33, 28);
-satchel.Size = UDim2.fromOffset(56, 56);
-if (!input.TouchEnabled) label(bag, "B", 56, 2, 18, 18, 14);
+const bagEntry = menuEntry(1, "BagButton", "B");
+const bag = bagEntry.button;
+bagEntry.set("背包", "bag", rgb("5a3a22"));
 interface QuickSlot {
 	button: TextButton;
 	edge: UIStroke;
@@ -81,7 +81,7 @@ function quickSlot(parent: Instance, i: number, x: number, w: number, h: number)
 	return { button: b, edge: b.FindFirstChildOfClass("UIStroke")!, count: amount, id: "?" };
 }
 const slots = new Array<QuickSlot>();
-for (let i = 0; i < QUICK_SLOTS; i++) slots.push(quickSlot(bar, i, 86 + i * 59, 54, 56));
+for (let i = 0; i < QUICK_SLOTS; i++) slots.push(quickSlot(bar, i, i * 59, 54, 56));
 const shade = button(gui, "Shade", "", 0, 0, 0, 0, "070C17");
 shade.Size = UDim2.fromScale(1, 1);
 shade.BackgroundTransparency = 0.32;
@@ -95,14 +95,6 @@ const close = button(panel, "Close", "關閉", 474, 12, 74, 40, "703444");
 const heading = label(panel, "", 56, 6, 112, 28, 22);
 heading.TextXAlignment = Enum.TextXAlignment.Left;
 const wallet = label(panel, "", 220, 10, 240, 44, 18);
-const toast = label(gui, "", 0, 0, 280, 34, 17);
-toast.AnchorPoint = new Vector2(0.5, 0);
-toast.Position = new UDim2(0.5, 0, 0, 6);
-toast.BackgroundColor3 = rgb(navy);
-toast.BackgroundTransparency = 0.04;
-new Instance("UICorner", toast);
-toast.Visible = false;
-let toastEnd = 0;
 let ready: Partial<Record<ItemId, number>> = {};
 let shop: Vector3 | undefined;
 let inventory: ArmorySave = { owned: [] };
@@ -364,6 +356,7 @@ function toggle() {
 	if (!blocked()) show(!panel.Visible);
 }
 function sync() {
+	bag.Visible = loaded && player.GetAttribute("InTutorial") !== true;
 	gui.Enabled = !blocked();
 	if (!gui.Enabled) show(false);
 }
@@ -397,9 +390,7 @@ remote.OnClientEvent.Connect((message: string, data: Partial<Record<ItemId, numb
 	}
 	cue(sound ?? "knock");
 	ready = data;
-	toast.Text = message;
-	toast.Visible = true;
-	toastEnd = os.clock() + 1.6;
+	notify("reply", message);
 });
 game.GetService("RunService").Heartbeat.Connect(() => {
 	if (!gui.Enabled) return;
@@ -407,12 +398,12 @@ game.GetService("RunService").Heartbeat.Connect(() => {
 		const root = player.Character?.FindFirstChild("HumanoidRootPart");
 		if (!root?.IsA("BasePart") || root.Position.sub(shop).Magnitude > ARMORY_RANGE) show(false);
 	}
-	if (toast.Visible && os.clock() >= toastEnd) toast.Visible = false;
 	updateCounts();
 	if (panel.Visible && !shop) updateAction();
 });
 function apply(p: Profile) {
 	updateGuideTips(p);
+	updateRosterDot(p);
 	loaded = p.lordClass !== undefined;
 	inventory = p.armory;
 	wallet.Text = "金幣　" + p.coins;

@@ -1,12 +1,13 @@
 import { play as cue } from "./sfx";
 import { openMerge, closeMerge } from "./mergeUi";
 import { SUPPORT } from "shared/companionRules";
-import { styleMenu } from "./battleHud";
+import { menuEntry, menuGui, mountRosterDot } from "./hudMenu";
+import { notify } from "./notice";
 // 武將庫 (lord city panel): the roster button (or the G key) opens it. Top: 4 slot cards where the generals stand.
 // Bottom: the stock. Pick a stock general, then press a slot to put it there (a full city swaps the one in that slot back
 // to the stock); press 收回 on a slot general to take it back. Every change first shows 總收入：每分鐘 X → Y 金 and waits
 // for 確定. The client only sends intents (CityNet); the roster the server sends back is the truth.
-import { assignToSlot, CITY_SLOTS, FOURTH_SLOT_COST, goldPerMin, incomePerMin, landingIndex, recallFromSlot, type CitySave, type OwnedGeneral } from "shared/city";
+import { assignToSlot, CITY_SLOTS, FORCED_OPEN_SECONDS, FOURTH_SLOT_COST, goldPerMin, incomePerMin, landingIndex, recallFromSlot, type CitySave, type OwnedGeneral } from "shared/city";
 import { COUNTRY_INFO, RAW_CHARACTERS } from "shared/combat/data";
 import { getCityRemotes, type CityRoster } from "shared/cityNet";
 import { factionColor } from "shared/factionColor";
@@ -30,8 +31,6 @@ let stockTop = 270;
 let stockHeight = 118;
 let rowHeight = 30;
 const TOGGLE_KEY = Enum.KeyCode.G;
-/** Seconds the offline-income notice stays on screen. */
-const TOAST_SECONDS = 4;
 
 const PANEL_COLOR = Color3.fromHex("112238");
 const CARD = Color3.fromHex("203951");
@@ -92,7 +91,6 @@ function titleOf(g: OwnedGeneral) {
 	const rank = g.mutationId === "normal" ? "" : mutationDef(g.mutationId).name;
 	return rank + nameOfCharId(g.charId);
 }
-const BUTTON = Color3.fromRGB(40, 40, 48);
 const GOLD_TEXT = Color3.fromRGB(255, 214, 120);
 const CONFIRM = Color3.fromRGB(60, 110, 60);
 const CANCEL = Color3.fromRGB(110, 60, 60);
@@ -506,13 +504,10 @@ function resizeRoster(): void {
 area.GetPropertyChangedSignal("AbsoluteSize").Connect(resizeRoster);
 resizeRoster();
 
-const menuGui = new Instance("ScreenGui");
-menuGui.Name = "CityMenu";
-menuGui.ResetOnSpawn = false;
-menuGui.Parent = player.WaitForChild("PlayerGui");
-const menuButton = button(menuGui, "武將庫 (G)", UDim2.fromOffset(120, 44), UDim2.fromOffset(137, 68), BUTTON);
-menuButton.Name = "RosterButton";
-menuButton.TextColor3 = GOLD_TEXT;
+const roster0 = menuEntry(0, "RosterButton", "G");
+const menuButton = roster0.button;
+roster0.set("武將", "general", Color3.fromHex("6b2f2c"));
+mountRosterDot(menuButton);
 menuButton.Activated.Connect(() => setOpen(!open));
 
 // Hidden during the first-minute tutorial (LocalPlayer attribute InTutorial, set by tutorialUi.client.ts); G and 鎖門 are off too.
@@ -531,27 +526,46 @@ function ownPlotModel(): Model | undefined {
 	return undefined;
 }
 
-// 鎖門 button (lord only): lock when open, 解鎖 while locked, a dim countdown while forced open. The state is read from
-// the plot model attributes GateKind / GateUntil (server clock) that gateService writes; the server checks every press.
-const gateButton = button(menuGui, "鎖門", UDim2.fromOffset(120, 44), UDim2.fromOffset(265, 68), CONFIRM);
-if (UserInputService.TouchEnabled) {
-	menuButton.Text = "武將庫";
-	menuButton.Size = UDim2.fromOffset(84, 44);
-	menuButton.Position = UDim2.fromOffset(100, 68);
-	gateButton.Size = UDim2.fromOffset(112, 44);
-	gateButton.Position = UDim2.fromOffset(192, 68);
-}
-styleMenu(menuButton);
-styleMenu(gateButton);
-gateButton.TextColor3 = GOLD_TEXT;
+// Gate entry (lord only). It shows the state: 鎖門 while open, a closed lock with the seconds left while locked, and a grey
+// countdown while forced open. The state is read from the plot model attributes GateKind / GateUntil (server clock) that
+// gateService writes; the server checks every press. Unlocking early costs protection, so it asks first.
+const gateEntry = menuEntry(2, "GateButton");
+const gateButton = gateEntry.button;
 gateButton.Visible = false;
+const GATE_OPEN_COLOR = Color3.fromHex("2f6b3c");
+const GATE_LOCKED_COLOR = Color3.fromHex("7a5a1c");
+const GATE_FORCED_COLOR = Color3.fromHex("4b505c");
+
+const askGui = new Instance("ScreenGui");
+askGui.Name = "GateAsk";
+askGui.ResetOnSpawn = false;
+askGui.DisplayOrder = 60;
+askGui.Enabled = false;
+askGui.Parent = player.WaitForChild("PlayerGui");
+const ask = frame(askGui, offset(320, 142), UDim2.fromScale(0.5, 0.5), PANEL_COLOR, 0.02);
+ask.AnchorPoint = new Vector2(0.5, 0.5);
+ask.Active = true;
+trim(ask, BRASS, 12);
+caption(ask, "要打開城門嗎？", 16, 12, 288, 26, GOLD_TEXT);
+caption(ask, `解鎖後 ${FORCED_OPEN_SECONDS} 秒內不能再鎖！`, 16, 44, 288, 22, Color3.fromHex("ffe9c4"));
+const keepLocked = command(ask, "繼續鎖著", 14, 80, 142, 50, JADE);
+const openGate = command(ask, "打開城門", 164, 80, 142, 50, Color3.fromHex("9a3d37"));
+keepLocked.Activated.Connect(() => { askGui.Enabled = false; });
+openGate.Activated.Connect(() => {
+	askGui.Enabled = false;
+	if (ownPlotModel()?.GetAttribute("GateKind") === "locked") remotes.UnlockGate.FireServer();
+});
+
 gateButton.Activated.Connect(() => {
 	const model = ownPlotModel();
 	if (model === undefined) return;
 	const kind = model.GetAttribute("GateKind");
 	// GateKind is unset until the gate first changes, so anything but locked / forcedOpen counts as open.
-	if (kind === "locked") remotes.UnlockGate.FireServer();
-	else if (kind !== "forcedOpen") remotes.LockGate.FireServer();
+	if (kind === "locked") askGui.Enabled = !askGui.Enabled;
+	else if (kind === "forcedOpen") {
+		cue("knock");
+		notify("reply", "倒數結束後才能鎖門");
+	} else remotes.LockGate.FireServer();
 });
 
 let previousGate: string | undefined;
@@ -559,6 +573,7 @@ function refreshGateButton(): void {
 	const model = ownPlotModel();
 	if (model === undefined || inTutorial()) {
 		gateButton.Visible = false;
+		askGui.Enabled = false;
 		return;
 	}
 	gateButton.Visible = true;
@@ -569,16 +584,10 @@ function refreshGateButton(): void {
 	const rawUntil = model.GetAttribute("GateUntil");
 	const endsAt = typeIs(rawUntil, "number") ? rawUntil : 0;
 	const left = math.max(0, math.ceil(endsAt - Workspace.GetServerTimeNow()));
-	if (kind === "locked") {
-		gateButton.Text = `解鎖 ${left}`;
-		gateButton.BackgroundColor3 = CANCEL;
-	} else if (kind === "forcedOpen") {
-		gateButton.Text = `${left} 秒後可再鎖`;
-		gateButton.BackgroundColor3 = GREY;
-	} else {
-		gateButton.Text = "鎖門";
-		gateButton.BackgroundColor3 = CONFIRM;
-	}
+	if (kind !== "locked") askGui.Enabled = false;
+	if (kind === "locked") gateEntry.set(`${left}秒`, "locked", GATE_LOCKED_COLOR);
+	else if (kind === "forcedOpen") gateEntry.set(`${left}秒`, "unlocked", GATE_FORCED_COLOR, true);
+	else gateEntry.set("鎖門", "unlocked", GATE_OPEN_COLOR);
 }
 
 task.spawn(() => {
@@ -608,36 +617,15 @@ remotes.Roster.OnClientEvent.Connect((r: unknown, message: unknown) => {
 		else if (message !== undefined) cue("knock");
 	}
 	if (pending?.kind === "unlock" && roster.slotCapacity > CITY_SLOTS) pending = undefined;
-	if (typeIs(message, "string")) showToast(message);
+	if (typeIs(message, "string")) notify("reply", message);
 	player.SetAttribute("HudIncome", roster.incomePerMin);
 	player.SetAttribute("HudGold", roster.gold);
 	render();
 });
 
-// Offline income notice: a short line at the top that goes away after TOAST_SECONDS.
-const toastGui = new Instance("ScreenGui");
-toastGui.Name = "CityToast";
-toastGui.ResetOnSpawn = false;
-toastGui.DisplayOrder = 26;
-toastGui.Parent = player.WaitForChild("PlayerGui");
-const toast = text(toastGui, "", new UDim2(0.65, 0, 0, 32), new UDim2(0.5, 0, 0, 118), new Vector2(0.5, 0));
-toast.BackgroundColor3 = PANEL_COLOR;
-toast.BackgroundTransparency = 0.2;
-toast.TextColor3 = GOLD_TEXT;
-toast.Visible = false;
-let toastSeq = 0;
-function showToast(message: string) {
-	toastSeq++;
-	const seq = toastSeq;
-	toast.Text = message;
-	toast.Visible = true;
-	task.delay(TOAST_SECONDS, () => {
-		if (seq === toastSeq) toast.Visible = false;
-	});
-}
 remotes.OfflineIncome.OnClientEvent.Connect((gold: unknown) => {
 	if (typeIs(gold, "number") && gold > 0) cue("coin");
-	if (typeIs(gold, "number")) showToast(`離線期間收入 ${gold} 金`);
+	if (typeIs(gold, "number")) notify("news", `離線期間收入 ${gold} 金`);
 });
 
 // Asks for the roster once at start: the server answers with it and with any offline income it kept for this player.
@@ -646,7 +634,7 @@ remotes.RequestRoster.FireServer();
 task.spawn(() => {
 	const merge = game.GetService("ReplicatedStorage").WaitForChild("CityMerge");
 	const notice = merge.WaitForChild("Notice") as RemoteEvent;
-	notice.OnClientEvent.Connect((message: string) => showToast(message));
+	notice.OnClientEvent.Connect((message: string) => notify("reply", message));
 });
 game.GetService("ProximityPromptService").PromptTriggered.Connect((prompt, who) => {
 	if (who === player && prompt.Name === "MutationAltar") setOpen(true);
@@ -654,8 +642,8 @@ game.GetService("ProximityPromptService").PromptTriggered.Connect((prompt, who) 
 const sky = game.GetService("Workspace");
 function stormNotice() {
 	const deadline = sky.GetAttribute("ThunderstormUntil");
-	if (typeIs(deadline, "number") && deadline > sky.GetServerTimeNow()) showToast("雷暴降臨！雷霆機率 12% · 剩 " + tostring(math.ceil(deadline - sky.GetServerTimeNow())) + " 秒");
-	else showToast("雷暴結束，捕捉機率已恢復");
+	if (typeIs(deadline, "number") && deadline > sky.GetServerTimeNow()) notify("news", "雷暴降臨！雷霆機率 12%");
+	else notify("news", "雷暴結束，捕捉機率已恢復");
 }
 sky.GetAttributeChangedSignal("ThunderstormUntil").Connect(stormNotice);
 if (sky.GetAttribute("ThunderstormUntil") !== undefined) stormNotice();

@@ -6,6 +6,9 @@ import { play as cue } from "./sfx";
 import { getCityRemotes } from "shared/cityNet";
 import { PLOT_COUNT, plotGatePosition } from "shared/mapLayout";
 import { STEAL_PROMPT } from "shared/stealRules";
+import { ENTRY_HEIGHT, EDGE, REVENGE_Y } from "./hudLayout";
+import { styleMenu } from "./battleHud";
+import { notify } from "./notice";
 import { button, text } from "./ui";
 import "./escortPose";
 import "./escortChain";
@@ -18,11 +21,9 @@ const Workspace = game.GetService("Workspace");
 
 /** Must match CARRY_FOLDER in src/server/stealService.ts. */
 const CARRY_FOLDER = "StealGenerals";
-const NOTICE_SECONDS = 4;
 /** Pixels between the arrow and the screen edge when it points off screen. */
 const ARROW_MARGIN = 60;
 const PANEL_COLOR = Color3.fromRGB(26, 24, 32);
-const BAD_COLOR = Color3.fromRGB(255, 96, 96);
 const GOOD_COLOR = Color3.fromRGB(120, 230, 120);
 const INFO_COLOR = Color3.fromRGB(255, 214, 120);
 
@@ -43,12 +44,6 @@ gui.ResetOnSpawn = false;
 gui.DisplayOrder = 27;
 gui.Parent = player.WaitForChild("PlayerGui");
 
-const notice = text(gui, "", new UDim2(0.7, 0, 0, 34), new UDim2(0.5, 0, 0, 116), new Vector2(0.5, 0));
-notice.BackgroundColor3 = PANEL_COLOR;
-notice.BackgroundTransparency = 0.2;
-notice.Visible = false;
-let noticeSeq = 0;
-
 const arrow = text(gui, "▲", UDim2.fromOffset(44, 44), UDim2.fromOffset(0, 0), new Vector2(0.5, 0.5));
 arrow.TextColor3 = INFO_COLOR;
 arrow.Visible = false;
@@ -57,20 +52,14 @@ arrow.Visible = false;
 let track = "";
 
 function toneColor(tone: string): Color3 {
-	if (tone === "bad") return BAD_COLOR;
 	if (tone === "good") return GOOD_COLOR;
 	return INFO_COLOR;
 }
 
-function showNotice(tone: string, msg: string): void {
-	noticeSeq++;
-	const seq = noticeSeq;
-	notice.Text = msg;
-	notice.TextColor3 = toneColor(tone);
-	notice.Visible = true;
-	task.delay(NOTICE_SECONDS, () => {
-		if (seq === noticeSeq) notice.Visible = false;
-	});
+/** Alarms cut in. "-" answers the player's own press, except the display-full note that comes with a new general. */
+function showNotice(tone: string, msg: string, own: boolean): void {
+	if (tone === "bad") notify("urgent", msg);
+	else notify(own || tone === "good" ? "reply" : "news", msg, toneColor(tone));
 }
 
 remotes.StealAlert.OnClientEvent.Connect((tone: unknown, msg: unknown, trackArg: unknown) => {
@@ -79,7 +68,7 @@ remotes.StealAlert.OnClientEvent.Connect((tone: unknown, msg: unknown, trackArg:
 	if (trackArg !== "-") track = trackArg;
 	if (trackArg === "gate" && tone === "bad" || trackArg === "npc") player.SetAttribute("GuideNpcTheft", undefined);
 	if (msg !== "") {
-		showNotice(tone, msg);
+		showNotice(tone, msg, trackArg === "-");
 		if (tone === "bad") cue("alarm");
 		else if (tone === "good") cue(trackArg === "gate" ? "chain" : "reward");
 		else cue("knock");
@@ -100,7 +89,8 @@ function ownPlot(): number | undefined {
 /** Where the arrow points now: the own gate, or the root of the general (followed while it moves). */
 let orders: import("shared/cityNet").CityRoster["revenge"] = [];
 let orderIndex = 0;
-const reclaim = button(gui, "復仇", UDim2.fromOffset(152, 42), new UDim2(0.5, -76, 0, 65), Color3.fromHex("9a3d37"));
+const reclaim = button(gui, "復仇", UDim2.fromOffset(100, ENTRY_HEIGHT), UDim2.fromOffset(EDGE, REVENGE_Y), Color3.fromHex("9a3d37"));
+styleMenu(reclaim);
 reclaim.Visible = false;
 remotes.Roster.OnClientEvent.Connect((r: import("shared/cityNet").CityRoster) => { orders = r.revenge ?? []; });
 function currentOrder() {
@@ -116,7 +106,10 @@ reclaim.Activated.Connect(() => {
 	const order = currentOrder();
 	if (order) remotes.Reclaim.FireServer(order.generalUid);
 });
-const nextOrder = button(gui, "換", UDim2.fromOffset(40, 42), new UDim2(0.5, 80, 0, 65), PANEL_COLOR);
+const nextOrder = button(gui, "換", UDim2.fromOffset(48, ENTRY_HEIGHT), UDim2.fromOffset(EDGE + 104, REVENGE_Y), PANEL_COLOR);
+styleMenu(nextOrder);
+/** The button is short, so the notice line says who the target is, once per target. */
+let namedOrder = "";
 nextOrder.Visible = false;
 nextOrder.Activated.Connect(() => { orderIndex++; });
 player.GetAttributeChangedSignal("GuideNpcTheft").Connect(() => {
@@ -148,7 +141,7 @@ function guideCity(): Vector3 | undefined {
 		name = tostring(city.GetAttribute("OwnerName"));
 		guidePoint = stand.Position;
 	}
-	if (name !== guideName && name !== "") showNotice("info", `去${name}城，長按武將再押回家！`);
+	if (name !== guideName && name !== "") showNotice("info", `去${name}城，長按武將再押回家！`, false);
 	guideName = name;
 	return guidePoint;
 }
@@ -158,7 +151,7 @@ function targetOf(): Vector3 | undefined {
 	if (track === "npc" || (player.GetAttribute("NpcPursuit") && track === "")) {
 		reclaim.Visible = revenge !== undefined;
 		nextOrder.Visible = false;
-		reclaim.Text = "復仇 · NPC 太守";
+		reclaim.Text = "復仇";
 		const guard = Workspace.FindFirstChild(`NpcRaid${player.UserId}`);
 		return guard?.IsA("Model") ? guard.PrimaryPart?.Position : undefined;
 	}
@@ -167,7 +160,12 @@ function targetOf(): Vector3 | undefined {
 	nextOrder.Visible = reclaim.Visible && orders.size() > 1;
 	if (order && reclaim.Visible) {
 		const thief = Players.GetPlayerByUserId(order.thiefId);
-		reclaim.Text = `復仇 · ${thief?.DisplayName ?? "離線"} ${math.ceil(order.at + 600 - Workspace.GetServerTimeNow())}秒`;
+		const left = math.max(0, math.ceil(order.at + 600 - Workspace.GetServerTimeNow()));
+		reclaim.Text = string.format("復仇 %d:%02d", math.floor(left / 60), left % 60);
+		if (namedOrder !== order.generalUid) {
+			namedOrder = order.generalUid;
+			notify("news", thief ? `復仇目標：${thief.DisplayName}` : "復仇目標不在線上，按「復仇」試試");
+		}
 		return thief?.Character?.PrimaryPart?.Position;
 	}
 	if (track === "") return player.GetAttribute("GuideNpcTheft") ? guideCity() : undefined;

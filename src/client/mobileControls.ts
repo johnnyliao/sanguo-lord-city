@@ -22,14 +22,16 @@ export function placeControls(gui: ScreenGui, attack: TextButton, ultimate: Text
 	jump.Position = UDim2.fromOffset(corner.X - width, corner.Y - x - side / 2);
 }
 
+/** Five slots, 59 apart. */
+export const QUICK_WIDTH = 290;
 export function placeQuickSlots(size: Vector2, touch: boolean, bar: Frame, barScale: UIScale) {
 	const controls = controlSizes(size);
 	const landscape = size.X > size.Y;
 	const available = size.X - controls.width - 14 - size.X * 0.2;
 	const barWidth = touch && landscape ? math.min(available, size.X * 0.49) : size.X * 0.9;
-	barScale.Scale = math.clamp(barWidth / 376, 0.1, 1);
+	barScale.Scale = math.clamp(barWidth / QUICK_WIDTH, 0.1, 1);
 	const right = size.X - controls.width - 14;
-	const shift = math.min(0, right - (size.X + 376 * barScale.Scale) / 2);
+	const shift = math.min(0, right - (size.X + QUICK_WIDTH * barScale.Scale) / 2);
 	bar.Position = new UDim2(0.5, touch && landscape ? shift : 0, 1,
 		touch && !landscape ? -controls.width - 12 : -10);
 }

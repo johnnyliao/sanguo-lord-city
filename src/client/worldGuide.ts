@@ -3,6 +3,9 @@ import { getCityRemotes } from "shared/cityNet";
 import type { CaptureOffer } from "shared/captureRules";
 import { createGuideMarker } from "./guideMarker";
 import { BANDIT_GOLD, ELITE_GOLD } from "shared/city";
+import { GUIDE_HEIGHT, placeGuideCard } from "./hudLayout";
+import { styleMenu } from "./battleHud";
+import { noticeNeedsRoom } from "./notice";
 import { bossCampPosition, campPositions, marketPadPosition, fieldPadPosition, plotGatePosition, plotCFrame, WILD_ZONES, zoneFirstCampIndex } from "shared/mapLayout";
 import type { Country } from "shared/net";
 import { ADVISORS } from "shared/tutorialNet";
@@ -28,24 +31,24 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 	gui.IgnoreGuiInset = true;
 	gui.Enabled = false;
 	gui.Parent = parent.Parent;
-	const card = frame(gui, new UDim2(touch ? 0.49 : 0.56, 0, 0, 98), new UDim2(touch ? 0.45 : 0.5, 0, 1, -78), Color3.fromRGB(19, 28, 43), 0.04);
-	card.AnchorPoint = new Vector2(0.5, 1);
-	const limit = new Instance("UISizeConstraint", card);
-	limit.MaxSize = new Vector2(540, 98);
+	const card = frame(gui, UDim2.fromOffset(480, GUIDE_HEIGHT), UDim2.fromScale(0, 1), Color3.fromRGB(19, 28, 43), 0.04);
+	const fitCard = () => placeGuideCard(card, gui.AbsoluteSize, touch, GUIDE_HEIGHT);
+	gui.GetPropertyChangedSignal("AbsoluteSize").Connect(fitCard);
+	fitCard();
 	new Instance("UICorner", card);
 	const edge = new Instance("UIStroke", card);
 	edge.Color = GOLD;
 	const marker = createGuideMarker(gui, card);
-	const title = text(card, "", new UDim2(1, -88, 0, 21), UDim2.fromOffset(13, 7));
+	const title = text(card, "", new UDim2(1, -26, 0, 18), UDim2.fromOffset(13, 4));
 	title.TextXAlignment = Enum.TextXAlignment.Left;
-	const line = text(card, "", new UDim2(1, -26, 0, 33), UDim2.fromOffset(13, 27));
+	const line = text(card, "", new UDim2(1, -26, 0, 34), UDim2.fromOffset(13, 23));
 	line.TextWrapped = true;
 	line.TextXAlignment = Enum.TextXAlignment.Left;
 	new Instance("UITextSizeConstraint", line).MaxTextSize = 17;
-	const skip = button(card, "跳過", UDim2.fromOffset(55, 25), new UDim2(1, -64, 0, 6), Color3.fromRGB(83, 70, 78));
-	const chat = button(card, "聊聊", new UDim2(0.32, -10, 0, 30), UDim2.fromOffset(10, 63), Color3.fromRGB(57, 75, 98));
-	const reply = button(card, "", new UDim2(0.68, -16, 0, 30), new UDim2(0.32, 6, 0, 63), Color3.fromRGB(32, 111, 100));
-	for (const b of [reply, chat]) new Instance("UITextSizeConstraint", b).MaxTextSize = 18;
+	const skip = button(card, "跳過", UDim2.fromOffset(60, 48), UDim2.fromOffset(8, 60), Color3.fromRGB(83, 70, 78));
+	const chat = button(card, "聊聊", UDim2.fromOffset(60, 48), UDim2.fromOffset(74, 60), Color3.fromRGB(57, 75, 98));
+	const reply = button(card, "", new UDim2(1, -148, 0, 48), UDim2.fromOffset(140, 60), Color3.fromRGB(32, 111, 100));
+	for (const b of [skip, reply, chat]) styleMenu(b);
 
 	let country: Country = "shu";
 	let plot: number | undefined;
@@ -140,7 +143,7 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 			tip = "本命武將偷不走，也不能分解。";
 		} else if (step === "roster") {
 			heading = "1/3  找到每分鐘收入";
-			message = "點「武將庫」，看看駐城每分鐘賺幾金。";
+			message = "點左上「武將」，看看駐城每分鐘賺幾金。";
 			tip = "看完關掉武將庫，我們就出發。";
 		} else if (step === "gate") {
 			heading = "1/3  守城";
@@ -174,7 +177,7 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 			tip = "剛挨打要等五秒。押送武將時不能傳送。";
 		} else {
 			heading = "3/3  出征完成";
-			message = recruited ? "打開武將庫！駐城賺金，收回再選隨行就能幫你打怪。" : atMarket ? "回到市集了！想換兵器就去找張飛。" : voice.end;
+			message = recruited ? "點「武將」！駐城賺金，收回再選隨行就能幫你打怪。" : atMarket ? "回到市集了！想換兵器就去找張飛。" : voice.end;
 			choice = "我自己來！";
 		}
 		if (smallTalk > 0) {
@@ -193,11 +196,11 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 			? gui.Parent?.FindFirstChild("CityMenu")?.FindFirstChild("RosterButton") : undefined;
 		const destination = step === "stand" ? (starter ? "本命武將" : "展示台")
 			: step === "gate" ? "城門" : step === "hunt" || step === "wild" ? "野生武將" : step === "capture" ? "捕捉"
-			: step === "camp" ? "黃巾營地" : step === "roster" ? "點武將庫" : step === "market" ? "市集傳送陣" : "野外傳送陣";
+			: step === "camp" ? "黃巾營地" : step === "roster" ? "點武將" : step === "market" ? "市集傳送陣" : "野外傳送陣";
 		const inMenu = gui.Parent?.FindFirstChild("TeleportUi")?.FindFirstChild("TeleportPanel") !== undefined;
 		const captureGui = gui.Parent?.FindFirstChild("CaptureShow");
 		const captureButton = captureGui?.GetChildren().some((child) => child.IsA("TextButton") && child.Visible);
-		card.Visible = !(roster || inMenu || player.GetAttribute("InventoryOpen") || player.GetAttribute("ArmoryOpen")
+		card.Visible = !(noticeNeedsRoom() || roster || inMenu || player.GetAttribute("InventoryOpen") || player.GetAttribute("ArmoryOpen")
 			|| player.GetAttribute("Capturing") || gui.Parent?.FindFirstChild("RecruitShowUi")?.FindFirstChildOfClass("Frame")
 			|| game.Workspace.GetAttribute("LookPreviewActive") || captureButton || captureGui?.GetAttribute("Playing"));
 		if (!card.Visible) marker.hide();

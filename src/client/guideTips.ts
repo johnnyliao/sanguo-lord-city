@@ -4,6 +4,9 @@ import { getCityRemotes } from "shared/cityNet";
 import { GUIDE_TIPS, getProfileRemotes, type GuideTip, type Profile } from "shared/profileTypes";
 import { ADVISORS } from "shared/tutorialNet";
 import { voices } from "./guideDialogue";
+import { placeGuideCard } from "./hudLayout";
+import { styleMenu } from "./battleHud";
+import { noticeNeedsRoom } from "./notice";
 import { button, frame, GOLD, text } from "./ui";
 
 const player = game.GetService("Players").LocalPlayer;
@@ -56,7 +59,7 @@ function message(id: GuideTip): [string, string] {
 		case "heal": return potions > 0
 			? ["快補血！", (potionSlot === 0 ? "打開背包用紅藥水" : touch ? "點下方紅藥水" : `按 ${potionSlot} 或點紅藥水`) + `，補 ${POTION.heal * 100}% 血。等 ${POTION.cooldown} 秒能再喝。`]
 			: ["血量低了！", `先退開！回市集找道具商店，${POTION.price} 金買一瓶補血藥水。`];
-		case "second": return ["有新夥伴了！", "打開武將庫。「駐城」能賺錢，「隨行」幫你打怪，但不賺錢。"];
+		case "second": return ["有新夥伴了！", "點「武將」打開。「駐城」能賺錢，「隨行」幫你打怪，但不賺錢。"];
 		case "duplicate": return ["有同名同階的武將！", "在武將庫點「異變/拆」。可用重複武將升階或拆成碎片。先看會用掉誰！"];
 		case "full": return ["駐城滿了！", `在武將庫選「駐城」，再點「替換」。想多放一位，也能花 ${FOURTH_SLOT_COST} 金開第 4 格。`];
 		case "weapon": return ["可以換更強的兵器了！", `${upgrade}。去市集找張飛比一比，買了再到背包按「換上」。`];
@@ -70,17 +73,19 @@ export function createGuideTips(parent: Instance) {
 	gui.DisplayOrder = 25;
 	gui.Enabled = false;
 	gui.Parent = parent;
-	const card = frame(gui, new UDim2(touch ? 0.49 : 0.62, 0, 0, 84), new UDim2(touch ? 0.45 : 0.5, 0, 1, -78), Color3.fromRGB(19, 28, 43), 0.04);
-	card.AnchorPoint = new Vector2(0.5, 1);
-	new Instance("UISizeConstraint", card).MaxSize = new Vector2(480, 84);
+	const card = frame(gui, UDim2.fromOffset(480, 84), UDim2.fromScale(0, 1), Color3.fromRGB(19, 28, 43), 0.04);
+	const fitCard = () => placeGuideCard(card, gui.AbsoluteSize, touch, 84);
+	gui.GetPropertyChangedSignal("AbsoluteSize").Connect(fitCard);
+	fitCard();
 	new Instance("UICorner", card);
 	new Instance("UIStroke", card).Color = GOLD;
-	const title = text(card, "", new UDim2(1, -96, 0, 21), UDim2.fromOffset(12, 7));
-	const line = text(card, "", new UDim2(1, -24, 0, 43), UDim2.fromOffset(12, 33));
+	const title = text(card, "", new UDim2(1, -104, 0, 21), UDim2.fromOffset(12, 7));
+	const line = text(card, "", new UDim2(1, -104, 0, 46), UDim2.fromOffset(12, 33));
 	title.TextXAlignment = line.TextXAlignment = Enum.TextXAlignment.Left;
 	line.TextWrapped = true;
 	new Instance("UITextSizeConstraint", line).MaxTextSize = 17;
-	const dismiss = button(card, "知道了", UDim2.fromOffset(68, 28), new UDim2(1, -75, 0, 4), Color3.fromRGB(57, 75, 98));
+	const dismiss = button(card, "知道了", UDim2.fromOffset(76, 52), new UDim2(1, -84, 0, 16), Color3.fromRGB(57, 75, 98));
+	styleMenu(dismiss);
 	const ack = getProfileRemotes().TipSeen;
 	let current: GuideTip | undefined;
 	let elapsed = 0;
@@ -111,7 +116,7 @@ export function createGuideTips(parent: Instance) {
 			return;
 		}
 		const capture = parent.FindFirstChild("CaptureShow");
-		if (!hum || hum.Health <= 0 || player.GetAttribute("FieldInputLocked") || player.GetAttribute("RosterOpen")
+		if (noticeNeedsRoom() || !hum || hum.Health <= 0 || player.GetAttribute("FieldInputLocked") || player.GetAttribute("RosterOpen")
 			|| player.GetAttribute("InventoryOpen") || player.GetAttribute("ArmoryOpen") || player.GetAttribute("Capturing")
 			|| parent.FindFirstChild("TeleportUi")?.FindFirstChild("TeleportPanel") || game.Workspace.GetAttribute("LookPreviewActive")
 			|| parent.FindFirstChild("RecruitShowUi")?.FindFirstChildOfClass("Frame") || capture?.GetAttribute("Playing")

@@ -2,6 +2,7 @@ import { play as cue } from "./sfx";
 import { LORD_MAX_LEVEL, xpToNext } from "shared/rank";
 import { getCityRemotes } from "shared/cityNet";
 import type { FieldRemotes } from "shared/fieldNet";
+import { lordWidth, reportBottom, walletWidth } from "./hudLayout";
 import { frame, text } from "./ui";
 
 const players = game.GetService("Players");
@@ -207,9 +208,8 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 		const w = root.AbsoluteSize.X;
 		if (w <= 0) return;
 		const narrow = w < 560;
-		const width = math.min(264, math.floor(w * (narrow ? 0.53 : 0.36)) - 10);
-		lord.Size = UDim2.fromOffset(width, 54);
-		wallet.Size = UDim2.fromOffset(math.min(158, math.floor(w * 0.25) - 12), 52);
+		lord.Size = UDim2.fromOffset(lordWidth(w), 54);
+		wallet.Size = UDim2.fromOffset(walletWidth(w), 52);
 		wallet.Visible = me.GetAttribute("InTutorial") !== true && !(narrow && target);
 		enemy.Size = UDim2.fromOffset(math.min(246, math.floor(w * (narrow ? 0.47 : 0.33)) - 16), 52);
 		enemy.AnchorPoint = new Vector2(narrow ? 1 : 0.5, 0);
@@ -224,6 +224,7 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 			status.TextColor3 = fraction >= 1 ? jade : ivory;
 			earned.Size = UDim2.fromScale(fraction, 1);
 		}
+		reportBottom("target", enemy.Visible ? 7 + enemy.Size.Y.Offset : 0);
 	}
 	root.GetPropertyChangedSignal("AbsoluteSize").Connect(layout);
 	me.GetAttributeChangedSignal("InTutorial").Connect(layout);

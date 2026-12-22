@@ -7,6 +7,7 @@ import { play as cue } from "./sfx";
 // between brightness 2 and 4 over PULSE_SECONDS.
 import { WILD_ZONES } from "shared/mapLayout";
 import { getTeleportRemotes, PAD_MENU_SLACK, type TeleportEntry } from "shared/teleportNet";
+import { notify } from "./notice";
 import { button, frame, text } from "./ui";
 
 const Players = game.GetService("Players");
@@ -20,7 +21,6 @@ const SPIN_RATE = 0.35;
 const PULSE_SECONDS = 2;
 const POLL_SECONDS = 1;
 const WATCH_SECONDS = 0.2;
-const TOAST_SECONDS = 2.2;
 const PROMPT_TAG = "TeleportPrompt";
 const SPIN_TAG = "TeleportPadSpin";
 const LIGHT_TAG = "TeleportPadLight";
@@ -40,12 +40,6 @@ gui.Name = "TeleportUi";
 gui.ResetOnSpawn = false;
 gui.DisplayOrder = 27;
 gui.Parent = player.WaitForChild("PlayerGui");
-
-const toastGui = new Instance("ScreenGui");
-toastGui.Name = "TeleportToast";
-toastGui.ResetOnSpawn = false;
-toastGui.DisplayOrder = 29;
-toastGui.Parent = player.WaitForChild("PlayerGui");
 
 function inTutorial(): boolean {
 	return player.GetAttribute("InTutorial") === true;
@@ -71,23 +65,7 @@ RunService.RenderStepped.Connect(() => {
 	}
 });
 
-// ---------- toast ----------
-
-let toast: TextLabel | undefined;
-
-function showToast(line: string): void {
-	toast?.Destroy();
-	const label = text(toastGui, line, UDim2.fromOffset(340, 40), UDim2.fromScale(0.5, 0.2), new Vector2(0.5, 0.5));
-	label.BackgroundColor3 = PANEL_COLOR;
-	label.BackgroundTransparency = 0.2;
-	toast = label;
-	task.delay(TOAST_SECONDS, () => {
-		if (toast === label) toast = undefined;
-		label.Destroy();
-	});
-}
-
-remotes.Toast.OnClientEvent.Connect((line: string) => { cue("knock"); showToast(line); });
+remotes.Toast.OnClientEvent.Connect((line: string) => { cue("knock"); notify("reply", line); });
 
 // ---------- panel ----------
 
