@@ -1,5 +1,6 @@
 import { settleOnJoin } from "./transferLedger";
-// Server-side save data for player profiles. Studio uses isolated, in-memory records.
+import { openStore, SIMULATED } from "./stores";
+// Server-side save data for player profiles. Studio runs the same code on the simulated store of stores.ts.
 import { rarityOf } from "shared/mutationRules";
 import { ARMS, sanitizeArmory } from "shared/armory";
 import { GUIDE_TIPS } from "shared/profileTypes";
@@ -30,7 +31,6 @@ import {
 	type RevengeToken,
 } from "shared/city";
 
-const DataStoreService = game.GetService("DataStoreService");
 const Players = game.GetService("Players");
 const RunService = game.GetService("RunService");
 const Workspace = game.GetService("Workspace");
@@ -67,8 +67,6 @@ remotes.TipSeen.OnServerEvent.Connect((player, raw: unknown) => {
 	p.seenTips.push(id);
 	dirty.add(player);
 });
-const memoryStore = new Map<string, Profile>();
-const memoryMode = RunService.IsStudio();
 const sessions = new Map<Player, string>();
 const saving = new Set<Player>();
 const releasing = new Set<Player>();
@@ -490,7 +488,7 @@ function recordCollection(p: Profile): void {
 }
 
 // Reject damaged current-format saves instead of writing sanitized defaults over them.
-function checkedProfile(key: string, raw: unknown): Profile {
+export function checkedProfile(key: string, raw: unknown): Profile {
 	const p = migrateProfile(key, raw, os.time());
 	if (typeIs(raw, "table") && (raw as Profile).version === PROFILE_VERSION) {
 		const data = raw as Profile;
@@ -554,10 +552,7 @@ function updateStore(key: string, transform: (old: unknown) => StoredSave | unde
 	let lastErr = "";
 	for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
 		const [ok, res] = pcall(() => {
-			DataStoreService.GetDataStore(STORE_NAME).UpdateAsync<unknown, StoredSave>(
-				key,
-				(old: unknown) => $tuple(transform(old)),
-			);
+			openStore(STORE_NAME).UpdateAsync(key, (old: unknown) => $tuple(transform(old)));
 		});
 		if (ok) return { kind: "ok" };
 		lastErr = tostring(res);
@@ -567,7 +562,7 @@ function updateStore(key: string, transform: (old: unknown) => StoredSave | unde
 }
 
 /** Reads the save and takes the session lock in one UpdateAsync. busy = another server's fresh lock blocked it (nothing written). */
-function claimOnce(key: string, jobId: string, store = updateStore): ClaimResult {
+export function claimOnce(key: string, jobId: string, store = updateStore): ClaimResult {
 	let seen: unknown = undefined;
 	let busy = false;
 
@@ -602,7 +597,7 @@ function claimSession(key: string, jobId: string): ClaimResult {
  * Writes the snapshot unless another server holds the lock (locked = true, nothing written). release = true writes
  * without a lock (the last save of this session); otherwise the lock is written with a refreshed time.
  */
-function writeSession(key: string, jobId: string, snapshot: Profile, release: boolean, store = updateStore): { result: StoreResult; locked: boolean } {
+export function writeSession(key: string, jobId: string, snapshot: Profile, release: boolean, store = updateStore): { result: StoreResult; locked: boolean } {
 	let locked = false;
 
 	const result = store(key, (old: unknown) => {
@@ -626,7 +621,6 @@ function unlockStore(key: string, jobId: string): void {
 }
 
 function fetchProfile(key: string, token: string): { profile: Profile; readOnly: boolean } {
-	if (memoryMode) return loadSave(key, memoryStore.get(key));
 	const result = claimSession(key, token);
 	if (result.kind === "failed" || result.busy) {
 		warn("[profile] cannot claim " + key + " " + (result.kind === "failed" ? result.err : "busy"));
@@ -702,9 +696,9 @@ function applyDebugLordLevel(player: Player, p: Profile): void {
 	print(`[profile] debug lord level ${player.Name} -> ${p.lordLevel}`);
 }
 
-/** Whether this session keeps profiles in memory (Studio only). */
+/** Whether saves go to the simulated store (Studio only). */
 export function isMemoryMode(): boolean {
-	return memoryMode;
+	return SIMULATED;
 }
 
 /** Runs before a player's save is released (PlayerRemoving and server close). May yield. Set by stealService.ts. */
@@ -851,10 +845,8 @@ export function loadProfile(player: Player): Profile {
 		if (data.readOnly) return data;
 		if (!settleOnJoin(player, data.profile)) error("transfer ledger unavailable");
 		// Recovery can span several stores. Recheck ownership before exposing the inventory.
-		if (!memoryMode) {
-			const saved = writeSession(key, token, checkedProfile(key, data.profile), false);
-			if (saved.locked || saved.result.kind !== "ok") error("session lost during recovery");
-		}
+		const saved = writeSession(key, token, checkedProfile(key, data.profile), false);
+		if (saved.locked || saved.result.kind !== "ok") error("session lost during recovery");
 		return data;
 	});
 	if (!ok || fetched.readOnly || closing || player.Parent !== Players) {
@@ -863,7 +855,7 @@ export function loadProfile(player: Player): Profile {
 			readOnly.add(player);
 			player.Kick("存檔暫時無法安全載入，請稍後重新加入。");
 		}
-		if (!memoryMode) unlockStore(key, token);
+		unlockStore(key, token);
 		loading.delete(player);
 		return defaultProfile();
 	}
@@ -945,10 +937,6 @@ function persistProfile(player: Player, release: boolean): boolean {
 	const snapshot = copyProfile(p);
 	checkedProfile(key, snapshot);
 	dirty.delete(player);
-	if (memoryMode) {
-		memoryStore.set(key, snapshot);
-		return true;
-	}
 	const written = writeSession(key, token, snapshot, release);
 	if (written.locked) {
 		readOnly.add(player);
@@ -1012,7 +1000,11 @@ task.spawn(() => {
 	while (true) {
 		task.wait(AUTOSAVE_INTERVAL);
 		const list: Player[] = [];
-		for (const [p] of cache) if (!readOnly.has(p)) list.push(p);
+		for (const [p] of cache) {
+			// Left while still loading: release it, or its refreshed lock would keep the player out of every other server.
+			if (p.Parent !== Players) task.spawn(releaseProfile, p);
+			else if (!readOnly.has(p)) list.push(p);
+		}
 		for (const p of list) task.spawn(() => saveProfile(p));
 	}
 });
@@ -1245,6 +1237,6 @@ export function selfTestSessions(): string[] {
 	const takeover = claimOnce("test", "b", store);
 	if (takeover.kind !== "ok" || takeover.busy || !writeSession("test", "a", snapshot, true, store).locked) fails.push("expired lock");
 	const failed = writeSession("test", "b", snapshot, false, () => ({ kind: "failed", err: "API unavailable" }));
-	if (failed.result.kind !== "failed" || memoryMode !== RunService.IsStudio()) fails.push("store failure");
+	if (failed.result.kind !== "failed" || SIMULATED !== RunService.IsStudio()) fails.push("store failure");
 	return fails;
 }

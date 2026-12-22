@@ -109,8 +109,7 @@ studio = Studio()
 counts = Counter()
 try:
     studio.connect()
-    cities = studio.call(counts, "list_roblox_studios")["studios"]
-    city, = [c for c in cities if c["file"] == "lord-city.rbxl" and c["mode"] == "Play"]
+    city = studio.find_play(counts)
     report = studio.call(counts, "execute_luau", studio_id=city["id"], datamodel_type="Server", code=code)
     if "error" in report:
         raise AssertionError(report["error"])

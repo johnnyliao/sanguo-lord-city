@@ -1,5 +1,5 @@
 // Server: transfer ledgers (武將交易紀錄) in DataStore. One key per lord ("xf_<userId>", store LordCityTransfers_v1) holds that lord's
-// Ledger from shared/transferRules.ts. In memory mode (profile.ts isMemoryMode) the ledgers live in memory. update() runs its
+// Ledger from shared/transferRules.ts. Studio uses the simulated store of stores.ts. update() runs its
 // transform inside UpdateAsync: the transform must not yield, and it must not keep state between runs (it can run again on a
 // conflict).
 import type { Profile } from "shared/profileTypes";
@@ -10,7 +10,6 @@ import {
 	applyLedger,
 	claimKept,
 	claimOut,
-	copyLedger,
 	dropPending,
 	type Ledger,
 	type LedgerEntry,
@@ -20,20 +19,15 @@ import {
 	settleOnLoad,
 	type TransferInfo,
 } from "shared/transferRules";
-const memoryMode = game.GetService("RunService").IsStudio();
+import { openStore } from "./stores";
 
-const DataStoreService = game.GetService("DataStoreService");
-
-const STORE_NAME = "LordCityTransfers_v1";
+export const LEDGER_STORE = "LordCityTransfers_v1";
 const ATTEMPTS = 3;
 const RETRY_WAIT = 1;
 
-/** Memory-mode ledgers: userId -> ledger. */
-const memory = new Map<number, Ledger>();
-
 export type LedgerResult = { kind: "ok"; ledger: Ledger } | { kind: "failed"; err: string };
 
-function keyOf(userId: number): string {
+export function ledgerKey(userId: number): string {
 	return "xf_" + tostring(userId);
 }
 
@@ -63,15 +57,10 @@ function ledgerCallback(transform: (old: Ledger) => Ledger | undefined, observe:
 export function update(userId: number, transform: (old: Ledger) => Ledger | undefined): LedgerResult {
 	let latest: Ledger = {};
 	const callback = ledgerCallback(transform, (value) => { latest = value; });
-	if (memoryMode) {
-		const [nxt] = callback(memory.get(userId));
-		if (nxt !== undefined) memory.set(userId, copyLedger(nxt));
-		return { kind: "ok", ledger: latest };
-	}
 	let lastErr = "";
 	for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
 		const [ok, res] = pcall(() => {
-			DataStoreService.GetDataStore(STORE_NAME).UpdateAsync<unknown, Ledger>(keyOf(userId), callback);
+			openStore(LEDGER_STORE).UpdateAsync(ledgerKey(userId), callback);
 		});
 		if (ok) return { kind: "ok", ledger: latest };
 		lastErr = tostring(res);
@@ -100,6 +89,60 @@ export function writeDropPending(thiefId: number, instanceId: string, tid: strin
 		return nxt === l ? undefined : nxt;
 	});
 	return r.kind === "ok";
+}
+
+export type TransferOutcome =
+	/** The general moved. out / received: the entries the two saves must account for. */
+	| { kind: "moved"; out: LedgerEntry; received: LedgerEntry }
+	/** The thief's receipt could not be written: nothing moved, the same tid may be tried again. */
+	| { kind: "retry" }
+	/** The thief's ledger is waiting for another transfer of this general. */
+	| { kind: "receiptRefused" }
+	/** The owner's ledger says no (they came back, or it went to someone else). */
+	| { kind: "refused" }
+	/** The owner's claim may or may not be on record: only a new login of both can tell. */
+	| { kind: "uncertain"; err: string };
+
+/**
+ * The ledger writes of one delivery, all with the same tid: the thief's pending receipt, the owner's claim (it decides, one
+ * winner), the thief's receipt done. No claim is written later than `timeout` seconds after `started`. Yields.
+ */
+export function commitTransfer(uid: string, tid: string, info: TransferInfo, started: number, timeout: number, offline: boolean): TransferOutcome {
+	const now = os.time();
+	let refused = false;
+	const receipt = update(info.to, (l) => {
+		if (os.time() - started >= timeout) {
+			refused = true;
+			return undefined;
+		}
+		const r = addIn(l, uid, tid, "pending", now, info);
+		refused = !r.ok;
+		return r.ok ? r.ledger : undefined;
+	});
+	if (receipt.kind !== "ok") return { kind: "retry" };
+	if (refused) return { kind: "receiptRefused" };
+
+	let won = false;
+	const claim = update(info.from, (l) => {
+		const at = os.time();
+		if (at - started >= timeout && !(l[uid]?.dir === "out" && l[uid].tid === tid)) error("transfer timed out");
+		const r = claimOut(l, uid, tid, at, info, offline);
+		won = r.ok;
+		return r.ok ? r.ledger : undefined;
+	});
+	if (claim.kind !== "ok") return { kind: "uncertain", err: claim.err };
+	if (!won) {
+		writeDropPending(info.to, uid, tid);
+		return { kind: "refused" };
+	}
+
+	const done = update(info.to, (l) => {
+		if (l[uid]?.dir !== "in" || l[uid].tid !== tid) error("receipt replaced");
+		return addIn(l, uid, tid, "done", now, info).ledger;
+	});
+	if (done.kind !== "ok") warn(`[steal] receipt of ${uid} not marked done; the thief's next load settles it`);
+	const received: LedgerEntry = done.kind === "ok" ? done.ledger[uid] : { ...info, tid, dir: "in", at: now, stage: "done" };
+	return { kind: "moved", out: claim.ledger[uid], received };
 }
 
 /**

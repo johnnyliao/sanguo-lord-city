@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import time
 from queue import Queue, Empty
 from threading import Thread
 from pathlib import Path
@@ -90,6 +91,16 @@ class Studio:
                     self.close()
                 if attempt:
                     raise
+
+    def find_play(self, counts):
+        """Studio shows up a few seconds after the connection opens."""
+        for _ in range(10):
+            found = [s for s in self.call(counts, "list_roblox_studios")["studios"]
+                     if s["file"] == "lord-city.rbxl" and s["mode"] == "Play"]
+            if found:
+                return found[0]
+            time.sleep(1)
+        raise RuntimeError("lord-city.rbxl is not in Play")
 
     @staticmethod
     def _shutdown(process):

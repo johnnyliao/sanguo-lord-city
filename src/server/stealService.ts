@@ -20,9 +20,9 @@ import { PLOT_DEPTH, PLOT_WIDTH, plotCFrame } from "shared/mapLayout";
 import { canSteal, selfTestSteal, STEAL_PROMPT, struggleAfterHit, type StealStatus } from "shared/stealRules";
 import { getPlotOf } from "./plotService";
 import { ESCORT_GROUP } from "./collisionGroups";
-import { addIn, claimOut, accountTransfers, canDeliver, type TransferInfo } from "shared/transferRules";
+import { accountTransfers, canDeliver, type TransferInfo } from "shared/transferRules";
 import { isCarried, canShop, suspendProfile, saveProfile, currentPlaySeconds, freezeCarried, getProfile, isHolding, onBeforeRelease, releaseCarried, settleIncome, updateProfile } from "./profile";
-import { update, writeDropPending, writeHold } from "./transferLedger";
+import { commitTransfer, writeHold } from "./transferLedger";
 import { pushRoster, refreshCity } from "./displayService";
 
 const Players = game.GetService("Players");
@@ -641,69 +641,41 @@ function deliver(c: Carry, thief: Player, plot: number): boolean {
 	c.mutationId = ownerVersion(c);
 	const info: TransferInfo = { charId, from: c.owner.UserId, to: thief.UserId, mutationId: c.mutationId, value: c.value, reclaim: c.reclaim };
 
-	let refused = false;
-	const receipt = update(thief.UserId, (l) => {
-		if (os.time() - started >= DELIVERY_TIMEOUT) {
-			refused = true;
-			return undefined;
-		}
-		const r = addIn(l, uid, c.tid, "pending", now, info);
-		refused = !r.ok;
-		return r.ok ? r.ledger : undefined;
-	});
-	if (receipt.kind !== "ok") {
+	const moved = commitTransfer(uid, c.tid, info, started, DELIVERY_TIMEOUT, offline);
+	if (moved.kind === "retry") {
 		c.delivering = false;
 		return false;
 	}
-	if (refused) {
+	if (moved.kind === "receiptRefused") {
 		c.delivering = false;
 		giveBack(c, "bad", `${nameOf(charId)} 交付失敗，已回到城池`, "交付失敗，武將已收回");
 		return true;
 	}
-
-	let won = false;
-	const claim = update(c.owner.UserId, (l) => {
-		const at = os.time();
-		if (at - started >= DELIVERY_TIMEOUT && !(l[uid]?.dir === "out" && l[uid].tid === c.tid)) error("transfer timed out");
-		const r = claimOut(l, uid, c.tid, at, info, offline);
-		won = r.ok;
-		return r.ok ? r.ledger : undefined;
-	});
-	if (claim.kind !== "ok") {
+	if (moved.kind === "uncertain") {
 		// A timeout may follow a committed write. Never return the potentially transferred copy to play.
-		warn("[steal] uncertain transfer", c.tid, claim.err);
+		warn("[steal] uncertain transfer", c.tid, moved.err);
 		if (!offline) suspendProfile(c.owner);
 		suspendProfile(thief);
 		endCarry(c);
 		return true;
 	}
-	if (!won) {
-		writeDropPending(thief.UserId, uid, c.tid);
+	if (moved.kind === "refused") {
 		c.delivering = false;
 		giveBack(c, "info", `${nameOf(charId)} 已收回`, "原主已收回，武將交付不了");
 		return true;
 	}
 
-	const done = update(thief.UserId, (l) => {
-		if (l[uid]?.dir !== "in" || l[uid].tid !== c.tid) error("receipt replaced");
-		return addIn(l, uid, c.tid, "done", now, info).ledger;
-	});
-	if (done.kind !== "ok") warn(`[steal] receipt of ${uid} not marked done; the thief's next load settles it`);
-
-	// Both ledgers say the general moved. Now the saves that are in this server's memory follow.
-	// The owner's save still holds the general here, so its current version is read before it is removed.
-	c.mutationId = ownerVersion(c);
+	// Both ledgers say the general moved. Now the saves in this server's memory follow, with the exact ledger entries: another
+	// timestamp would make the next login count the same theft as a new one.
 	if (getProfile(c.owner) !== undefined) {
 		updateProfile(c.owner, (p) => {
-			accountTransfers(p, { [uid]: { ...info, at: now, dir: "out", stage: "done", tid: c.tid } }, now);
+			accountTransfers(p, { [uid]: moved.out }, now);
 			p.city = { slots: p.city.slots.filter((s) => s.uid !== uid) };
 		});
 	}
 	const thiefNow = getProfile(thief);
 	if (thiefNow !== undefined && !thiefNow.generals.some((g) => g.uid === uid)) {
-		updateProfile(thief, (p) => {
-			accountTransfers(p, { [uid]: { ...info, at: now, dir: "in", stage: "done", tid: c.tid } }, now);
-		});
+		updateProfile(thief, (p) => accountTransfers(p, { [uid]: moved.received }, now));
 	}
 	endCarry(c);
 	print(`[steal] ${thief.Name} delivered ${charId} (${uid}) from ${c.owner.Name} to plot ${plot}`);
@@ -718,6 +690,22 @@ function deliver(c: Carry, thief: Player, plot: number): boolean {
 		alert(thief, "good", `得到 ${nameOf(charId)}！`, "");
 	}
 	return true;
+}
+
+/** Runs a delivery on its own thread: it waits for DataStore, and every other carry must go on meanwhile. */
+function startDelivery(c: Carry, plot: number): void {
+	task.spawn(() => {
+		const [ok, err] = pcall(() => deliver(c, c.holder, plot));
+		if (ok) return;
+		warn("[steal] delivery error", c.tid, err);
+		if (carries.get(c.uid) !== c) return;
+		if (c.owner && c.delivering) {
+			// The ledgers may already have moved the general: both saves must be settled by a new login.
+			suspendProfile(c.owner);
+			suspendProfile(c.holder);
+		}
+		endCarry(c);
+	});
 }
 
 /** Flat knock velocity (studs/s) that pushes a victim away from the hit's origin, along `look` when they overlap. */
@@ -854,7 +842,8 @@ function step(): void {
 		const plot = getPlotOf(c.holder.UserId);
 		if (plot !== undefined) {
 			// Delivered as soon as the thief is inside their own city (any wall side counts, not just the gate).
-			if (c.holder !== c.owner && insidePlot(plot, thiefRoot.Position) && deliver(c, c.holder, plot)) continue;
+			if (c.holder !== c.owner && insidePlot(plot, thiefRoot.Position)) startDelivery(c, plot);
+			if (c.delivering || carries.get(c.uid) !== c) continue;
 		}
 		escortStep(c, thiefRoot);
 	}
@@ -1000,7 +989,8 @@ onBeforeRelease(onRelease);
 task.spawn(() => {
 	while (true) {
 		task.wait(STEAL_TICK);
-		step();
+		const [ok, err] = pcall(step);
+		if (!ok) warn("[steal] step error", err);
 	}
 });
 
