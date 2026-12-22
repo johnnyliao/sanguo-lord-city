@@ -1,3 +1,4 @@
+import { startWalkPose, type Pose } from "./walkPose";
 import { cities, troop, type NpcCity } from "./npcCities";
 import { beginRaid, raidTarget, stopRaid } from "./npcRaid";
 // Server: stealing and escorting (偷竊、押送、掙脫). A thief holds the 綁走 prompt on a general standing in a city (built by
@@ -71,11 +72,6 @@ const WRAP_ARM_PRESS = 0.18;
 const WRAP_TILT = 0.12;
 /** The plate link of the chain (ReplicatedStorage, made in Studio, not in Rojo). Cloned for every link of the wrap. */
 const linkTemplate = ReplicatedStorage.WaitForChild(LINK_TEMPLATE) as BasePart;
-/** Walking clips: the stock R15 walk and idle (the server cannot read client/animIds.ts). Walk speed scales with 16 studs/s. */
-const WALK_ANIM = "rbxassetid://507777826";
-const IDLE_ANIM = "rbxassetid://507766388";
-const WALK_REF_SPEED = 16;
-const WALK_MIN_SPEED = 0.5;
 /** The struggle bar over a carried general's head: one cell per struggle hit, lit while still to be spent. Seen by everyone. */
 const STRUGGLE_NAME = "StruggleBar";
 const STRUGGLE_SIZE = UDim2.fromScale(3.6, 0.6);
@@ -93,14 +89,6 @@ const THIEF_KNOCK_SPEED = 15;
 /** The chain of one escorted general: the wrap links (welded to the torso) and the two attachments. Destroyed together. */
 interface Escort {
 	pieces: Instance[];
-}
-
-/** The walking clips of one escorted general: an Animator on its Humanoid, the two tracks and the speed link. */
-interface Pose {
-	animator: Animator;
-	walk: AnimationTrack;
-	idle: AnimationTrack;
-	running: RBXScriptConnection;
 }
 
 /** One general out of its stand, carried by a thief. */
@@ -413,46 +401,6 @@ function clearEscort(c: Carry): void {
 	for (const piece of e.pieces) piece.Destroy();
 }
 
-/**
- * Gives the general an Animator (unless its model has one) and starts the idle clip. The walk clip plays while the Humanoid
- * runs, at the speed it runs. The Animator is on the server, so every client sees the same clips.
- */
-function startPose(c: Carry): void {
-	const hum = c.model.FindFirstChildOfClass("Humanoid");
-	if (hum === undefined) return;
-	let animator = hum.FindFirstChildOfClass("Animator");
-	if (animator === undefined) {
-		animator = new Instance("Animator");
-		animator.Parent = hum;
-	}
-	const walkAnim = new Instance("Animation");
-	walkAnim.AnimationId = WALK_ANIM;
-	walkAnim.Parent = animator;
-	const idleAnim = new Instance("Animation");
-	idleAnim.AnimationId = IDLE_ANIM;
-	idleAnim.Parent = animator;
-	const walk = animator.LoadAnimation(walkAnim);
-	const idle = animator.LoadAnimation(idleAnim);
-	walk.Priority = Enum.AnimationPriority.Movement;
-	idle.Priority = Enum.AnimationPriority.Idle;
-	walk.Looped = true;
-	idle.Looped = true;
-	idle.Play();
-	const running = hum.Running.Connect((speed) => {
-		if (speed > WALK_MIN_SPEED) {
-			if (!walk.IsPlaying) {
-				idle.Stop();
-				walk.Play();
-			}
-			walk.AdjustSpeed(speed / WALK_REF_SPEED);
-		} else if (!idle.IsPlaying) {
-			walk.Stop();
-			idle.Play();
-		}
-	});
-	c.pose = { animator, walk, idle, running };
-}
-
 /** Stops the walk and idle clips and removes the Animator (no-op when there is none). */
 function clearPose(c: Carry): void {
 	const p = c.pose;
@@ -569,7 +517,7 @@ function pickUp(c: Carry, thiefRoot: BasePart, root: BasePart): void {
 	}
 	// No teleport here: the general walks off its stand and follows the thief (escortStep).
 	c.escort = chainTo(c.model, thiefRoot, root);
-	startPose(c);
+	if (modelHum) c.pose = startWalkPose(modelHum);
 	c.model.SetAttribute(HOLDER_ATTR, c.holder.UserId);
 	c.model.SetAttribute("StealState", "carried");
 	const prompt = promptOf(c.model);

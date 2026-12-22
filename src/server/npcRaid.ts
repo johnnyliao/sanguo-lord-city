@@ -1,3 +1,4 @@
+import { startWalkPose } from "./walkPose";
 import { STRUGGLE_HITS, type OwnedGeneral } from "shared/city";
 import { getCityRemotes } from "shared/cityNet";
 import { plotGatePosition, polarAt, PLOT_RING_RADIUS, PLOT_DEPTH } from "shared/mapLayout";
@@ -72,6 +73,7 @@ function walker(id: string, pos: Vector3, label: string) {
 	model.PivotTo(new CFrame(pos.add(new Vector3(0, 4, 0))));
 	model.Parent = game.Workspace;
 	root.SetNetworkOwner(undefined);
+	startWalkPose(hum);
 	return { model, root, hum };
 }
 
@@ -137,7 +139,11 @@ export function beginRaid(player: Player, npc: NpcCity, general: OwnedGeneral): 
 			const pos = guard.root.Position;
 			const gap = pos.sub(captive.root.Position);
 			if (gap.Magnitude > 18) captive.model.PivotTo(guard.root.CFrame.mul(new CFrame(0, 0, 4)));
-			else if (gap.Magnitude > 5) captive.hum.MoveTo(pos.sub(gap.Unit.mul(3)));
+			else if (gap.Magnitude > 4) {
+				// Match the escort's pace instead of sprinting to each short waypoint and stopping.
+				captive.hum.WalkSpeed = math.clamp(guard.hum.WalkSpeed + (gap.Magnitude - 6) * 0.8, 3, 16);
+				captive.hum.MoveTo(pos.sub(gap.Unit.mul(2)));
+			}
 			if (!raid.arrived && os.clock() - started > 3) {
 				const goal = polarAt(radius, (home - 1) * 30 + math.sign(delta) * step * 10);
 				guard.hum.MoveTo(goal);
