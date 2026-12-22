@@ -1,3 +1,4 @@
+import { cities } from "./npcCities";
 // Server: city gate lock (城門上鎖). A lord locks their own gate for lockSecondsFor(city level) seconds (manual lock), and the
 // gate is locked once for AUTO_LOCK_SECONDS when the lord gets a plot. A light wall fence goes around the whole plot floor
 // (all four sides), so outsiders cannot get in at all. Outsiders standing inside the plot at the moment of the lock are moved
@@ -266,6 +267,12 @@ function recordOf(userId: number): GateRecord | undefined {
 
 function step(): void {
 	const now = Workspace.GetServerTimeNow();
+	// Clear the previous gate before the incoming lord gets their auto-lock.
+	const stale: number[] = [];
+	for (const [id, rec] of gates) {
+		if (getPlotOf(id) !== rec.plot || cities.get(id)?.tier === 1) stale.push(id);
+	}
+	for (const id of stale) release(id);
 	for (const player of Players.GetPlayers()) {
 		if (plotSeen.has(player.UserId)) continue;
 		const rec = recordOf(player.UserId);
@@ -275,12 +282,15 @@ function step(): void {
 		rec.state = locked.state;
 		applyState(rec, now);
 	}
-	const stale: number[] = [];
+	for (const [id, npc] of cities) {
+		if (npc.tier === 1) continue;
+		const rec = recordOf(id);
+		if (!rec || rec.state.kind !== "open") continue;
+		const result = tryLock(rec.state, now, npc.tier === 2 ? 12 : 30);
+		rec.state = result.state;
+		applyState(rec, now);
+	}
 	for (const [userId, rec] of gates) {
-		if (getPlotOf(userId) === undefined) {
-			stale.push(userId);
-			continue;
-		}
 		const advanced = tick(rec.state, now);
 		if (advanced !== rec.state) {
 			rec.state = advanced;
@@ -290,7 +300,6 @@ function step(): void {
 		}
 		updateTimer(rec.plot, rec.state, now);
 	}
-	for (const userId of stale) release(userId);
 }
 
 remotes.LockGate.OnServerEvent.Connect((player) => {

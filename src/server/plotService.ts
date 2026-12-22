@@ -65,6 +65,7 @@ function buildSign(anchor: BasePart): BillboardGui {
 	const sign = new Instance("BillboardGui");
 	sign.Name = "PlotSign";
 	sign.Size = SIGN_SIZE;
+	sign.MaxDistance = 125;
 	sign.StudsOffset = new Vector3(0, SIGN_OFFSET_Y, 0);
 	sign.AlwaysOnTop = true;
 	sign.Adornee = anchor;
@@ -157,10 +158,12 @@ export function assignPlot(userId: number, lordName: string, faction?: Country):
 	}
 	let free: number | undefined;
 	for (let i = 1; i <= PLOT_COUNT; i++) {
-		if (!plotOwner.has(i) || cities.has(plotOwner.get(i)!)) {
+		const id = plotOwner.get(i);
+		if (id === undefined) {
 			free = i;
 			break;
 		}
+		if (cities.has(id) && free === undefined) free = i;
 	}
 	if (free === undefined) {
 		warn(`[plot] all ${PLOT_COUNT} plots are taken, userId ${userId} got none`);

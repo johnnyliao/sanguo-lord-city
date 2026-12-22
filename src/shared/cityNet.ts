@@ -29,11 +29,12 @@ export interface CityRemotes {
 	StealAlert: RemoteEvent; // server -> client: (tone: string, text: string, track: string) steal notice; track: "" clears the arrow, "-" keeps it, "gate" = own gate, else a general uid
 	StealHit: RemoteEvent; // server -> all clients: (victimUserId: number, kind: string, knockVelocity: Vector3) a steal hit; kind "owner" = a lord hit by a thief, "thief" = a thief hit by the lord
 	Capture: RemoteEvent;
+	Reclaim: RemoteEvent;
 	CaptureProgress: RemoteEvent; // server -> contributor (model, fraction)
 	RecruitShow: RemoteEvent; // server -> each qualified player: (charId: string, mutationId: string, detail: string) a wild general recruited; mutationId is the rolled version, detail the line shown under the name
 }
 
-const NAMES = ["UnlockFourth", "Companion", "Assign", "Recall", "RequestRoster", "Roster", "OfflineIncome", "LockGate", "UnlockGate", "StealAlert", "StealHit", "Capture", "CaptureProgress", "RecruitShow"] as const;
+const NAMES = ["Reclaim", "UnlockFourth", "Companion", "Assign", "Recall", "RequestRoster", "Roster", "OfflineIncome", "LockGate", "UnlockGate", "StealAlert", "StealHit", "Capture", "CaptureProgress", "RecruitShow"] as const;
 
 export function getCityRemotes(): CityRemotes {
 	const server = RunService.IsServer();
@@ -68,6 +69,7 @@ export function getCityRemotes(): CityRemotes {
 		StealAlert: get("StealAlert"),
 		StealHit: get("StealHit"),
 		Capture: get("Capture"),
+		Reclaim: get("Reclaim"),
 		CaptureProgress: get("CaptureProgress"),
 		RecruitShow: get("RecruitShow"),
 	};

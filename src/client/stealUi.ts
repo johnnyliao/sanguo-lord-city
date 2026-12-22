@@ -6,7 +6,7 @@ import { play as cue } from "./sfx";
 import { getCityRemotes } from "shared/cityNet";
 import { PLOT_COUNT, plotGatePosition } from "shared/mapLayout";
 import { STEAL_PROMPT } from "shared/stealRules";
-import { text } from "./ui";
+import { button, text } from "./ui";
 import "./escortPose";
 import "./escortChain";
 import "./stealHitFx";
@@ -77,6 +77,7 @@ remotes.StealAlert.OnClientEvent.Connect((tone: unknown, msg: unknown, trackArg:
 	if (!typeIs(tone, "string") || !typeIs(msg, "string") || !typeIs(trackArg, "string")) return;
 	// "-" keeps the arrow as it is (a refused steal must not drop the way back to the gate).
 	if (trackArg !== "-") track = trackArg;
+	if (trackArg === "gate" && tone === "bad" || trackArg === "npc") player.SetAttribute("GuideNpcTheft", undefined);
 	if (msg !== "") {
 		showNotice(tone, msg);
 		if (tone === "bad") cue("alarm");
@@ -97,8 +98,58 @@ function ownPlot(): number | undefined {
 }
 
 /** Where the arrow points now: the own gate, or the root of the general (followed while it moves). */
+const reclaim = button(gui, "復仇", UDim2.fromOffset(152, 42), new UDim2(0.5, -76, 0, 65), Color3.fromHex("9a3d37"));
+reclaim.Visible = false;
+reclaim.Activated.Connect(() => {
+	const uid = player.GetAttribute("NpcRevenge");
+	if (typeIs(uid, "string")) {
+		remotes.Reclaim.FireServer(uid);
+		return;
+	}
+});
+player.GetAttributeChangedSignal("GuideNpcTheft").Connect(() => {
+	guideName = "";
+	nextGuide = 0;
+});
+let guidePoint: Vector3 | undefined;
+let guideName = "";
+let nextGuide = 0;
+function guideCity(): Vector3 | undefined {
+	if (os.clock() < nextGuide) return guidePoint;
+	nextGuide = os.clock() + 0.5;
+	const root = player.Character?.PrimaryPart;
+	const world = Workspace.FindFirstChild("World");
+	if (!root || !world) return;
+	let best = math.huge;
+	let name = "";
+	guidePoint = undefined;
+	for (let i = 1; i <= PLOT_COUNT; i++) {
+		const city = world.FindFirstChild(string.format("Plot%02d", i));
+		const tier = city?.GetAttribute("NpcTier");
+		if (!city || !typeIs(tier, "number")) continue;
+		const prompt = city.FindFirstChild("Displays")?.FindFirstChildWhichIsA("ProximityPrompt", true);
+		const stand = prompt?.Parent;
+		if (!prompt?.Enabled || !stand?.IsA("BasePart")) continue;
+		const score = tier * 1000 + root.Position.sub(plotGatePosition(i - 1)).Magnitude;
+		if (score >= best) continue;
+		best = score;
+		name = tostring(city.GetAttribute("OwnerName"));
+		guidePoint = stand.Position;
+	}
+	if (name !== guideName && name !== "") showNotice("info", `去${name}城，長按武將再押回家！`);
+	guideName = name;
+	return guidePoint;
+}
+
 function targetOf(): Vector3 | undefined {
-	if (track === "") return undefined;
+	const revenge = player.GetAttribute("NpcRevenge");
+	if (track === "npc" || (player.GetAttribute("NpcPursuit") && track === "")) {
+		reclaim.Visible = revenge !== undefined;
+		reclaim.Text = "復仇 · NPC 太守";
+		const guard = Workspace.FindFirstChild(`NpcRaid${player.UserId}`);
+		return guard?.IsA("Model") ? guard.PrimaryPart?.Position : undefined;
+	}
+	if (track === "") return player.GetAttribute("GuideNpcTheft") ? guideCity() : undefined;
 	if (track === "gate") {
 		const plot = ownPlot();
 		return plot === undefined ? undefined : plotGatePosition(plot - 1);

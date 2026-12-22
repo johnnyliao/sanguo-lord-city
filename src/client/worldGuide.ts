@@ -69,6 +69,7 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 		target = undefined;
 	}
 	function close() {
+		if (gui.Enabled && step === "end") player.SetAttribute("GuideNpcTheft", true);
 		marker.hide();
 		gui.Enabled = false;
 		parked = true;

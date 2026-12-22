@@ -1,4 +1,4 @@
-﻿import { RAW_CHARACTERS } from "shared/combat/data";
+import { RAW_CHARACTERS } from "shared/combat/data";
 import type { OwnedGeneral } from "shared/city";
 import { PLOT_COUNT } from "shared/mapLayout";
 
@@ -39,8 +39,8 @@ export function desiredCities(free: number[]): Map<number, number> {
 	}
 	for (let i = free.size() - 1; i >= 0 && result.size() < strong; i--) result.set(free[i], 3);
 	if (!crowded) {
-		let slot = 0;
-		for (const i of free) if (!result.has(i)) result.set(i, 1 + slot++ % 2);
+		// A neighbour joining must not reset the entire ring or cancel unrelated raids.
+		for (const i of free) if (!result.has(i)) result.set(i, 1 + i % 2);
 	}
 	return result;
 }

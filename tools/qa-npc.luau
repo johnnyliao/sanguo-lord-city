@@ -1,14 +1,22 @@
-﻿assert(game:GetService("RunService"):IsStudio())
-local ts=game.ServerScriptService.TS
-local n=require(ts.npcCities)
-local p=require(ts.plotService)
+﻿assert(game:GetService("RunService"):IsStudio() and game:GetService("RunService"):IsRunning())
+local n=require(game.ServerScriptService.TS.npcCities)
 local t={0,0,0}
-local models=0
-for _,v in n.cities do
-	t[v.tier]+=1
-	local plot=workspace.World[("Plot%02d"):format(v.plot)]
-	assert(plot:GetAttribute("OwnerUserId")==v.id)
-	for _,m in plot:GetDescendants() do if m.Name=="StealPrompt" then models+=1 end end
+local models,real,empty=0,0,0
+for i=1,12 do
+	local plot=workspace.World[("Plot%02d"):format(i)]
+	local tier=plot:GetAttribute("NpcTier")
+	if tier then
+		t[tier]+=1
+		assert(plot:GetAttribute("OwnerName"):find("NPC"))
+		assert(plot:FindFirstChild("PlotSign",true).Board.Text.Text:find("NPC"))
+		for _,m in plot:GetDescendants() do
+			if m.Name=="StealPrompt" then
+				assert(m.Parent.Parent:GetAttribute("OwnerUserId")==plot:GetAttribute("OwnerUserId"))
+				models+=1
+			end
+		end
+	elseif plot:GetAttribute("OwnerUserId") then real+=1
+	else empty+=1 end
 end
 for count=0,12 do
 	local free={}
@@ -17,4 +25,7 @@ for count=0,12 do
 	for _,tier in n.desiredCities(free) do k+=1 assert(count<4 or tier==3) end
 	assert(k==(count<4 and #free or math.min(3,#free)))
 end
-return {tiers=t,models=models,owner=p.getPlotOf(game.Players:GetPlayers()[1].UserId)}
+-- Run on a settled server before picking up a general.
+assert(models==t[1]+2*t[2]+3*t[3])
+assert(real>=4 and t[1]+t[2]==0 and t[3]==math.min(3,12-real) or real<4 and empty==0)
+return {tiers=t,models=models,real=real,empty=empty}
