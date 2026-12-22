@@ -33,7 +33,10 @@ function execute(player: Player, action: unknown, value: unknown): string {
 			data.companionId = undefined;
 			data.lordClass = undefined;
 			data.lordWeapon = undefined;
-			for (const [key, v] of pairs(defaultProfile())) rawset(data, key, v);
+			for (const [key, v] of pairs(defaultProfile())) {
+				// The transfer ledger outlives a reset: without its receipts the next login would grant stolen generals again.
+				if (key !== "receipts") rawset(data, key, v);
+			}
 		});
 		saveProfile(player);
 		player.Kick("已重置個人進度，請重新加入。");

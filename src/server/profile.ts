@@ -853,7 +853,7 @@ export function loadProfile(player: Player): Profile {
 		if (!ok) warn("[profile] load aborted", key, fetched);
 		if (player.Parent === Players) {
 			readOnly.add(player);
-			player.Kick("存檔暫時無法安全載入，請稍後重新加入。");
+			player.Kick("存檔暫時無法安全載入。若剛斷線或被中斷，請等 3 分鐘再重新加入。");
 		}
 		unlockStore(key, token);
 		loading.delete(player);
@@ -890,7 +890,8 @@ export function canShop(player: Player): boolean {
 export function suspendProfile(player: Player): void {
 	if (!cache.has(player)) return;
 	readOnly.add(player);
-	if (player.Parent === Players) player.Kick("武將歸屬確認中，請稍後重新加入。");
+	// The lock is left to expire (LOCK_TTL) on purpose: a late ledger write must land before either side loads again.
+	if (player.Parent === Players) player.Kick("武將歸屬確認中，請等 3 分鐘再重新加入，武將不會消失。");
 }
 
 /** Mutates the cached profile, marks it dirty and notifies the client. Loads first if needed (yields). */

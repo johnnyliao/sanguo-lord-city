@@ -699,11 +699,13 @@ function startDelivery(c: Carry, plot: number): void {
 		if (ok) return;
 		warn("[steal] delivery error", c.tid, err);
 		if (carries.get(c.uid) !== c) return;
-		if (c.owner && c.delivering) {
-			// The ledgers may already have moved the general: both saves must be settled by a new login.
-			suspendProfile(c.owner);
-			suspendProfile(c.holder);
+		if (!c.delivering) {
+			giveBack(c, "info", `${nameOf(c.charId)} 已收回`, "交付失敗，武將已收回");
+			return;
 		}
+		// The ledgers may already have moved the general: both saves must be settled by a new login.
+		if (c.owner) suspendProfile(c.owner);
+		suspendProfile(c.holder);
 		endCarry(c);
 	});
 }
@@ -817,35 +819,41 @@ function tryPick(model: Model, thief: Player): void {
 	if (owner && ownerProfile) c.observation = new TheftObservation(owner, ownerProfile.generals);
 }
 
-/** One check of every carry: lost owner (hold runs out), lost or dead thief, delivery, escort follow. */
+/** One check of a carry: lost owner (hold runs out), lost or dead thief, delivery, escort follow. */
+function stepCarry(c: Carry): void {
+	if (c.delivering || carries.get(c.uid) !== c) return;
+	if (c.owner && c.owner.Parent !== Players && c.holdUntil === undefined && getProfile(c.owner)) return;
+	if (c.owner && c.owner.Parent !== Players && (c.holdUntil === undefined || os.time() >= c.holdUntil)) {
+		// No hold on the owner's save (or it ran out): nothing protects the carry any more, so it ends with no change.
+		cancelCarry(c);
+		return;
+	}
+	if (c.holder.Parent !== Players) {
+		giveBack(c, "info", `${nameOf(c.charId)} 已收回`, "");
+		return;
+	}
+	const thiefRoot = aliveRootOf(c.holder);
+	if (thiefRoot === undefined) {
+		giveBack(c, "info", `${nameOf(c.charId)} 已收回`, `你倒下了，${nameOf(c.charId)} 回到原主城池`);
+		return;
+	}
+	if (c.owner && c.owner !== c.holder && c.owner.Parent === Players) {
+		c.observation?.sample(aliveRootOf(c.owner)?.Position, thiefRoot.Position);
+	}
+	const plot = getPlotOf(c.holder.UserId);
+	if (plot !== undefined) {
+		// Delivered as soon as the thief is inside their own city (any wall side counts, not just the gate).
+		if (c.holder !== c.owner && insidePlot(plot, thiefRoot.Position)) startDelivery(c, plot);
+		if (c.delivering || carries.get(c.uid) !== c) return;
+	}
+	escortStep(c, thiefRoot);
+}
+
+/** Checks every carry. An error in one must not keep the ones after it from being checked. */
 function step(): void {
 	for (const c of carriesList()) {
-		if (c.delivering || carries.get(c.uid) !== c) continue;
-		if (c.owner && c.owner.Parent !== Players && c.holdUntil === undefined && getProfile(c.owner)) continue;
-		if (c.owner && c.owner.Parent !== Players && (c.holdUntil === undefined || os.time() >= c.holdUntil)) {
-			// No hold on the owner's save (or it ran out): nothing protects the carry any more, so it ends with no change.
-			cancelCarry(c);
-			continue;
-		}
-		if (c.holder.Parent !== Players) {
-			giveBack(c, "info", `${nameOf(c.charId)} 已收回`, "");
-			continue;
-		}
-		const thiefRoot = aliveRootOf(c.holder);
-		if (thiefRoot === undefined) {
-			giveBack(c, "info", `${nameOf(c.charId)} 已收回`, `你倒下了，${nameOf(c.charId)} 回到原主城池`);
-			continue;
-		}
-		if (c.owner && c.owner !== c.holder && c.owner.Parent === Players) {
-			c.observation?.sample(aliveRootOf(c.owner)?.Position, thiefRoot.Position);
-		}
-		const plot = getPlotOf(c.holder.UserId);
-		if (plot !== undefined) {
-			// Delivered as soon as the thief is inside their own city (any wall side counts, not just the gate).
-			if (c.holder !== c.owner && insidePlot(plot, thiefRoot.Position)) startDelivery(c, plot);
-			if (c.delivering || carries.get(c.uid) !== c) continue;
-		}
-		escortStep(c, thiefRoot);
+		const [ok, err] = pcall(() => stepCarry(c));
+		if (!ok) warn("[steal] step error", c.uid, err);
 	}
 }
 
