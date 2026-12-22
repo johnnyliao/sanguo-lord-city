@@ -139,4 +139,3 @@ function rollRecruit(storm: boolean): string {
 	}
 	return rollMutation(new Random().NextInteger(1, 10000), storm);
 }
-
