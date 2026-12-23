@@ -2,6 +2,7 @@ import { play as cue } from "./sfx";
 import { LORD_MAX_LEVEL, xpToNext } from "shared/rank";
 import { getCityRemotes } from "shared/cityNet";
 import type { FieldRemotes } from "shared/fieldNet";
+import { TITLE_ATTRIBUTE } from "shared/starterPack";
 import { commas, GREEN, hudIcon, outlined, OUTLINE, slimBar, toy, YELLOW, type HudIcon } from "./hudArt";
 import { EDGE, isCompact, isPortrait, lordSize, reportBottom, targetPlace, TOP } from "./hudLayout";
 import { registerName } from "./labelPriority";
@@ -281,6 +282,7 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 	});
 	remotes.Hit.OnClientEvent.Connect((model: Model | undefined, damage: number, point: Vector3) => {
 		if (!gui.Enabled || (model && model === me.Character)) return; // HealthChanged already shows incoming damage.
+		if (damage <= 0) return; // A sword wave on a thief: feedback only.
 		floating(root, damage, point);
 		const hum = model?.FindFirstChildOfClass("Humanoid");
 		if (!hum || hum.Health <= 0) return;
@@ -390,7 +392,8 @@ function watchPlates(root: Frame, current: () => Humanoid | undefined): void {
 		}
 	});
 	function watch(other: Player): void {
-		if (other === me) return;
+		const own = other === me;
+		const TITLE_LINE = 16;
 		function attach(model: Model): void {
 			const head = model.WaitForChild("Head", 10);
 			const hum = model.WaitForChild("Humanoid", 10) as Humanoid | undefined;
@@ -403,11 +406,14 @@ function watchPlates(root: Frame, current: () => Humanoid | undefined): void {
 			plate.LightInfluence = 0;
 			plate.Adornee = head;
 			plate.Parent = head;
-			hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None;
+			if (!own) hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None;
 			const name = caption(plate, other.DisplayName, UDim2.fromOffset(132, 21), UDim2.fromOffset(0, 0), 16);
 			name.TextStrokeTransparency = 0;
 			registerName(plate, name);
+			// The title is a child of the name, so labelPriority hides both together.
+			const titleLine = outlined(name, "", 15, UDim2.fromOffset(132, TITLE_LINE), UDim2.fromOffset(0, -TITLE_LINE), YELLOW);
 			const rail = frame(plate, UDim2.fromOffset(112, 7), UDim2.fromOffset(10, 23), ink, 0);
+			rail.Visible = !own;
 			const fill = frame(rail, UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0), jade, 0);
 			function refresh(): void {
 				const thief = me.GetAttribute("TrackedHolder") === other.UserId;
@@ -416,11 +422,30 @@ function watchPlates(root: Frame, current: () => Humanoid | undefined): void {
 				fill.BackgroundColor3 = thief ? red : Color3.fromRGB(98, 188, 246);
 				fill.Size = UDim2.fromScale(math.clamp(hum!.Health / math.max(1, hum!.MaxHealth), 0, 1), 1);
 			}
-			refresh();
-			const a = me.GetAttributeChangedSignal("TrackedHolder").Connect(refresh);
-			const b = hum.HealthChanged.Connect(refresh);
-			const c = hum.GetPropertyChangedSignal("MaxHealth").Connect(refresh);
-			plate.Destroying.Connect(() => { a.Disconnect(); b.Disconnect(); c.Disconnect(); });
+			function relayout(): void {
+				const title = other.GetAttribute(TITLE_ATTRIBUTE);
+				const lift = title !== undefined ? TITLE_LINE : 0;
+				titleLine.Text = typeIs(title, "string") ? title : "";
+				titleLine.Visible = lift > 0;
+				// The plate grows upward only: the name and the bar keep their place on screen.
+				plate.Size = UDim2.fromOffset(132, 34 + lift);
+				plate.SizeOffset = new Vector2(0, lift / 2 / (34 + lift));
+				name.Position = UDim2.fromOffset(0, lift);
+				rail.Position = UDim2.fromOffset(10, 23 + lift);
+				// Roblox does not draw your own name, so your own plate shows only while you have the title.
+				if (own) plate.Enabled = lift > 0;
+			}
+			relayout();
+			const links = [other.GetAttributeChangedSignal(TITLE_ATTRIBUTE).Connect(relayout)];
+			if (!own) {
+				refresh();
+				links.push(
+					me.GetAttributeChangedSignal("TrackedHolder").Connect(refresh),
+					hum.HealthChanged.Connect(refresh),
+					hum.GetPropertyChangedSignal("MaxHealth").Connect(refresh),
+				);
+			}
+			plate.Destroying.Connect(() => links.forEach((link) => link.Disconnect()));
 		}
 		other.CharacterAdded.Connect(attach);
 		if (other.Character) task.spawn(attach, other.Character);

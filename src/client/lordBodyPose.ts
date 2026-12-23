@@ -356,7 +356,6 @@ export function createLordBodyPose(model: Model): LordBodyPose {
 	let limitPrev: (Vector3 | undefined)[] = [];
 	let limitTick = 0;
 	let saved: [AnimationConstraint, CFrame][] = [];
-
 	const restore = (): void => {
 		for (let i = saved.size() - 1; i >= 0; i--) saved[i][0].Transform = saved[i][1];
 		saved = [];
@@ -444,13 +443,14 @@ export function createLordBodyPose(model: Model): LordBodyPose {
 		const arms = [rightArm, leftArm];
 		const baseRef: Vector3[] = [];
 		const handRel: CFrame[] = [];
+		const baseRot: CFrame[] = [];
 		for (const arm of arms) {
 			const hand = world(arm.foot);
 			baseRef.push(rootCF.PointToObjectSpace(hand.PointToWorldSpace(arm.ref)));
 			// The hand keeps its orientation relative to the torso.
 			handRel.push(torsoBase.Inverse().mul(hand).Rotation);
+			baseRot.push(rootCF.Rotation.Inverse().mul(hand).Rotation);
 		}
-
 		const p = poseAt(strike.keys, tick, strike.spacing === undefined ? 0.5 : 0);
 		const shift = p.shift.mul(scale * smooth(tick / strike.blendIn) * (1 - handOut) * (strike.shiftSteps !== undefined ? stepAt(strike.shiftSteps, tick) : 1));
 		if (rootJoint !== undefined) set(rootJoint, new CFrame(shift).mul(rootJoint.Transform), 1);
@@ -624,11 +624,12 @@ export function createLordBodyPose(model: Model): LordBodyPose {
 		// Legs: planted where the strike began; the front foot steps forward with a lift arc and back again.
 		const k = stepAt(strike.steps, tick);
 		const lift = STEP_LIFT * scale * 4 * k * (1 - k);
+		const stride = strike.stepDistance * k;
 		for (let i = 0; i < legs.size(); i++) {
 			const { leg, front } = legs[i];
 			let goalLocal = feetLock[i];
-			if (front) goalLocal = goalLocal.add(new Vector3(0, lift, -strike.stepDistance * scale * k));
-			const goal = rootCF.mul(goalLocal);
+			if (front) goalLocal = goalLocal.add(new Vector3(0, lift, -stride * scale));
+			let goal = rootCF.mul(goalLocal);
 			const hip = world(leg.hip.Attachment0!);
 			const pole = hip.Position.add(rootCF.LookVector.mul(4 * scale)).add(rootCF.RightVector.mul((front ? -0.4 : 0.4) * scale));
 			const solved = solveLeg(leg, hip, goal, pole);

@@ -47,6 +47,9 @@ const RETARGET_EVERY = 0.3;
 const FADE_TIME = 1.5;
 const CLEANUP_AFTER = 2;
 const RECOIL = 0.085;
+/** A nudge slides for this long; its stagger lasts a little short of the sword ultimate's tick gap. */
+export const NUDGE_TIME = 0.16;
+const NUDGE_STUN = 0.16;
 
 /** Fired as (enemy: Model, killer: Player | undefined) when an enemy dies. Server side only (ServerStorage.EnemyDefeated). */
 export const EnemyDefeated: BindableEvent = (() => {
@@ -81,6 +84,8 @@ interface Enemy {
 	stunUntil: number;
 	recoverUntil: number;
 	pullCenter?: Vector3;
+	/** A short slide without a fall (knockEnemy "nudge"). */
+	nudge?: { velocity: Vector3; until: number };
 	kind: EnemyKind;
 	target: BasePart | undefined;
 	dead: boolean;
@@ -378,6 +383,15 @@ function step(): void {
 				e.root.AssemblyLinearVelocity = flat.Unit.mul(speed).add(Vector3.yAxis.mul(y));
 			}
 		}
+		if (e.nudge) {
+			const done = now >= e.nudge.until;
+			if (!e.humanoid.PlatformStand) {
+				const push = done ? Vector3.zero : e.nudge.velocity;
+				const y = math.clamp(e.root.AssemblyLinearVelocity.Y, -24, 0);
+				e.root.AssemblyLinearVelocity = new Vector3(push.X, y, push.Z);
+			}
+			if (done) e.nudge = undefined;
+		}
 		if (now < e.stunUntil) continue;
 		e.pullCenter = undefined;
 		if (e.humanoid.PlatformStand || e.root.CFrame.UpVector.Y < 0.65) {
@@ -576,14 +590,31 @@ export function damageEnemy(model: Model, amount: number, attacker: Player, seco
 	}
 }
 
-/** Keep the humanoid upright. A committed swing resists light taps. */
-export function knockEnemy(model: Model, velocity: Vector3, force: "light" | "heavy" = "light", pullCenter?: Vector3, attacker?: Player): void {
+/** A flat slide at `velocity` for NUDGE_TIME and a tiny stagger. Elites and generals keep their committed swing. */
+function nudgeEnemy(e: Enemy, velocity: Vector3, now: number): void {
+	// Already thrown by something else: leave the fall alone.
+	if (e.humanoid.PlatformStand) return;
+	if (e.swing) {
+		if (e.kind !== "normal" && (e.owner === undefined || e.swing.played)) return;
+		cancelSwing(e);
+	}
+	e.stunUntil = math.max(e.stunUntil, now + NUDGE_STUN);
+	e.nextRetarget = e.stunUntil;
+	e.pullCenter = undefined;
+	e.humanoid.Move(Vector3.zero);
+	e.nudge = { velocity: new Vector3(velocity.X, 0, velocity.Z), until: now + NUDGE_TIME };
+}
+
+/** Keep the humanoid upright. A committed swing resists light taps. "nudge" works at any time (nudgeEnemy). */
+export function knockEnemy(model: Model, velocity: Vector3, force: "light" | "heavy" | "nudge" = "light", pullCenter?: Vector3, attacker?: Player): void {
 	const heavy = force !== "light";
 	const e = enemies.get(model);
 	if (!e || e.dead || e.humanoid.Health <= 0) return;
 	const now = os.clock();
+	if (force === "nudge") return nudgeEnemy(e, velocity, now);
 	if (now < e.recoverUntil || (!heavy && e.swing && (e.owner === undefined || e.swing.played))) return;
 	if (e.swing) cancelSwing(e);
+	e.nudge = undefined;
 	e.stunUntil = now + (heavy ? 0.24 : RECOIL);
 	// The fan's release follows the pull by 0.48s. Let the burst displace its victims.
 	e.pullCenter = pullCenter;

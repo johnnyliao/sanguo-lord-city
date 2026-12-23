@@ -1,7 +1,7 @@
 // Sword attack of collectible gear: the procedural forehand slash of bladePose.ts on the lord's own body. The blade weld never
 // moves (the sword stays in the fist as held at rest); the arm, wrist and body carry it. An earlier version turned the blade
 // inside the fist over the stock clip, which ended in a reversed grip.
-import { createBladePose } from "./bladePose";
+import { createBladePose, type BladeStroke } from "./bladePose";
 import { getTimeScale } from "./fx";
 import type { AvatarView } from "./avatars";
 import { createLegendSlash } from "./gearLegendFx";
@@ -30,6 +30,9 @@ const DEFAULTS = new Map<string, AttributeValue>([
 export interface GearSwing {
 	/** Basic attacks cut twice. Tackles and special swings retain their single cut. */
 	attack(single?: boolean): void;
+	/** One cut of a field combo. */
+	stroke(cut: BladeStroke): void;
+	prepare(cut: BladeStroke): void;
 	cancel(): void;
 }
 
@@ -56,7 +59,7 @@ export function equipWeaponSkin(v: AvatarView, id: string | undefined, base: Mod
  * Sets up the attack of a sword gear worn by `v` (call after attachGearWeapon / initMatchWeapon; `trails` are then switched by
  * the slash). Cleans itself up with the weapon. Undefined for other weapons: they keep the stock attack.
  */
-export function createGearSwing(v: AvatarView, gear: GearDef, trails: Trail[]): GearSwing | undefined {
+export function createGearSwing(v: AvatarView, gear: GearDef, trails: Trail[], onSlash?: (active: boolean) => void): GearSwing | undefined {
 	if (gear.weapon !== "sword") return undefined;
 	const weld = v.model.FindFirstChild("Weapon")?.FindFirstChild("WeaponGrip", true);
 	const blade = weld?.Parent;
@@ -82,6 +85,7 @@ export function createGearSwing(v: AvatarView, gear: GearDef, trails: Trail[]): 
 			for (const t of trails) t.Enabled = active && slash === undefined;
 			if (active) slash?.begin();
 			else slash?.stop();
+			onSlash?.(active);
 		},
 	});
 	v.noAttackClip = true;
@@ -108,6 +112,13 @@ export function createGearSwing(v: AvatarView, gear: GearDef, trails: Trail[]): 
 			for (const t of trails) t.Lifetime = (single ? 0.22 : 0.11) / (clock?.speed ?? 1);
 			if (single) pose.play();
 			else pose.playCombo();
+		},
+		stroke(cut) {
+			if (clock !== undefined) last = clock.time;
+			pose.playStroke(cut);
+		},
+		prepare(cut) {
+			pose.prepare(cut);
 		},
 		cancel() {
 			if (!pose.isPlaying()) return;

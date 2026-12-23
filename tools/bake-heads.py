@@ -97,7 +97,7 @@ if __name__=="__main__":
         else:s.connect()
         for i in range(3):
             time.sleep(3)
-            targets=[v for v in s.call(Counter(),"list_roblox_studios")["studios"] if v["file"]=="lord-city.rbxl" and v["mode"]=="Edit"]
+            targets=[v for v in s.call(Counter(),"list_roblox_studios")["studios"] if (v.get("file") == "lord-city.rbxl" or v.get("placeId") == 93066359830413) and v["mode"]=="Edit"]
             if targets:break
         assert len(targets)==1
         bake(s,targets[0]["id"],args.names)

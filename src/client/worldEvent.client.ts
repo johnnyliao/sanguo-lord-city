@@ -64,6 +64,8 @@ function hidden(): boolean {
 	return (
 		player.GetAttribute("InTutorial") === true ||
 		player.GetAttribute("RosterOpen") === true ||
+		player.GetAttribute("DailyOpen") === true ||
+		player.GetAttribute("StarterPackOpen") === true ||
 		player.GetAttribute("ArmoryOpen") === true ||
 		player.GetAttribute("InventoryOpen") === true ||
 		player.GetAttribute("FieldInputLocked") === true ||

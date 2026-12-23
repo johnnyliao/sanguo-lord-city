@@ -77,7 +77,7 @@ class Studio:
                     self.connect()
                 if not self.selected:
                     studios = self.call(counts, "list_roblox_studios")["studios"]
-                    ids = [s["id"] for s in studios if s["file"] == "lord-city.rbxl"]
+                    ids = [s["id"] for s in studios if (s.get("file") == "lord-city.rbxl" or s.get("placeId") == 93066359830413)]
                     if len(ids) != 1:
                         raise ValueError("Expected one lord-city.rbxl Studio")
                     self.selected = ids[0]
@@ -96,7 +96,7 @@ class Studio:
         """Studio shows up a few seconds after the connection opens."""
         for _ in range(10):
             found = [s for s in self.call(counts, "list_roblox_studios")["studios"]
-                     if s["file"] == "lord-city.rbxl" and s["mode"] == "Play"]
+                     if (s.get("file") == "lord-city.rbxl" or s.get("placeId") == 93066359830413) and s["mode"] == "Play"]
             if found:
                 return found[0]
             time.sleep(1)

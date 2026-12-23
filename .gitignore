@@ -7,3 +7,4 @@ node_modules/
 scratch-shots/
 anim-check-out/
 PLAN.md
+__pycache__/

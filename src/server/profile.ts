@@ -3,6 +3,8 @@ import { openStore, SIMULATED } from "./stores";
 // Server-side save data for player profiles. Studio runs the same code on the simulated store of stores.ts.
 import { rarityOf } from "shared/mutationRules";
 import { ARMS, ITEM_IDS, itemCount, sanitizeArmory } from "shared/armory";
+import { sanitizeDaily } from "shared/daily";
+import { TITLE_ATTRIBUTE, titleOf } from "shared/starterPack";
 import { GUIDE_TIPS } from "shared/profileTypes";
 import { defaultProfile, getProfileRemotes, parseLordWeapon, PROFILE_VERSION, type Country, type Profile } from "shared/profileTypes";
 import { isSpecialId, isWeaponId, parseLordClass, settleLoadout } from "shared/loadout";
@@ -103,6 +105,7 @@ function copyProfile(p: Profile): Profile {
 		discovered: [...p.discovered], receipts: { ...p.receipts }, thefts: { ...p.thefts },
 		capturePity: { ...p.capturePity },
 		shards: { ...p.shards },
+		daily: { ...p.daily },
 		mutationBars: { ...p.mutationBars },
 		fragments: { ...p.fragments },
 		armory: { ...p.armory, owned: [...p.armory.owned] },
@@ -325,6 +328,8 @@ function sanitizeProfile(raw: unknown): Profile {
 		nextLegendaryCaptureAt: wholeNumber(r.nextLegendaryCaptureAt) ?? 0,
 		receipts: sanitizeCounts(r.receipts), thefts: sanitizeCounts(r.thefts),
 		dailyStealCount: wholeNumber(r.dailyStealCount) ?? 0,
+		daily: sanitizeDaily(r.daily),
+		starterPack: r.starterPack === true,
 		shards: { common: shards.common ?? 0, rare: shards.rare ?? 0, legendary: shards.legendary ?? 0 },
 		country: parseCountry(r.country),
 		starter: typeIs(starter, "string") ? starter : undefined,
@@ -634,6 +639,7 @@ function syncLordAttributes(player: Player, p: Profile): void {
 	player.SetAttribute("LordLevel", p.lordLevel);
 	player.SetAttribute("LordXp", p.lordXp);
 	player.SetAttribute("LordClass", p.lordClass);
+	player.SetAttribute(TITLE_ATTRIBUTE, titleOf(p));
 }
 
 /**
@@ -1180,6 +1186,7 @@ export function selfTestMigrate(): string[] {
 		same(restored, migrateProfile("test", restored, now)), "retired tier keeps value on reload");
 	upgraded.capturePity.rare = 8;
 	upgraded.dailyStealCount = 2;
+	upgraded.starterPack = true;
 	upgraded.companionId = "other";
 	upgraded.nextLegendaryCaptureAt = 10000;
 	upgraded.generals[1] = { ...upgraded.generals[1], acquiredSource: "steal", previousOwnerId: 5,

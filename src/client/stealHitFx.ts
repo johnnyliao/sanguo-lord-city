@@ -40,6 +40,8 @@ const dizzies = new Map<number, Dizzy>();
 
 /** A red flash over the whole character, fading out. */
 function flash(char: Model): void {
+	// Hits can follow each other quickly: the newest flash and knock replace the ones still running.
+	char.FindFirstChild("StealHitFlash")?.Destroy();
 	const hl = new Instance("Highlight");
 	hl.Name = "StealHitFlash";
 	hl.FillColor = FLASH_COLOR;
@@ -132,7 +134,9 @@ RunService.RenderStepped.Connect(() => {
 function knock(char: Model, velocity: Vector3): void {
 	const root = char.FindFirstChild("HumanoidRootPart");
 	if (root === undefined || !root.IsA("BasePart")) return;
+	root.FindFirstChild("StealKnock")?.Destroy();
 	const att = new Instance("Attachment");
+	att.Name = "StealKnock";
 	att.Parent = root;
 	const lv = new Instance("LinearVelocity");
 	lv.Attachment0 = att;
@@ -140,7 +144,7 @@ function knock(char: Model, velocity: Vector3): void {
 	lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector;
 	lv.VectorVelocity = velocity;
 	lv.MaxForce = math.huge;
-	lv.Parent = root;
+	lv.Parent = att;
 	Debris.AddItem(lv, KNOCK_SECONDS);
 	Debris.AddItem(att, KNOCK_SECONDS);
 }

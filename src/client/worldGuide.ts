@@ -200,7 +200,7 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 		const inMenu = gui.Parent?.FindFirstChild("TeleportUi")?.FindFirstChild("TeleportPanel") !== undefined;
 		const captureGui = gui.Parent?.FindFirstChild("CaptureShow");
 		const captureButton = captureGui?.GetChildren().some((child) => child.IsA("TextButton") && child.Visible);
-		card.Visible = !(noticeNeedsRoom() || roster || inMenu || player.GetAttribute("InventoryOpen") || player.GetAttribute("ArmoryOpen")
+		card.Visible = !(noticeNeedsRoom() || roster || inMenu || player.GetAttribute("InventoryOpen") || player.GetAttribute("DailyOpen") || player.GetAttribute("StarterPackOpen") || player.GetAttribute("ArmoryOpen")
 			|| player.GetAttribute("Capturing") || gui.Parent?.FindFirstChild("RecruitShowUi")?.FindFirstChildOfClass("Frame")
 			|| game.Workspace.GetAttribute("LookPreviewActive") || captureButton || captureGui?.GetAttribute("Playing"));
 		if (!card.Visible) marker.hide();

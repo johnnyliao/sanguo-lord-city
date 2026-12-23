@@ -48,7 +48,7 @@ function mount(): void {
 	panel.Name = "Panel";
 	panel.AnchorPoint = new Vector2(0.5, 0.5);
 	panel.Position = UDim2.fromScale(0.5, 0.5);
-	panel.Size = UDim2.fromOffset(372, 354);
+	panel.Size = UDim2.fromOffset(372, 402);
 	panel.BackgroundColor3 = ink;
 	panel.Active = true;
 	panel.Visible = false;
@@ -62,7 +62,7 @@ function mount(): void {
 	const scale = new Instance("UIScale");
 	scale.Parent = panel;
 	function resize() {
-		scale.Scale = math.min(1, gui.AbsoluteSize.X / 390, gui.AbsoluteSize.Y / 368);
+		scale.Scale = math.min(1, gui.AbsoluteSize.X / 390, gui.AbsoluteSize.Y / 416);
 	}
 	gui.GetPropertyChangedSignal("AbsoluteSize").Connect(resize);
 	function label(y: number, text: string) {
@@ -84,19 +84,20 @@ function mount(): void {
 		["add", "增加金幣"], ["set", "設定金幣"], ["level", "主公等級"],
 		["common", "普通碎片"], ["rare", "稀有碎片"], ["legendary", "傳說碎片"],
 		["potions", "增加藥水"], ["general", "解鎖武將"], ["reset", "重置存檔"],
+		["pack", "新手主公包"],
 	];
 	const input = new Instance("TextBox");
 	input.Name = "Value";
 	input.Size = UDim2.fromOffset(340, 44);
-	input.Position = UDim2.fromOffset(16, 202);
+	input.Position = UDim2.fromOffset(16, 250);
 	input.ClearTextOnFocus = false;
 	input.BackgroundColor3 = Color3.fromRGB(15, 18, 27);
 	input.TextColor3 = Color3.fromRGB(255, 255, 255);
 	input.TextSize = 18;
 	input.Parent = panel;
 	new Instance("UICorner").Parent = input;
-	const status = label(252, "");
-	const apply = button(panel, "", 16, 292, 340, 46);
+	const status = label(300, "");
+	const apply = button(panel, "", 16, 340, 340, 46);
 	const tabs = new Array<TextButton>();
 	let active = 0;
 	let busy = false;
@@ -108,9 +109,9 @@ function mount(): void {
 			tab.BackgroundColor3 = index === i ? Color3.fromRGB(144, 88, 31) : Color3.fromRGB(52, 56, 74);
 		});
 		input.Text = "";
-		input.PlaceholderText = key === "general" ? "輸入武將姓名，例如趙雲" : key === "reset" ? "輸入「重置我的存檔」" : key === "level" ? "輸入等級 1～30" : "輸入整數";
-		status.Text = key === "reset" ? "將清除個人進度並離線，無法復原" : key === "level" ? "設定後，該級經驗會歸零" : key === "set" ? "覆蓋目前金幣餘額" : "只會修改你自己的存檔";
-		apply.Text = "確認" + (i >= 3 && i <= 5 ? "增加" : "") + name;
+		input.PlaceholderText = key === "general" ? "輸入武將姓名，例如趙雲" : key === "reset" ? "輸入「重置我的存檔」" : key === "level" ? "輸入等級 1～30" : key === "pack" ? "不用輸入" : "輸入整數";
+		status.Text = key === "reset" ? "將清除個人進度並離線，無法復原" : key === "level" ? "設定後，該級經驗會歸零" : key === "set" ? "覆蓋目前金幣餘額" : key === "pack" ? "再按一次會取消資格，方便重測購買" : "只會修改你自己的存檔";
+		apply.Text = key === "pack" ? "發放／取消新手主公包" : "確認" + (i >= 3 && i <= 5 ? "增加" : "") + name;
 		apply.BackgroundColor3 = key === "reset" ? Color3.fromRGB(151, 45, 46) : Color3.fromRGB(33, 96, 86);
 	}
 	options.forEach((option, i) => {
@@ -122,7 +123,7 @@ function mount(): void {
 	apply.Activated.Connect(() => {
 		if (busy) return;
 		const key = options[active][0];
-		const value = key === "general" || key === "reset" ? input.Text : tonumber(input.Text);
+		const value = key === "pack" ? 0 : key === "general" || key === "reset" ? input.Text : tonumber(input.Text);
 		if (value === undefined) { status.Text = "請先輸入數字"; return; }
 		busy = true;
 		status.Text = "處理中…";

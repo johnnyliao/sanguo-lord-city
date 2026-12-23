@@ -4,6 +4,7 @@ import type { LordWeapon } from "shared/net";
 import type { CosmeticsSave } from "shared/cosmetics";
 import { emptyGear, type GearSave } from "shared/equipment";
 import { defaultOutfitsSave, type OutfitsSave } from "shared/outfits";
+import { emptyDaily, type DailySave } from "shared/daily";
 import { CITY_SLOTS, type CitySave, type OwnedGeneral, type RaidEntry, type RevengeToken } from "shared/city";
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
 const RunService = game.GetService("RunService");
@@ -64,6 +65,10 @@ export interface Profile {
 	capturePity: Record<string, number>;
 	nextLegendaryCaptureAt: number;
 	dailyStealCount: number;
+	/** Daily login reward (daily.ts). */
+	daily: DailySave;
+	/** 新手主公包 has been paid (starterPack.ts). Also gives the title. */
+	starterPack: boolean;
 	receipts: Record<string, number>;
 	thefts: Record<string, number>;
 	shards: Record<import("shared/mutationRules").Rarity, number>;
@@ -110,6 +115,8 @@ export function defaultProfile(): Profile {
 		discovered: [],
 		capturePity: {},
 		nextLegendaryCaptureAt: 0,
+		daily: emptyDaily(),
+		starterPack: false,
 		dailyStealCount: 0, receipts: {}, thefts: {},
 		shards: { common: 0, rare: 0, legendary: 0 },
 		city: { slots: [] },

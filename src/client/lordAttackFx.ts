@@ -140,7 +140,7 @@ export function createLordAttackFx(model: Model, kind: LordWeapon, clock?: Previ
 	}
 
 	return {
-		play() { play(); },
+		play(_roll?: number, _lead?: number) { play(); },
 		cancel() { cancel(); },
 		destroy() {
 			destroyed = true;

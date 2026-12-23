@@ -89,6 +89,28 @@ const CUES: Record<string, Cue> = {
 	sunquan_block: cue(9113160235, 0.5, 1.0, 0.15), // Arrow In And Hit 1
 	sunquan_volley: cue(9113166218, 0.6, 0, 0.3), // Arrow Out Whooshing Pass By 2
 	zhouyu_wind: cue(9120748924, 0.5, 0, 0.3), // Wind Burst Vortex Blasts 2
+	// --- power layers of the field combat (armoryFx.ts sets their volume) ---
+	pow_boom: cue(9120769331, 1), // Wind Whoosh Sonic Boom Low End Impact 1
+	pow_deep: cue(9125484367, 1), // Deep Hits Big Reverberant Booms
+	pow_clang: cue(9116673678, 1), // Metal Impact Heavy Clunking Hits 1
+	pow_clang2: cue(9116673944, 1), // Metal Impact Heavy Clunking Hits 4
+	pow_rush: cue(9120728815, 1), // Whoosh Heavy Punches 1
+	pow_rush2: cue(9120729339, 1), // Whoosh Heavy Punches 7
+	edge1: cue(9126013644, 1), // Swish Med High End Sharp Swords Fast Punches (four takes)
+	edge2: cue(9126014020, 1),
+	edge3: cue(9126013292, 1),
+	edge4: cue(9126013382, 1),
+	pole_air: cue(9120742716, 1), // Whoosh Thick Quick Multiple Variations 2
+	pole_long: cue(9120716440, 1), // Whoosh Fast Swish By 4
+	pole_tip: cue(9114161267, 1), // Dowel Swishes 10
+	pow_crackle: cue(9114159857, 1), // Doppler Whooshes Crackly Airy Bursts 1
+	pow_rock: cue(9125869505, 1), // Rock Drops Smashes Impacts
+	pow_suck: cue(9126077405, 1), // Synth Suck Reverse Hissy Burst Short Build
+	pow_zap1: cue(9114277528, 1), // Electric Zaps 7
+	pow_zap2: cue(9114277402, 1), // Electric Zaps 6
+	pow_zap3: cue(9114277623, 1), // Electric Zaps 8
+	pow_thunder: cue(9126082854, 1), // Synth Thunder Cracks Individual Explosion
+	pow_rumble: cue(9120016037, 1), // Thunder Cracks Big Rumbling Blasts Booming 1
 	// --- lord weapons (existing picks, longer cut for the whirl) ---
 	lord_whirl: cue(9119749145, 0.5, 1.3, 0.3), // Sword Swish 102 (same file as swing_sword)
 };

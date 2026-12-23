@@ -313,6 +313,7 @@ function drawStruggle(c: Carry): void {
 /** Clears the owner's stun (walking and jumping come back with it). */
 function clearStun(owner: Player): void {
 	stuns.delete(owner);
+	owner.SetAttribute("FieldStunned", undefined);
 	refreshMove(owner);
 }
 
@@ -582,7 +583,8 @@ function knockVelocity(from: Vector3, victim: Vector3, look: Vector3, speed: num
  * the last one gives the general back to the owner's stand.
  */
 function struggleHit(c: Carry, thiefRoot: BasePart, from: Vector3, look: Vector3): void {
-	if (c.delivering) return;
+	// The carry may have ended since the targets were listed.
+	if (c.delivering || carries.get(c.uid) !== c) return;
 	remotes.StealHit.FireAllClients(c.holder.UserId, "thief", knockVelocity(from, thiefRoot.Position, look, THIEF_KNOCK_SPEED));
 	c.struggle = struggleAfterHit(c.struggle);
 	c.observation?.hit(c.struggle === 0);
@@ -601,6 +603,8 @@ function stunOwner(uid: string, owner: Player, root: BasePart, from: Vector3, lo
 	remotes.StealHit.FireAllClients(owner.UserId, "owner", knockVelocity(from, root.Position, look, OWNER_KNOCK_SPEED));
 	const stun: Stun = { from: uid };
 	stuns.set(owner, stun);
+	// The clients stop a sword ultimate being drawn (fieldFx.ts).
+	owner.SetAttribute("FieldStunned", true);
 	refreshMove(owner);
 	task.delay(OWNER_STUN_SECONDS * (owner.GetAttribute("CompanionChar") === "daqiao" ? 0.8 : 1), () => {
 		if (stuns.get(owner) === stun) clearStun(owner);
@@ -735,10 +739,12 @@ export function isStunned(player: Player): boolean {
  * (struggle), and the thief can hit the owner of the general they carry (stun). Ids: -2 × UserId for an owner and -2 × UserId − 1
  * for a thief, so the two roles of one player never clash, and both stay negative like no enemy id (enemies are positive).
  */
-export function stealTargets(attacker: Player): { list: Target[]; hits: Map<number, StealHit>; guards: Map<number, Model> } {
+export function stealTargets(attacker: Player): { list: Target[]; hits: Map<number, StealHit>; guards: Map<number, Model>; bodies: Map<number, Model> } {
 	const list: Target[] = [];
 	const hits = new Map<number, StealHit>();
 	const guards = new Map<number, Model>();
+	/** The characters of the players in the list. */
+	const bodies = new Map<number, Model>();
 	const raid = raidTarget(attacker);
 	if (raid) {
 		list.push({ id: raid.id, pos: raid.pos, radius: BODY_RADIUS });
@@ -750,6 +756,7 @@ export function stealTargets(attacker: Player): { list: Target[]; hits: Map<numb
 		const thiefRoot = aliveRootOf(c.holder);
 		if (c.owner === attacker && thiefRoot !== undefined) {
 			const id = -2 * c.holder.UserId - 1;
+			if (c.holder.Character) bodies.set(id, c.holder.Character);
 			list.push({ id, pos: thiefRoot.Position, radius: BODY_RADIUS });
 			hits.set(id, (from, look) => struggleHit(c, thiefRoot, from, look));
 		}
@@ -757,12 +764,13 @@ export function stealTargets(attacker: Player): { list: Target[]; hits: Map<numb
 		const ownerRoot = aliveRootOf(c.owner);
 		if (c.holder === attacker && ownerRoot !== undefined) {
 			const id = -2 * c.owner.UserId;
+			if (c.owner.Character) bodies.set(id, c.owner.Character);
 			list.push({ id, pos: ownerRoot.Position, radius: BODY_RADIUS });
 			const owner = c.owner;
 			hits.set(id, (from, look) => stunOwner(c.uid, owner, ownerRoot, from, look));
 		}
 	}
-	return { list, hits, guards };
+	return { list, hits, guards, bodies };
 }
 
 /**

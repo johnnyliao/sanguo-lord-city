@@ -2,16 +2,18 @@
 // The client only sends an aim direction; it never claims a hit. Plain server validation (no Server Authority).
 import { rechargeTime } from "shared/companionRules";
 import { focusEnemy } from "./companion";
-import { LORD_FAN_SPAWN_TICK } from "shared/combat/constants";
-import { TICK_RATE } from "shared/net";
-import { FAN_OFFSET, FAN_RELEASE_RADIUS, SPEAR_CONTACT, spearFacing, MELEE_HEIGHT, comboStep, ULT_OPENING, attackHits, ATTACKS, COOLDOWN_SLACK, flatDir, isFinite, knockbackVelocity, segmentHits, BODY_RADIUS, ULTIMATES, ultimateDelay, ultimateHits, type Target } from "shared/fieldCombat";
+import { FAN_OFFSET, FAN_CONTACT, SWORD_CONTACT, spearFacing, spearHits, inLine, MELEE_HEIGHT, comboStep, attackHits, ATTACKS, COOLDOWN_SLACK, flatDir, isFinite, knockbackVelocity, segmentHits, BODY_RADIUS, ULTIMATES, stormDamage, type Target } from "shared/fieldCombat";
+import { STORM_HITS, STORM_RADIUS, STORM_TIME, stormTickAt } from "shared/thousandSlashes";
+import { LANCE_AHEAD, LANCE_HITS, LANCE_PUSH, LANCE_RADIUS, lanceDamage, lanceTickAt } from "shared/thunderLances";
+import { BEAM_FINISH_PUSH, BEAM_HITS, BEAM_LOCK, beamDamage, beamTickAt } from "shared/chargedBeam";
 import { armById, armDamage } from "shared/armory";
 import { getFieldRemotes } from "shared/fieldNet";
+import { SPEAR_STROKES, isFinisher, spearStep } from "shared/spearCombo";
 import type { LordWeapon } from "shared/net";
 import { attackFor, effectiveWeapon } from "shared/loadout";
 import { LORD_MAX_LEVEL, LORD_XP, addLordXp } from "shared/rank";
 import { getProfile, isHolding, updateProfile } from "./profile";
-import { clearEnemies, damageEnemy, knockEnemy, livingEnemies, spawnBandit, visibleTo } from "./enemies";
+import { clearEnemies, damageEnemy, knockEnemy, livingEnemies, NUDGE_TIME, spawnBandit, visibleTo } from "./enemies";
 import { isStunned, stealTargets, type StealHit } from "./stealService";
 
 const Players = game.GetService("Players");
@@ -30,6 +32,18 @@ function advance(player: Player, weapon: LordWeapon): number {
 	if (!character) return 1;
 	const count = prev && prev.weapon === weapon && prev.character === character ? comboStep(prev.count, now - prev.at) : 1;
 	combos.set(player, { weapon, count, at: now, character });
+	return count;
+}
+
+/** The spear chain advances on every accepted swing, whiffs included: its count is the stroke index of spearCombo.ts. */
+const spearChains = new Map<Player, { at: number; count: number; character: Instance }>();
+function advanceSpear(player: Player): number {
+	const now = os.clock();
+	const prev = spearChains.get(player);
+	const character = player.Character;
+	if (!character) return 1;
+	const count = prev && prev.character === character ? spearStep(prev.count, now - prev.at) : 1;
+	spearChains.set(player, { count, at: now, character });
 	return count;
 }
 
@@ -94,7 +108,7 @@ function validate(player: Player, aim: unknown, ready: Map<Player, number>): [Ba
  * Hit targets: living enemies (their positive ids) and the players the steal rules let this attacker hit (stealTargets:
  * the thief of an own general, or the owner of a general carried by the attacker). Strangers are never targets.
  */
-function targets(attacker: Player): { list: Target[]; byId: Map<number, Model>; steal: Map<number, StealHit>; guards: Map<number, Model> } {
+function targets(attacker: Player): { list: Target[]; byId: Map<number, Model>; steal: Map<number, StealHit>; guards: Map<number, Model>; bodies: Map<number, Model> } {
 	const list: Target[] = [];
 	const byId = new Map<number, Model>();
 	for (const e of livingEnemies()) {
@@ -104,7 +118,7 @@ function targets(attacker: Player): { list: Target[]; byId: Map<number, Model>; 
 	}
 	const steal = stealTargets(attacker);
 	for (const t of steal.list) list.push(t);
-	return { list, byId, steal: steal.hits, guards: steal.guards };
+	return { list, byId, steal: steal.hits, guards: steal.guards, bodies: steal.bodies };
 }
 
 /** A hit decided by the steal rules. An NPC lord (guards) also gives the attacker the normal enemy hit feedback. */
@@ -119,13 +133,14 @@ function stealHit(player: Player, t: ReturnType<typeof targets>, id: number, fro
 	if (guard && at && before > 0) remotes.Hit.FireClient(player, guard, math.min(before, damage), at, armId, weapon, count(), damage >= before);
 }
 
-function hit(player: Player, model: Model, damage: number, knock: number, from: Vector3, look: Vector3, weapon: LordWeapon, count: number, armId?: string): void {
+function hit(player: Player, model: Model, damage: number, knock: number, from: Vector3, look: Vector3, weapon: LordWeapon, count: number, armId?: string, shown = count): void {
 	const root = model.FindFirstChild("HumanoidRootPart") as BasePart | undefined;
 	const hum = model.FindFirstChildOfClass("Humanoid");
 	const before = hum?.Health ?? 0;
 	const position = root?.Position;
 	const buddy = player.GetAttribute("CompanionChar");
-	damageEnemy(model, count === 4 && buddy === "guanyu" ? damage * 1.2 : damage, player);
+	const finisher = isFinisher(weapon, count);
+	damageEnemy(model, finisher && buddy === "guanyu" ? damage * 1.2 : damage, player);
 	if (hum && position && before > hum.Health && player.Parent === Players) {
 		if (hum.Health > 0) {
 			focusEnemy(player, model);
@@ -133,18 +148,199 @@ function hit(player: Player, model: Model, damage: number, knock: number, from: 
 				if (player.Parent === Players && !player.GetAttribute("Capturing") && hum.Health > 0 && aliveRoot(player) && visibleTo(model, player)) damageEnemy(model, 3, player, true);
 			});
 		}
-		remotes.Hit.FireClient(player, model, before - math.max(0, hum.Health), position, armId, weapon, count, hum.Health <= 0);
+		remotes.Hit.FireClient(player, model, before - math.max(0, hum.Health), position, armId, weapon, shown, hum.Health <= 0);
 	}
 	if (root && hum && before > hum.Health && knock > 0) {
-		const power = count === 4 ? (weapon === "spear" ? 56 : 38) : knock;
-		knockEnemy(model, knockbackVelocity(from, root.Position, look, buddy === "zhangfei" ? power * 1.2 : power), count === 0 || count === 4 ? "heavy" : "light", undefined, player);
+		// The spear's knockback comes with its stroke (and its ultimate); sword and fan throw on their fourth hit.
+		const power = finisher && weapon !== "spear" ? 38 : knock;
+		knockEnemy(model, knockbackVelocity(from, root.Position, look, buddy === "zhangfei" ? power * 1.2 : power), count === 0 || finisher ? "heavy" : "light", undefined, player);
 	}
 }
 
-function broadcast(player: Player, kind: "attack" | "ultimate", weapon: LordWeapon, origin: Vector3, dir: Vector3): void {
+/**
+ * 一瞬千斬: eleven ticks around wherever the lord stands, each hitting everyone in the circle at that moment with a small slide
+ * outward, never past the rim. Every tick on a thief or NPC lord of the steal rules counts as its own hit (one struggle cell).
+ */
+function swordStorm(player: Player, dir: Vector3, damage: number, knockback: number, armId?: string): void {
+	const character = player.Character;
+	const started = os.clock();
+	nextAttack.set(player, started + STORM_TIME - 0.1);
+	const tickHits = (root: BasePart, tick: number) => {
+		const center = root.Position;
+		const look = flatDir(root.CFrame.LookVector) ?? dir;
+		const t = targets(player);
+		// Tells the attacker's client which tick landed.
+		const tag = -(10 + tick);
+		const share = stormDamage(damage, tick);
+		const push = tick === STORM_HITS - 1 ? knockback * 2.5 : knockback;
+		for (const target of t.list) {
+			const id = target.id;
+			const d = target.pos.sub(center);
+			const flat = new Vector3(d.X, 0, d.Z);
+			if (flat.Magnitude > STORM_RADIUS + BODY_RADIUS || math.abs(d.Y) > MELEE_HEIGHT) continue;
+			const model = t.byId.get(id);
+			if (model) {
+				hit(player, model, share, 0, center, look, "sword", 0, armId, tag);
+				const away = flat.Magnitude > 0.05 ? flat.Unit : look;
+				const speed = math.clamp((STORM_RADIUS - 1.5 - flat.Magnitude) / NUDGE_TIME, 0, push);
+				knockEnemy(model, away.mul(speed), "nudge", undefined, player);
+			}
+			if (t.steal.has(id)) {
+				stealHit(player, t, id, center, look, share, "sword", () => tag, armId);
+				// A player takes no damage, so stealHit sends the attacker nothing: the feedback alone.
+				const body = t.bodies.get(id);
+				if (body) remotes.Hit.FireClient(player, body, 0, target.pos, armId, "sword", tag, false);
+			}
+		}
+	};
+	task.spawn(() => {
+		let tick = 0;
+		while (tick < STORM_HITS) {
+			const root = aliveRoot(player);
+			if (player.Parent !== Players || player.Character !== character || player.GetAttribute("Capturing") || !root
+				|| isStunned(player) || weaponOf(player) !== "sword") return;
+			if (os.clock() - started >= stormTickAt(tick)) tickHits(root, tick++);
+			task.wait();
+		}
+	});
+}
+
+/**
+ * 蓄力光炮: twelve ticks along wherever the lord faces at that moment, from where he stands then. Each hits everyone in the line
+ * and pushes them down the beam; the last one throws them.
+ */
+function chargedBeam(player: Player, dir: Vector3, damage: number, knockback: number, armId?: string): void {
+	const character = player.Character;
+	const started = os.clock();
+	nextAttack.set(player, started + BEAM_LOCK - 0.1);
+	const tickHits = (root: BasePart, tick: number) => {
+		const origin = root.Position;
+		const look = flatDir(root.CFrame.LookVector) ?? dir;
+		const t = targets(player);
+		const tag = -(30 + tick);
+		const share = beamDamage(damage, tick);
+		const last = tick === BEAM_HITS - 1;
+		for (const target of t.list) {
+			const id = target.id;
+			if (!inLine(origin, look, target, ULTIMATES.fan.length, ULTIMATES.fan.width) || math.abs(target.pos.Y - origin.Y) > MELEE_HEIGHT) continue;
+			const model = t.byId.get(id);
+			if (model) {
+				hit(player, model, share, 0, origin, look, "fan", 0, armId, tag);
+				knockEnemy(model, look.mul(last ? BEAM_FINISH_PUSH : knockback), last ? "heavy" : "nudge", undefined, player);
+			}
+			if (t.steal.has(id)) {
+				stealHit(player, t, id, origin, look, share, "fan", () => tag, armId);
+				const body = t.bodies.get(id);
+				if (body) remotes.Hit.FireClient(player, body, 0, target.pos, armId, "fan", tag, false);
+			}
+		}
+	};
+	task.spawn(() => {
+		let tick = 0;
+		while (tick < BEAM_HITS) {
+			const root = aliveRoot(player);
+			if (player.Parent !== Players || player.Character !== character || player.GetAttribute("Capturing") || !root
+				|| isStunned(player) || weaponOf(player) !== "fan") return;
+			if (os.clock() - started >= beamTickAt(tick)) tickHits(root, tick++);
+			task.wait();
+		}
+	});
+}
+
+/**
+ * 究極雷槍連鎖陣: eleven ticks around the array, which stays where it was cast. Each hits everyone inside at that moment and slides
+ * them outward, never past the rim; the last one throws them. The lord is free to move and fight meanwhile.
+ */
+function thunderLances(player: Player, origin: Vector3, dir: Vector3, damage: number, knockback: number, armId?: string): void {
+	const character = player.Character;
+	const started = os.clock();
+	const center = origin.add(dir.mul(LANCE_AHEAD));
+	const tickHits = (tick: number) => {
+		const t = targets(player);
+		const tag = -(50 + tick);
+		const share = lanceDamage(damage, tick);
+		const last = tick === LANCE_HITS - 1;
+		for (const target of t.list) {
+			const id = target.id;
+			const d = target.pos.sub(center);
+			const flat = new Vector3(d.X, 0, d.Z);
+			if (flat.Magnitude > LANCE_RADIUS + BODY_RADIUS || math.abs(d.Y) > MELEE_HEIGHT) continue;
+			const model = t.byId.get(id);
+			if (model) {
+				hit(player, model, share, 0, center, dir, "spear", 0, armId, tag);
+				if (last) knockEnemy(model, knockbackVelocity(center, target.pos, dir, knockback), "heavy", undefined, player);
+				else {
+					const away = flat.Magnitude > 0.05 ? flat.Unit : dir;
+					const speed = math.clamp((LANCE_RADIUS - 1.5 - flat.Magnitude) / NUDGE_TIME, 0, LANCE_PUSH);
+					knockEnemy(model, away.mul(speed), "nudge", undefined, player);
+				}
+			}
+			if (t.steal.has(id)) {
+				stealHit(player, t, id, center, dir, share, "spear", () => tag, armId);
+				const body = t.bodies.get(id);
+				if (body) remotes.Hit.FireClient(player, body, 0, target.pos, armId, "spear", tag, false);
+			}
+		}
+	};
+	task.spawn(() => {
+		let tick = 0;
+		while (tick < LANCE_HITS) {
+			if (player.Parent !== Players || player.Character !== character || player.GetAttribute("Capturing") || !aliveRoot(player)
+				|| isStunned(player) || weaponOf(player) !== "spear") return;
+			if (os.clock() - started >= lanceTickAt(tick)) tickHits(tick++);
+			task.wait();
+		}
+	});
+}
+
+function broadcast(player: Player, kind: "attack" | "ultimate", weapon: LordWeapon, origin: Vector3, dir: Vector3, stroke?: number): void {
 	for (const other of Players.GetPlayers()) {
-		if (other !== player) remotes.Fx.FireClient(other, player.UserId, kind, weapon, origin, dir);
+		if (other !== player) remotes.Fx.FireClient(other, player.UserId, kind, weapon, origin, dir, stroke);
 	}
+}
+
+/** Facing of a spear sample. Facing may replicate after the attack, so only steer toward a current server-listed NPC. */
+function spearAim(root: BasePart, dir: Vector3, t: ReturnType<typeof targets>, spearFocus: unknown): Vector3 {
+	// No focus preserves manual thrust steering. A lost target leaves the original aim intact.
+	if (spearFocus === undefined) return flatDir(root.CFrame.LookVector) ?? dir;
+	const match = t.list.find(v => v.id > 0 && t.byId.get(v.id) === spearFocus);
+	if (match && math.abs(match.pos.Y - root.Position.Y) <= MELEE_HEIGHT) return spearFacing(dir, match.pos.sub(root.Position));
+	return dir;
+}
+
+/**
+ * One swing of the spear combo. The spear is attached to the moving character, so each contact of the stroke is sampled when it
+ * lands and again after its linger. A contact hits a target once; the steal rules answer once per swing.
+ */
+function spearSwing(player: Player, root: BasePart, dir: Vector3, baseDamage: number, spearFocus: unknown, armId?: string): number {
+	const count = advanceSpear(player);
+	const stroke = SPEAR_STROKES[count - 1];
+	const damage = math.max(1, math.round(baseDamage * stroke.share));
+	const stolen = new Set<number>();
+	for (const at of stroke.contacts) {
+		const seen = new Set<number>();
+		const sample = () => {
+			if (player.Parent !== Players || aliveRoot(player) !== root || isStunned(player) || player.GetAttribute("Capturing")
+				|| weaponOf(player) !== "spear") return;
+			const point = root.Position;
+			const t = targets(player);
+			const facing = spearAim(root, dir, t, spearFocus);
+			for (const id of spearHits(stroke, point, facing, t.list)) {
+				const model = t.byId.get(id);
+				if (model && !seen.has(id)) {
+					seen.add(id);
+					hit(player, model, damage, stroke.knockback, point, facing, "spear", count, armId);
+				}
+				if (t.steal.has(id) && !stolen.has(id)) {
+					stolen.add(id);
+					stealHit(player, t, id, point, facing, damage, "spear", () => count, armId);
+				}
+			}
+		};
+		task.delay(at, sample);
+		task.delay(at + stroke.linger, sample);
+	}
+	return count;
 }
 
 remotes.Attack.OnServerEvent.Connect((player, aim, spearFocus: unknown) => {
@@ -155,9 +351,16 @@ remotes.Attack.OnServerEvent.Connect((player, aim, spearFocus: unknown) => {
 	const def = ATTACKS[weapon];
 	const item = activeArm(player, weapon);
 	const damage = armDamage(def.damage, item);
-	nextAttack.set(player, os.clock() + def.cooldown / (player.GetAttribute("CompanionChar") === "zhangliao" ? 1.08 : 1));
+	const haste = player.GetAttribute("CompanionChar") === "zhangliao" ? 1.08 : 1;
 	const origin = root.Position;
-	// The spear is attached to the moving character. Sample the extended thrust twice.
+	if (weapon === "spear") {
+		const stroke = spearSwing(player, root, dir, damage, spearFocus, item?.id);
+		nextAttack.set(player, os.clock() + SPEAR_STROKES[stroke - 1].cooldown / haste);
+		broadcast(player, "attack", weapon, origin, dir, stroke);
+		return;
+	}
+	spearChains.delete(player);
+	nextAttack.set(player, os.clock() + def.cooldown / haste);
 	const seen = new Set<number>();
 	let count: number | undefined;
 	const contact = () => {
@@ -166,31 +369,19 @@ remotes.Attack.OnServerEvent.Connect((player, aim, spearFocus: unknown) => {
 			shots.push({ armId: item?.id, damage, owner: player, origin, pos: origin, dir, travelled: 0, seen });
 			return;
 		}
-		const point = weapon === "spear" ? root.Position : origin;
 		const t = targets(player);
-		let facing = dir;
-		if (weapon === "spear") {
-			// Facing may replicate after the attack. Only steer toward a current server-listed NPC.
-			// No focus preserves manual thrust steering. A lost target leaves the original aim intact.
-			if (spearFocus === undefined) facing = flatDir(root.CFrame.LookVector) ?? dir;
-			else {
-				const match = t.list.find(v => v.id > 0 && t.byId.get(v.id) === spearFocus);
-				if (match && math.abs(match.pos.Y - point.Y) <= MELEE_HEIGHT) facing = spearFacing(dir, match.pos.sub(point));
-			}
-		}
-		for (const id of attackHits(weapon, point, facing, t.list)) {
+		for (const id of attackHits(weapon, origin, dir, t.list)) {
 			if (seen.has(id)) continue;
 			seen.add(id);
 			const model = t.byId.get(id);
 			if (model) {
 				count ??= advance(player, weapon);
-				hit(player, model, damage, def.knockback, point, facing, weapon, count, item?.id);
+				hit(player, model, damage, def.knockback, origin, dir, weapon, count, item?.id);
 			}
-			stealHit(player, t, id, point, facing, damage, weapon, () => (count ??= advance(player, weapon)), item?.id);
+			stealHit(player, t, id, origin, dir, damage, weapon, () => (count ??= advance(player, weapon)), item?.id);
 		}
 	};
-	task.delay(weapon === "fan" ? LORD_FAN_SPAWN_TICK / TICK_RATE : weapon === "spear" ? SPEAR_CONTACT : 0.095, contact);
-	if (weapon === "spear") task.delay(SPEAR_CONTACT + 0.05, contact);
+	task.delay(weapon === "fan" ? FAN_CONTACT : SWORD_CONTACT, contact);
 	broadcast(player, "attack", weapon, origin, dir);
 });
 
@@ -207,47 +398,18 @@ remotes.Ultimate.OnServerEvent.Connect((player, aim) => {
 	nextUltimate.set(player, os.clock() + rechargeTime(player, def.cooldown));
 	const origin = root.Position;
 	combos.delete(player);
-	// Resolve against live positions at the wavefront. Each target takes at most one hit per phase.
-	const started = os.clock();
-	const first = math.floor(damage * 0.35);
-	const character = player.Character;
-	const seen = new Set<number>();
-	const split = weapon === "sword";
-	const wave = (opening: boolean) => {
-		if (player.Parent !== Players || player.Character !== character || player.GetAttribute("Capturing") || !aliveRoot(player)) return;
-		const t = targets(player);
-		const age = os.clock() - started;
-		for (const id of ultimateHits(weapon, origin, dir, t.list, opening)) {
-			if (!opening && seen.has(id)) continue;
-			const model = t.byId.get(id);
-			if (opening) {
-				if (!model) continue;
-				if (split) hit(player, model, first, 0, origin, dir, weapon, 0, item?.id);
-				else {
-					const center = model.FindFirstChild("HumanoidRootPart");
-					if (!center?.IsA("BasePart")) continue;
-					const inward = flatDir(origin.sub(center.Position));
-					if (inward && origin.sub(center.Position).Magnitude > 4) knockEnemy(model, inward.mul(27), "heavy", origin);
-				}
-				continue;
-			}
-			const pos = t.list.find((v) => v.id === id)?.pos;
-			if (!pos || age < ultimateDelay(weapon, origin, dir, pos)) continue;
-			seen.add(id);
-			if (model) hit(player, model, split ? damage - first : damage, def.knockback, origin, dir, weapon, 0, item?.id);
-			else stealHit(player, t, id, origin, dir, damage, weapon, () => 0, item?.id);
-		}
-	};
-	if (weapon !== "spear") task.delay(ULT_OPENING, () => wave(true));
-	task.spawn(() => {
-		const duration = ultimateDelay(weapon, origin, dir, origin.add(dir.mul(weapon === "fan" ? FAN_RELEASE_RADIUS : math.max(def.length + BODY_RADIUS, def.radius))));
-		task.wait(ultimateDelay(weapon, origin, dir, origin));
-		while (os.clock() - started < duration) {
-			wave(false);
-			task.wait(0.03);
-		}
-		wave(false);
-	});
+	spearChains.delete(player);
+	if (weapon === "sword") {
+		swordStorm(player, dir, damage, def.knockback, item?.id);
+		broadcast(player, "ultimate", weapon, origin, dir);
+		return;
+	}
+	if (weapon === "fan") {
+		chargedBeam(player, dir, damage, def.knockback, item?.id);
+		broadcast(player, "ultimate", weapon, origin, dir);
+		return;
+	}
+	thunderLances(player, origin, dir, damage, def.knockback, item?.id);
 	broadcast(player, "ultimate", weapon, origin, dir);
 });
 
@@ -317,6 +479,7 @@ Players.PlayerAdded.Connect((p) => {
 Players.PlayerRemoving.Connect((p) => {
 	nextAttack.delete(p);
 	combos.delete(p);
+	spearChains.delete(p);
 	for (let i = shots.size() - 1; i >= 0; i--) if (shots[i].owner === p) shots.remove(i);
 	nextUltimate.delete(p);
 });

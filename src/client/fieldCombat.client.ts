@@ -2,8 +2,10 @@ import { placeControls } from "./mobileControls";
 import { play as cue } from "./sfx";
 import { rechargeTime } from "shared/companionRules";
 import { levelBurst } from "./levelBurst";
-import { assistAttack, clearAim } from "./fieldAim";
+import { assistAttack, assistBeam, clearAim } from "./fieldAim";
 import { impact } from "./fieldImpact";
+import { nextSpearStroke, syncCombo, syncSpearCombo } from "./comboStrokes";
+import { SPEAR_STROKES } from "shared/spearCombo";
 import { armById } from "shared/armory";
 import { mountBattleHud, styleSkill } from "./battleHud";
 import { OUTLINE, TOY } from "./hudArt";
@@ -11,6 +13,8 @@ import { OUTLINE, TOY } from "./hudArt";
 // Ultimate = L / gamepad Y / touch button. Basics assist nearby enemies. Ultimates use facing. Visuals play locally at once, then the remote is fired;
 // the server validates and decides hits.
 import { ATTACKS, meleeGap, MELEE_HEIGHT, ULTIMATES } from "shared/fieldCombat";
+import { STORM_TIME } from "shared/thousandSlashes";
+import { BEAM_LOCK } from "shared/chargedBeam";
 import { getFieldRemotes } from "shared/fieldNet";
 import type { LordWeapon } from "shared/net";
 import { equipFieldWeapon } from "./fieldWeapon";
@@ -109,10 +113,16 @@ remotes.Weapon.OnClientEvent.Connect((w: LordWeapon, id: string) => {
 	if (player.Character) equipFieldWeapon(player.Character, w, id);
 });
 remotes.Hit.OnClientEvent.Connect((target: Model | undefined, _damage: number, point: Vector3, id: string | undefined, kind: LordWeapon | undefined, count: number, kill?: boolean, source?: Model) => {
-	if (kind && count >= 0) impact(target, point, id, kind, count, kill === true, source);
+	if (kind === "spear" && count > 0 && source === undefined) {
+		// The cooldown follows the corrected stroke, or the server would refuse the next swing.
+		const began = syncSpearCombo(player.Character, count);
+		if (began !== undefined) attackReady = began + SPEAR_STROKES[count - 1].cooldown / haste();
+	} else if (kind && count > 0 && source === undefined) syncCombo(player.Character, count, kind);
+	// count <= -10: a tick of the sword ultimate; <= -30: of the fan beam.
+	if (kind && (count >= 0 || count <= -10)) impact(target, point, id, kind, count, kill === true, source);
 });
-remotes.Fx.OnClientEvent.Connect((userId: number, kind: "attack" | "ultimate", w: LordWeapon, origin: Vector3, aim: Vector3) => {
-	fieldFx.play(userId, kind, w, origin, aim);
+remotes.Fx.OnClientEvent.Connect((userId: number, kind: "attack" | "ultimate", w: LordWeapon, origin: Vector3, aim: Vector3, stroke?: number) => {
+	fieldFx.play(userId, kind, w, origin, aim, stroke);
 });
 
 function aimDir(): Vector3 | undefined {
@@ -124,17 +134,24 @@ function aimDir(): Vector3 | undefined {
 	return flat.Magnitude > 0.01 ? flat.Unit : undefined;
 }
 
+function haste(): number {
+	return player.GetAttribute("CompanionChar") === "zhangliao" ? 1.08 : 1;
+}
+
 function doAttack(): void {
 	if (player.GetAttribute("Capturing")) return;
+	// The server refuses a stunned lord: a spear swing drawn anyway would move the chain out of step.
+	if (weapon === "spear" && player.GetAttribute("FieldStunned")) return;
 	const now = os.clock();
 	if (now < attackReady) return;
 	const facing = aimDir();
 	if (!facing) return;
 	buffered = false;
-	attackReady = now + ATTACKS[weapon].cooldown / (player.GetAttribute("CompanionChar") === "zhangliao" ? 1.08 : 1);
+	const stroke = weapon === "spear" ? nextSpearStroke(player.Character as Model) : undefined;
+	attackReady = now + (stroke !== undefined ? SPEAR_STROKES[stroke - 1].cooldown : ATTACKS[weapon].cooldown) / haste();
 	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
-	const { dir: aim, target } = assistAttack(weapon, root, facing, enemies);
-	fieldFx.play(player.UserId, "attack", weapon, root.Position, aim);
+	const { dir: aim, target } = assistAttack(weapon, root, facing, enemies, stroke);
+	fieldFx.play(player.UserId, "attack", weapon, root.Position, aim, stroke);
 	remotes.Attack.FireServer(aim, target);
 }
 
@@ -145,14 +162,18 @@ remotes.Ultimate.OnClientEvent.Connect((level?: number) => {
 });
 
 function doUltimate(): void {
-	if (player.GetAttribute("Capturing")) return;
+	if (player.GetAttribute("Capturing") || player.GetAttribute("FieldStunned")) return;
 	const now = os.clock();
 	const aim = aimDir();
 	if (aim === undefined || now < ultReady) return;
-	clearAim();
+	if (weapon !== "fan") clearAim();
 	ultTotal = rechargeTime(player, ULTIMATES[weapon].cooldown);
 	ultReady = now + ultTotal;
+	// A held attack key must not break the storm.
+	if (weapon === "sword") attackReady = now + STORM_TIME;
+	if (weapon === "fan") attackReady = now + BEAM_LOCK;
 	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
+	if (weapon === "fan") assistBeam(root, enemies);
 	fieldFx.play(player.UserId, "ultimate", weapon, root.Position, aim);
 	remotes.Ultimate.FireServer(aim);
 }
@@ -351,6 +372,8 @@ const syncContext = (): void => {
 		player.GetAttribute("FieldInputLocked") !== true &&
 		player.GetAttribute("InventoryOpen") !== true &&
 		player.GetAttribute("ArmoryOpen") !== true &&
+		player.GetAttribute("DailyOpen") !== true &&
+		player.GetAttribute("StarterPackOpen") !== true &&
 		player.GetAttribute("RosterOpen") !== true;
 	gui.Enabled = context.Enabled;
 	if (!context.Enabled) {
@@ -361,6 +384,8 @@ const syncContext = (): void => {
 player.GetAttributeChangedSignal("InventoryOpen").Connect(syncContext);
 player.GetAttributeChangedSignal("ArmoryOpen").Connect(syncContext);
 player.GetAttributeChangedSignal("RosterOpen").Connect(syncContext);
+player.GetAttributeChangedSignal("DailyOpen").Connect(syncContext);
+player.GetAttributeChangedSignal("StarterPackOpen").Connect(syncContext);
 player.GetAttributeChangedSignal("FieldInputLocked").Connect(syncContext);
 Workspace.GetAttributeChangedSignal("LookPreviewActive").Connect(syncContext);
 syncContext();

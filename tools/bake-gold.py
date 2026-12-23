@@ -82,7 +82,7 @@ if __name__ == "__main__":
             places = s.call(Counter(), "list_roblox_studios")["studios"]
             if places:
                 break
-        uid, = [p["id"] for p in places if p["file"]=="lord-city.rbxl" and p["mode"]=="Edit"]
+        uid, = [p["id"] for p in places if (p.get("file") == "lord-city.rbxl" or p.get("placeId") == 93066359830413) and p["mode"]=="Edit"]
         for name, (_, uri) in json.loads((output/"sources.json").read_text()).items():
             bake(name, extract(s, uid, uri), output, args.all)
     finally:

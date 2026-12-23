@@ -38,6 +38,12 @@ export function entryRect(size: Vector2, slot: number): { x: number; y: number; 
 	const y = TOP + lordSize(size).face + (compact ? 10 : 18);
 	return { x: EDGE, y: y + slot * (side + (compact ? 10 : 17)), side };
 }
+/** The daily gift, shown only while one is waiting: beside the entries, or under them on upright phones (the notice line is beside). */
+export function giftRect(size: Vector2): { x: number; y: number; side: number } {
+	if (isPortrait(size)) return entryRect(size, 3);
+	const first = entryRect(size, 0);
+	return { x: first.x + first.side + 14, y: first.y, side: first.side };
+}
 export const REVENGE_WIDTH = 50;
 export const REVENGE_HEIGHT = 58;
 /** Distance from the right edge. On phones held sideways the skill buttons reach up there, so it stays left of them. */

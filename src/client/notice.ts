@@ -13,6 +13,7 @@ interface Line {
 	at: number;
 }
 
+const MENUS = ["InventoryOpen", "ArmoryOpen", "RosterOpen", "DailyOpen", "StarterPackOpen"];
 const MAX_NEWS = 3;
 const STALE_SECONDS = 12;
 const SECONDS: Record<NoticeKind, number> = { urgent: 4, reply: 2.5, news: 3.5 };
@@ -51,7 +52,7 @@ const news = new Array<Line>();
 let place: NoticePlace = noticePlace(gui.AbsoluteSize, touch, false);
 
 function menuOpen(): boolean {
-	return ["InventoryOpen", "ArmoryOpen", "RosterOpen"].some((name) => player.GetAttribute(name) === true);
+	return MENUS.some((name) => player.GetAttribute(name) === true);
 }
 /** The advisor card is up: news waits instead of pushing it away. */
 function guideUp(): boolean {
@@ -127,7 +128,7 @@ export function notify(kind: NoticeKind, message: string, color?: Color3): void 
 
 onHudMoved(move);
 gui.GetPropertyChangedSignal("AbsoluteSize").Connect(move);
-for (const name of ["InventoryOpen", "ArmoryOpen", "RosterOpen"]) player.GetAttributeChangedSignal(name).Connect(move);
+for (const name of MENUS) player.GetAttributeChangedSignal(name).Connect(move);
 task.spawn(() => {
 	while (true) {
 		task.wait(0.1);

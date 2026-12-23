@@ -35,7 +35,7 @@ counts = Counter()
 try:
     studio.connect()
     cities = studio.call(counts, "list_roblox_studios")["studios"]
-    city, = [c for c in cities if c["file"] == "lord-city.rbxl"]
+    city, = [c for c in cities if (c.get("file") == "lord-city.rbxl" or c.get("placeId") == 93066359830413)]
     result = studio.call(counts, "execute_luau", studio_id=city["id"], datamodel_type="Edit", code=code)
     if result != {"count": 12, "coins": 0, "equipped": "spear_2"}:
         raise AssertionError(result)

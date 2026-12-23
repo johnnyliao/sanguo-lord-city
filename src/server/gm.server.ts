@@ -3,12 +3,18 @@ import { addGeneral } from "shared/city";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import { defaultProfile } from "shared/profileTypes";
 import { LORD_MAX_LEVEL } from "shared/rank";
+import { grantStarterPack } from "shared/starterPack";
 import { canShop, getProfile, isCarried, isHolding, saveProfile, updateProfile } from "./profile";
 import { pushRoster } from "./displayService";
 
 const players = game.GetService("Players");
 // Unpublished local file has no CreatorId. Limit this fallback to the local Studio test account.
 const localStudio = game.GetService("RunService").IsStudio() && game.CreatorId === 0;
+// Extra accounts allowed to use the GM panel (on their own save only). They do not get the creator's item grants.
+const GM_USER_IDS = new Set<number>([
+	12057104072, // tim0515vcd
+	12264132985, // Rblx_Sharp7568
+]);
 const remote = new Instance("RemoteFunction");
 remote.Name = "LordCityGM";
 const cooldown = new Map<Player, number>();
@@ -19,7 +25,7 @@ players.PlayerRemoving.Connect((player) => {
 });
 
 function execute(player: Player, action: unknown, value: unknown): string {
-	if (!(localStudio && player.UserId === 9485349596) && !isCreator(player)) return "無權限";
+	if (!(localStudio && player.UserId === 9485349596) && !GM_USER_IDS.has(player.UserId) && !isCreator(player)) return "無權限";
 	if (action === "access") return "ok";
 	const p = getProfile(player);
 	if (!p || !canShop(player) || player.Parent !== players) return "存檔尚未就緒或唯讀";
@@ -41,6 +47,14 @@ function execute(player: Player, action: unknown, value: unknown): string {
 		saveProfile(player);
 		player.Kick("已重置個人進度，請重新加入。");
 		return "已重置";
+	} else if (action === "pack") {
+		// A second press takes only the mark and the title away, so buying can be tried again.
+		const had = p.starterPack;
+		updateProfile(player, (data) => {
+			if (had) data.starterPack = false;
+			else grantStarterPack(data);
+		});
+		message = had ? "已取消新手包資格，內容不收回" : "已發放新手主公包";
 	} else if (action === "general") {
 		const def = RAW_CHARACTERS.find((d) => d.name === value || d.id === value);
 		if (!def) return "查無武將，請輸入完整姓名";

@@ -11,5 +11,6 @@ import "./wildGenerals";
 import "./worldEvents";
 import "./teleportService";
 import "./armoryService";
+import "./dailyService";
 
 print("[lord-city] server ready");

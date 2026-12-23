@@ -70,6 +70,12 @@ export interface Leg {
 	kneeToAnkle: CFrame;
 }
 
+/** Foot frame rolled up onto its toes by `angle` (radians): the rear foot pushes off instead of dragging a flat sole. */
+export function heelUp(foot: CFrame, size: Vector3, right: Vector3, up: Vector3, angle: number): CFrame {
+	const toe = foot.Position.add(up.Cross(right).mul(size.Z * 0.35)).sub(up.mul(size.Y / 2));
+	return new CFrame(toe).mul(CFrame.fromAxisAngle(right, -angle)).mul(new CFrame(toe).Inverse()).mul(foot);
+}
+
 export type LegPose = [hip: CFrame, knee: CFrame, ankle: CFrame];
 
 export function findLeg(body: Model, side: "Right" | "Left"): Leg | undefined {

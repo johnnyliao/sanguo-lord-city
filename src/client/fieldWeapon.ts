@@ -1,14 +1,20 @@
+import { BEAM_CHARGE, BEAM_HITS, BEAM_LOCK, beamTickAt } from "shared/chargedBeam";
 import { armById, starterArm } from "shared/armory";
 import { attachArm } from "./armoryModels";
-import { TICK_RATE, type LordWeapon } from "shared/net";
+import type { LordWeapon } from "shared/net";
 import { gearById } from "shared/equipment";
 import { createGearSwing, type GearSwing } from "./gearSwing";
-import { initWeaponPose, startWeaponAttack } from "./weaponPose";
+import { initWeaponPose, setSpearCarry } from "./weaponPose";
+import { createBladePose } from "./bladePose";
+import { FAN_COMBO, SWORD_COMBO } from "./comboStrokes";
+import { STORM_STROKES } from "./stormStrokes";
+import { createSpearClipPose } from "./spearClipPose";
+import { getTimeScale } from "./fx";
 import type { AvatarView } from "./avatars";
 
 
 const SWORD_GEAR = "tortoise_1";
-const SPEAR_TICKS = 22;
+const run = game.GetService("RunService");
 
 /** Holds `weapon` in the right hand of `model` (the lord's character). No-op when it already holds that one. */
 export function equipFieldWeapon(model: Model, weapon: LordWeapon, id?: string): void {
@@ -18,34 +24,396 @@ export function equipFieldWeapon(model: Model, weapon: LordWeapon, id?: string):
 	if (model.GetAttribute("FieldWeapon") === key && model.FindFirstChild("Weapon") !== undefined) return;
 	model.FindFirstChild("Weapon")?.Destroy();
 	model.SetAttribute("FieldWeapon", undefined);
-	if (attachArm(model, item)) model.SetAttribute("FieldWeapon", key);
+	if (!attachArm(model, item)) return;
+	model.SetAttribute("FieldWeapon", key);
+	const root = model.FindFirstChild("HumanoidRootPart");
+	if (weapon !== "spear" || !root?.IsA("BasePart") || game.GetService("Players").GetPlayerFromCharacter(model) === undefined) return;
+	initWeaponPose(model, "zhaoyun", root);
+	setSpearCarry(model);
 }
 
 export interface WeaponSwing {
-	play: () => void;
+	/** Plays cut `n` (1..4) of the combo. */
+	play: (n: number) => void;
+	/** Sword only: plays entry `index` of STORM_STROKES (the ultimate). */
+	barrage?: (index: number) => void;
+	/** Fan only: thrusts the fan forward and holds it for the beam. Returns the early release. */
+	channel?: () => () => void;
+	destroy: () => void;
 }
 
-/** The weapon's own swing pose for the character (sword: bladePose slash; spear: weaponPose thrust; fan: none, the body pose carries it). */
+/** The lord's own swing with the weapon in hand: four different cuts per weapon that flow into each other. */
 export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { time: number; speed: number }): WeaponSwing {
 	const root = model.FindFirstChild("HumanoidRootPart");
+	const idle = { play: () => {}, destroy: () => {} };
+	const held = model.FindFirstChild("Weapon");
+	if (held === undefined || !root?.IsA("BasePart")) return idle;
+	if (weapon === "spear") {
+		initWeaponPose(model, "zhaoyun", root);
+		const body = createSpearClipPose(model);
+		const now = () => clock?.time ?? os.clock();
+		return {
+			play: (n) => body.play(n, now),
+			destroy: () => body.destroy(),
+		};
+	}
+
+	// The narrow ribbon at the tip follows the cut itself, not the wind-up.
+	const tip = held.FindFirstChild("StrikeTrail", true);
+	// The ultimate draws its own arc instead (createCutArc): at its pace the Trail turns into a hard-cornered polygon.
+	let barraging = false;
+	const ribbon = (active: boolean) => {
+		if (tip?.IsA("Trail") && tip.Parent) tip.Enabled = active && !barraging;
+	};
 	if (weapon === "sword") {
 		const item = armById(model.GetAttribute("FieldWeapon"));
 		const gear = gearById(item ? "tortoise_" + item.tier : SWORD_GEAR);
-		let swing: GearSwing | undefined;
-		if (gear !== undefined && model.FindFirstChild("Weapon") !== undefined) {
-			const view = { model, root, noAttackClip: false, previewAttackClock: clock, lordWeapon: "sword" } as unknown as AvatarView;
-			swing = createGearSwing(view, gear, []);
-		}
-		return { play: () => swing?.attack() };
-	}
-	if (weapon === "spear" && root !== undefined && root.IsA("BasePart")) {
-		initWeaponPose(model, "zhaoyun", root);
+		if (gear === undefined) return idle;
+		const view = { model, root, noAttackClip: false, previewAttackClock: clock, lordWeapon: "sword" } as unknown as AvatarView;
+		const swing: GearSwing | undefined = createGearSwing(view, gear, [], ribbon);
+		if (swing === undefined) return idle;
+		// The four combo cuts first, then those of the ultimate.
+		// A pose does not solve while it plays: a key set asked for during a swing is asked for again later.
+		let busyUntil = 0;
+		prepareAll(held, 4 + STORM_STROKES.size(), (i) => swing.prepare(i < 4 ? SWORD_COMBO[i] : STORM_STROKES[i - 4].stroke), () => os.clock() < busyUntil);
+		const weld = held.FindFirstChild("WeaponGrip", true);
+		const blade = weld?.Parent;
+		const arc = blade?.IsA("BasePart") ? createCutArc(model, root, blade, clock) : undefined;
 		return {
-			play: () => {
-				const t0 = clock?.time ?? os.clock();
-				startWeaponAttack(model, SPEAR_TICKS / TICK_RATE, undefined, () => (clock?.time ?? os.clock()) - t0);
+			play: (n) => {
+				barraging = false;
+				busyUntil = os.clock() + 1.5;
+				swing.stroke(SWORD_COMBO[n - 1]);
+			},
+			barrage: (index) => {
+				barraging = true;
+				busyUntil = os.clock() + 1.5;
+				const entry = STORM_STROKES[index];
+				swing.stroke(entry.stroke);
+				const time = entry.stroke.time;
+				// The arc is the strike and what follows it, not the wind-up; the slam holds its pose, so its arc ends at the bottom.
+				const heavy = entry.stroke.id === "stormSlam";
+				// A light cut's arc stops right behind its follow-through: what the blade does next is the next wind-up.
+				if (entry.arc) arc?.play(time[0], time[2], heavy ? time[2] + 0.05 : time[3] + 0.02, heavy);
+			},
+			destroy: () => {
+				swing.cancel();
+				arc?.destroy();
 			},
 		};
 	}
-	return { play: () => {} };
+	const weld = held.FindFirstChild("WeaponGrip", true);
+	const fan = weld?.Parent;
+	if (!weld?.IsA("Weld") || !fan?.IsA("BasePart")) return idle;
+	// Spine of the fan, its flat face, and the end of the plumes as a multiple of the handle.
+	fan.SetAttribute("BladeDir", Vector3.yAxis);
+	fan.SetAttribute("EdgeDir", Vector3.zAxis);
+	fan.SetAttribute("BladeEnd", new Vector3(0, 1.4, 0));
+	const pose = createBladePose(model, fan, weld, fan, { onSlash: ribbon });
+	let last = clock?.time ?? 0;
+	/** The beam's held thrust: when it began and how far into the stroke the pose has played. */
+	let held3: { began: number; played: number } | undefined;
+	const step = run.RenderStepped.Connect((dt) => {
+		let elapsed = clock !== undefined ? clock.time - last : dt;
+		if (clock !== undefined) last = clock.time;
+		if (held3 !== undefined) {
+			const age = os.clock() - held3.began;
+			if (age >= BEAM_LOCK) held3 = undefined;
+			else {
+				// Drawn back through the charge, snapped to the contact pose at the release and held there.
+				const [windUp, , contact] = FAN_COMBO[3].time;
+				const stopAt = age < BEAM_CHARGE ? windUp : contact;
+				elapsed = math.clamp(stopAt - held3.played, 0, elapsed);
+				held3.played += elapsed;
+			}
+		}
+		pose.update(elapsed);
+	});
+	prepareAll(held, 4, (i) => pose.prepare(FAN_COMBO[i]));
+	return {
+		play: (n) => {
+			if (clock !== undefined) last = clock.time;
+			held3 = undefined;
+			pose.setStrain(undefined);
+			pose.playStroke(FAN_COMBO[n - 1]);
+		},
+		channel: () => {
+			if (clock !== undefined) last = clock.time;
+			pose.playStroke(FAN_COMBO[3]);
+			const mine = { began: os.clock(), played: 0 };
+			held3 = mine;
+			// The arm works against the beam: a fine tremble and a kick on every damage tick.
+			let letGo: number | undefined;
+			pose.setStrain(() => {
+				const age = os.clock() - mine.began;
+				const stopAge = letGo ?? BEAM_LOCK - 0.05;
+				const hold = math.clamp((math.min(age, stopAge) - BEAM_CHARGE) / 0.1, 0, 1) * math.clamp(1 - (age - stopAge) / 0.25, 0, 1);
+				let recoil = 0;
+				for (let i = 0; i < BEAM_HITS; i++) {
+					const since = math.min(age, stopAge) - beamTickAt(i);
+					if (since >= 0 && since < 0.12) recoil = (i === BEAM_HITS - 1 ? 1.6 : 1) * (1 - since / 0.12);
+				}
+				return { hold, shake: math.rad(1.3) * math.sin(age * math.pi * 2 * 14) * hold, recoil: recoil * hold };
+			});
+			// An interrupt lets the stroke play out from where it is, so no joint snaps.
+			return () => {
+				if (held3 !== mine) return;
+				held3 = undefined;
+				letGo = os.clock() - mine.began;
+			};
+		},
+		destroy: () => {
+			step.Disconnect();
+			pose.destroy();
+		},
+	};
+}
+
+/** Seconds the arc of a cut takes to vanish once the cut is over. */
+const ARC_FADE = 0.1;
+/** An arc still showing when the following arc starts to draw is gone this fast: nothing is left at the old place. */
+const ARC_DROP = 0.03;
+/** Curved beams an arc is drawn with: one cannot follow the blade's path. */
+const ARC_PARTS = 10;
+/** Passes that round off the sampled path before it is drawn. */
+const ARC_SMOOTH = 12;
+const ARC_MAX = math.rad(120);
+/** Tip speed (studs per second) that counts as cutting: slower is the wind-up, the hang at the top or the settle. */
+const ARC_SPEED = 70;
+const ARC_BODY = Color3.fromRGB(255, 85, 20);
+const ARC_RIM = Color3.fromRGB(255, 244, 207);
+
+interface Arc {
+	ends: Attachment[];
+	body: Beam[];
+	rim: Beam[];
+	/** Seconds left until a replaced arc is gone (huge while it is the current one). */
+	drop: number;
+	/** Seconds since its cut started (huge when idle), when the blade starts and stops cutting. */
+	age: number;
+	from: number;
+	to: number;
+	/** Contact of the cut: a turn of the tip before it is the end of the wind-up, a turn after it the rebound. */
+	hit: number;
+	/** The slam: wider, longer and slower to fade. */
+	heavy: boolean;
+	/** Tip on the frame before and its last step, as seen (not filled in). */
+	seen?: Vector3;
+	move?: Vector3;
+	/** Tip places of this cut, from the chest, in the root's space. */
+	path: Vector3[];
+}
+
+/**
+ * The orange arc behind the blade in the ultimate: the tip's path, filled in by angle (not by frame) and drawn as a chain of curved
+ * beams, so it stays round at any frame rate. Pointed, faded tail, pale only at the leading end; as it fades the tail runs up to
+ * the blade. Two slots: the arc of the cut before stays until the new one starts.
+ */
+function createCutArc(model: Model, root: BasePart, blade: BasePart, clock?: { time: number; speed: number }) {
+	const torso = model.FindFirstChild("UpperTorso");
+	const beam = (a0: Attachment, a1: Attachment, color: Color3, z: number) => {
+		const b = new Instance("Beam");
+		b.Attachment0 = a0;
+		b.Attachment1 = a1;
+		b.Color = new ColorSequence(color);
+		b.FaceCamera = true;
+		b.Segments = 8;
+		b.LightEmission = 1;
+		b.LightInfluence = 0;
+		b.Brightness = 2;
+		b.ZOffset = z;
+		b.Enabled = false;
+		b.Parent = a0;
+		return b;
+	};
+	const arcs: Arc[] = [0, 1].map(() => {
+		const ends: Attachment[] = [];
+		for (let i = 0; i <= ARC_PARTS; i++) {
+			const a = new Instance("Attachment");
+			a.Name = "CutArc";
+			a.Parent = root;
+			ends.push(a);
+		}
+		const chain = (color: Color3, z: number) => {
+			const parts: Beam[] = [];
+			for (let i = 0; i < ARC_PARTS; i++) parts.push(beam(ends[i], ends[i + 1], color, z));
+			return parts;
+		};
+		return { ends, body: chain(ARC_BODY, 0), rim: chain(ARC_RIM, 0.05), age: math.huge, drop: math.huge, from: 0, to: 0, hit: 0, heavy: false, path: [] };
+	});
+	let current = 0;
+	let conn: RBXScriptConnection | undefined;
+	let last = 0;
+
+	const angle = (a: Vector3, b: Vector3) => math.acos(math.clamp(a.Unit.Dot(b.Unit), -1, 1));
+	const chest = () => (torso?.IsA("BasePart") ? root.CFrame.PointToObjectSpace(torso.Position) : Vector3.zero);
+
+	function sample(arc: Arc, elapsed: number): void {
+		const endAt = blade.GetAttribute("BladeEnd");
+		const tipAt = (typeIs(endAt, "Vector3") ? endAt : new Vector3(0, 0.5, 0)).mul(blade.Size).mul(0.93);
+		const tip = root.CFrame.PointToObjectSpace(blade.CFrame.PointToWorldSpace(tipAt)).sub(chest());
+		const before = arc.seen;
+		const lastMove = arc.move;
+		arc.seen = tip;
+		if (before === undefined) {
+			arc.path = [tip];
+			return;
+		}
+		const move = tip.sub(before);
+		if (move.Magnitude < 0.05) return;
+		arc.move = move;
+		const slow = move.Magnitude / math.max(elapsed, 1 / 240) < ARC_SPEED;
+		const back = lastMove !== undefined && move.Unit.Dot(lastMove.Unit) < -0.5;
+		if (arc.age < arc.hit) {
+			// Still winding up: any slow moment (the hang at the top) or an early turn restarts the path there. A late turn is not one:
+			// at 30 fps the strike itself bends that sharply from one frame to the next.
+			if (slow) {
+				arc.path = [tip];
+				return;
+			}
+			if (back && arc.age < arc.hit - 0.02) arc.path = [before];
+		} else if (slow) {
+			// The settle after the cut is left out; it is slow, unlike a long strike step that only looks like a turn.
+			return;
+		}
+		const from = arc.path[arc.path.size() - 1];
+		const turned = angle(from, tip);
+		const steps = math.max(1, math.ceil(turned / math.rad(7)));
+		const axis = from.Unit.Cross(tip.Unit);
+		for (let i = 1; i <= steps; i++) {
+			const t = i / steps;
+			const way = axis.Magnitude > 1e-3 ? CFrame.fromAxisAngle(axis.Unit, turned * t).VectorToWorldSpace(from.Unit) : from.Unit.Lerp(tip.Unit, t).Unit;
+			arc.path.push(way.mul(from.Magnitude + (tip.Magnitude - from.Magnitude) * t));
+		}
+		while (arc.path.size() > 3 && angle(arc.path[0], tip) > (arc.heavy ? math.rad(165) : ARC_MAX)) arc.path.shift();
+	}
+
+	/** The part of the path from `tail` (0..1 of its length) to the blade, tapering to a point at its end. */
+	function draw(arc: Arc, alpha: number, tail: number): void {
+		const n = arc.path.size();
+		const show = n >= 3 && alpha > 0.02 && tail < 0.98;
+		for (let i = 0; i < ARC_PARTS; i++) {
+			arc.body[i].Enabled = show;
+			arc.rim[i].Enabled = show;
+		}
+		if (!show) return;
+		// The samples turn a corner at every frame: rounded off (the ends stay), or the beams show the corners.
+		let path = arc.path;
+		for (let pass = 0; pass < ARC_SMOOTH; pass++) {
+			path = path.map((p, i) => (i > 0 && i < n - 1 ? p.mul(0.5).add(path[i - 1].add(path[i + 1]).mul(0.25)) : p));
+		}
+		const chord = [0];
+		for (let i = 1; i < n; i++) chord.push(chord[i - 1] + path[i].sub(path[i - 1]).Magnitude);
+		const total = chord[n - 1];
+		const point = (at: number): Vector3 => {
+			const d = math.clamp(at, 0, total);
+			let i = 1;
+			while (i < n - 1 && chord[i] < d) i++;
+			return path[i - 1].Lerp(path[i], math.clamp((d - chord[i - 1]) / math.max(chord[i] - chord[i - 1], 1e-4), 0, 1));
+		};
+		const length = total * (1 - tail);
+		const reach = total * 0.04;
+		const way = (at: number) => {
+			const d = point(at + reach).sub(point(at - reach));
+			return d.Magnitude > 1e-3 ? d.Unit : Vector3.xAxis;
+		};
+		const pivot = chest();
+		const handle = length / ARC_PARTS / 3;
+		for (let i = 0; i <= ARC_PARTS; i++) {
+			const at = total * tail + (length * i) / ARC_PARTS;
+			// A beam leaves each attachment along its +X (the far one along its -X).
+			const x = way(at);
+			const side = math.abs(x.Y) < 0.95 ? x.Cross(Vector3.yAxis).Unit : Vector3.zAxis;
+			arc.ends[i].CFrame = CFrame.fromMatrix(point(at).add(pivot), x, side.Cross(x));
+		}
+		// Along the arc: 0 at the tail's point, 1 at the blade.
+		const wide = (u: number) => math.pow(u, 1.2) * (1 - 0.6 * math.max(0, (u - 0.88) / 0.12));
+		const body = (u: number) => (u < 0.5 ? 0.9 * u : 0.45 + 0.7 * (u - 0.5)) * alpha;
+		const rim = (u: number) => math.max(0, (u - 0.6) / 0.4) * 0.9 * alpha;
+		const fade = (seen: (u: number) => number, u0: number, u1: number) =>
+			new NumberSequence([
+				new NumberSequenceKeypoint(0, 1 - seen(u0)),
+				new NumberSequenceKeypoint(0.5, 1 - seen((u0 + u1) / 2)),
+				new NumberSequenceKeypoint(1, 1 - seen(u1)),
+			]);
+		const size = arc.heavy ? 1.7 : 1;
+		for (let i = 0; i < ARC_PARTS; i++) {
+			const u0 = i / ARC_PARTS;
+			const u1 = (i + 1) / ARC_PARTS;
+			for (const [b, most, seen] of [
+				[arc.body[i], 0.6, body],
+				[arc.rim[i], 0.16, rim],
+			] as [Beam, number, (u: number) => number][]) {
+				b.CurveSize0 = handle;
+				b.CurveSize1 = handle;
+				b.Width0 = size * most * wide(u0);
+				b.Width1 = size * most * wide(u1);
+				b.Transparency = fade(seen, u0, u1);
+			}
+		}
+	}
+
+	function step(dt: number): void {
+		const elapsed = clock !== undefined ? clock.time - last : dt * getTimeScale();
+		if (clock !== undefined) last = clock.time;
+		let busy = false;
+		for (const arc of arcs) {
+			if (arc.age === math.huge) continue;
+			arc.age += elapsed;
+			if (arc.drop !== math.huge) arc.drop -= elapsed;
+			// The arc of the cut before goes only when this one really starts, not when it is asked for.
+			const other = arcs[1 - current];
+			if (arc === arcs[current] && arc.age >= arc.from && other.age !== math.huge && other.drop === math.huge) other.drop = ARC_DROP;
+			const fadeTime = arc.heavy ? ARC_FADE * 2 : ARC_FADE;
+			if (arc.age >= arc.to + fadeTime || arc.drop <= 0 || !blade.IsDescendantOf(game)) {
+				arc.age = math.huge;
+				draw(arc, 0, 0);
+				continue;
+			}
+			busy = true;
+			if (arc.drop === math.huge && arc.age >= arc.from && arc.age <= arc.to) sample(arc, elapsed);
+			const gone = math.max(math.clamp((arc.age - arc.to) / fadeTime, 0, 1), arc.drop === math.huge ? 0 : 1 - arc.drop / ARC_DROP);
+			draw(arc, 1 - gone, gone);
+		}
+		if (!busy) {
+			conn?.Disconnect();
+			conn = undefined;
+		}
+	}
+
+	return {
+		play(from: number, hit: number, to: number, heavy: boolean): void {
+			current = 1 - current;
+			const arc = arcs[current];
+			arc.age = 0;
+			arc.drop = math.huge;
+			arc.from = from;
+			arc.to = to;
+			arc.hit = hit;
+			arc.heavy = heavy;
+			arc.seen = undefined;
+			arc.move = undefined;
+			arc.path = [];
+			draw(arc, 0, 0);
+			if (clock !== undefined) last = clock.time;
+			if (conn === undefined) conn = run.RenderStepped.Connect(step);
+		},
+		destroy(): void {
+			conn?.Disconnect();
+			conn = undefined;
+			for (const arc of arcs) {
+				for (const at of arc.ends) at.Destroy();
+			}
+		},
+	};
+}
+
+/** Solves the cuts one per frame or so, so that no attack pays for it. */
+function prepareAll(held: Instance, count: number, solve: (index: number) => void, busy?: () => boolean): void {
+	const attempt = (i: number): void => {
+		if (!held.IsDescendantOf(game)) return;
+		if (busy?.()) task.delay(0.5, () => attempt(i));
+		else solve(i);
+	};
+	for (let i = 0; i < count; i++) task.delay(0.05 * i, () => attempt(i));
 }

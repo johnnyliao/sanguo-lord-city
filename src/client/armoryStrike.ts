@@ -194,10 +194,12 @@ export function createArmoryStrike(root: BasePart, item: Arm, clock?: PreviewAtt
 		host.Parent = undefined;
 	}
 	return {
-		play() {
+		/** `roll` turns the sword wave into the plane of the cut, `lead` (s) holds it back until the blade is on its way. */
+		play(roll = 0, lead = 0) {
 			cancel();
 			let anchor = root;
-			if (!sword) {
+			if (sword) host.CFrame = CFrame.Angles(0, 0, roll);
+			else {
 				const weapon = root.Parent?.FindFirstChild("Weapon");
 				const shaft = weapon?.FindFirstChild("Shaft");
 				const blade = weapon?.FindFirstChild("Blade");
@@ -214,11 +216,11 @@ export function createArmoryStrike(root: BasePart, item: Arm, clock?: PreviewAtt
 			host.Parent = anchor;
 			conn = run.RenderStepped.Connect((dt) => {
 				age = clock ? clock.time - begin : age + dt * getTimeScale();
-				if (!root.Parent || !anchor.Parent || age >= (sword ? 0.34 : 0.265)) {
+				if (!root.Parent || !anchor.Parent || age - lead >= (sword ? 0.34 : 0.265)) {
 					cancel();
 					return;
 				}
-				for (const step of steps) step(age);
+				for (const step of steps) step(age - lead);
 			});
 		},
 		cancel() { cancel(); },

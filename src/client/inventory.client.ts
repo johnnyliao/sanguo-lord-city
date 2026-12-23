@@ -2,6 +2,7 @@ import { play as cue } from "./sfx";
 import { QUICK_WIDTH, placeQuickSlots } from "./mobileControls";
 import { updateGuideTips } from "./guideTips";
 import { hudIcon, outlined, setIcon, toy, TOY, WHITE } from "./hudArt";
+import { giftArt, packOffered } from "./giftArt";
 import { menuEntry, updateRosterDot } from "./hudMenu";
 import { notify } from "./notice";
 import { itemIcon } from "./inventoryIcons";
@@ -118,6 +119,7 @@ let ready: Partial<Record<ItemId, number>> = {};
 let shop: Vector3 | undefined;
 let inventory: ArmorySave = { owned: [] };
 let loaded = false;
+let offered = false;
 const capacity = 30;
 const grid = box(new Instance("ScrollingFrame"), panel, "Items", 14, 62, 0, 0, "0C1422");
 grid.ScrollingDirection = Enum.ScrollingDirection.Y;
@@ -144,6 +146,14 @@ detail.TextXAlignment = description.TextXAlignment = Enum.TextXAlignment.Left;
 description.TextWrapped = description.TextScaled = true;
 new Instance("UITextSizeConstraint", description).MaxTextSize = 16;
 const action = button(footer, "Action", "", 0, 10, 108, 48, "A93141");
+// Shop only: the starter pack row between the items and the footer.
+const packRow = button(panel, "Pack", "", 14, 0, 0, 0, "5A3B1E", gold);
+packRow.Visible = false;
+giftArt(packRow, UDim2.fromOffset(36, 36), UDim2.fromOffset(30, 4));
+const packWord = label(packRow, "新手主公包　一次買齊", 66, 0, 0, 44, 17, "FFF2D3");
+packWord.TextXAlignment = Enum.TextXAlignment.Left;
+const packSee = label(packRow, "查看", 0, 0, 60, 44, 17, gold);
+packSee.Position = new UDim2(1, -70, 0, 0);
 const cells = new Array<TextButton>();
 const edges = new Array<UIStroke>();
 const contents = new Array<Frame>();
@@ -266,9 +276,15 @@ function fit() {
 	const columns = shop ? ITEM_IDS.size() : math.clamp(math.floor((usable + gap) / (size.Y < 430 ? 89 : 111)), 4, 6);
 	const side = math.floor((usable + gap) / columns) - gap;
 	const room = math.floor((size.Y - 22) / scale.Scale);
-	const h = shop ? math.min(152 + side + 2 * gap, room) : math.min(654, room);
+	const packed = shop !== undefined && offered;
+	const packSpace = packed ? 52 : 0;
+	const h = shop ? math.min(152 + side + 2 * gap + packSpace, room) : math.min(654, room);
 	const rowSide = w < 500 || size.Y < 430 ? 46 : 56;
 	const rowSpace = shop ? 0 : rowSide + 10;
+	packRow.Visible = packed;
+	packRow.Position = UDim2.fromOffset(14, h - 132);
+	packRow.Size = UDim2.fromOffset(w - 28, 44);
+	packWord.Size = UDim2.fromOffset(w - 166, 44);
 	const rowWidth = 5 * rowSide + 4 * 6;
 	row.Size = UDim2.fromOffset(w - 28, rowSide + 2);
 	row.Position = UDim2.fromOffset(14, h - 90 - rowSide);
@@ -287,10 +303,12 @@ function fit() {
 	action.Position = UDim2.fromOffset(w - 146, 10);
 	detail.Size = UDim2.fromOffset(w - 166, 26);
 	description.Size = UDim2.fromOffset(w - 166, 32);
-	grid.Size = UDim2.fromOffset(w - 28, h - 152 - rowSpace);
-	grid.CanvasSize = UDim2.fromOffset(0, (shop ? 1 : math.ceil(capacity / columns)) * (side + gap) + gap);
+	grid.Size = UDim2.fromOffset(w - 28, h - 152 - rowSpace - packSpace);
+	grid.CanvasSize = UDim2.fromOffset(0, shop ? 0 : math.ceil(capacity / columns) * (side + gap) + gap);
+	// Low screens: the shop row gets flatter cells, so names and prices are never cut.
+	const tall = shop ? math.min(side, h - 152 - packSpace - 2 * gap) : side;
 	cells.forEach((cell, i) => {
-		cell.Size = UDim2.fromOffset(side, side);
+		cell.Size = UDim2.fromOffset(side, tall);
 		cell.Position = UDim2.fromOffset(gap + i % columns * (side + gap), gap + math.floor(i / columns) * (side + gap));
 	});
 }
@@ -372,7 +390,7 @@ rowSlots.forEach((slot, i) => slot.button.Activated.Connect(() => {
 function blocked() {
 	return !loaded || player.GetAttribute("InTutorial") === true || player.GetAttribute("RosterOpen") === true ||
 		player.GetAttribute("ArmoryOpen") === true || player.GetAttribute("FieldInputLocked") === true ||
-		game.Workspace.GetAttribute("LookPreviewActive") === true;
+		player.GetAttribute("StarterPackOpen") === true || game.Workspace.GetAttribute("LookPreviewActive") === true;
 }
 /** Hidden behind the open bag, and while the recruit card shows its buttons in the same place. */
 function syncBar() {
@@ -401,13 +419,17 @@ function sync() {
 show(false);
 sync();
 player.GetAttributeChangedSignal("RecruitCardOpen").Connect(syncBar);
-for (const key of ["InTutorial", "RosterOpen", "ArmoryOpen", "FieldInputLocked"]) player.GetAttributeChangedSignal(key).Connect(sync);
+for (const key of ["InTutorial", "RosterOpen", "ArmoryOpen", "FieldInputLocked", "StarterPackOpen"]) player.GetAttributeChangedSignal(key).Connect(sync);
 game.Workspace.GetAttributeChangedSignal("LookPreviewActive").Connect(sync);
 gui.GetPropertyChangedSignal("AbsoluteSize").Connect(fit);
 player.CharacterRemoving.Connect(() => show(false));
 bag.Activated.Connect(toggle);
 close.Activated.Connect(() => show(false));
 shade.Activated.Connect(() => show(false));
+packRow.Activated.Connect(() => {
+	show(false);
+	player.SetAttribute("StarterPackOpen", true);
+});
 function useSlot(i: number) {
 	const id = slots[i].id;
 	if (itemId(id)) remote.FireServer("use", id);
@@ -442,6 +464,7 @@ function apply(p: Profile) {
 	updateGuideTips(p);
 	updateRosterDot(p);
 	loaded = p.lordClass !== undefined;
+	offered = packOffered(p);
 	inventory = p.armory;
 	wallet.Text = "金幣　" + p.coins;
 	drawQuick();

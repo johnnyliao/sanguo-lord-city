@@ -1,16 +1,22 @@
 import { sweep } from "shared/strikeTrail";
-import { combatClock } from "./fieldImpact";
-import { ultimateFx } from "./fieldUltimate";
-import { LORD_FAN_SPAWN_TICK } from "shared/combat/constants";
-import { STUDS_PER_PX, TICK_RATE, type LordWeapon, type SimEventLite, type SnapZone } from "shared/net";
-import { ATTACKS, FAN_OFFSET } from "shared/fieldCombat";
+import { combatClock, holdFlow } from "./fieldImpact";
+import { startStorm, stormPreload } from "./thousandSlashesFx";
+import { BEAM_TEXTURES, beamPreload, startBeam } from "./chargedBeamFx";
+import { BEAM_LOCK } from "shared/chargedBeam";
+import { STORM_STROKES } from "./stormStrokes";
+import { STORM_CUTS, STORM_TIME } from "shared/thousandSlashes";
+import { castLances } from "./fieldUltimate";
+import { lancePreload } from "./thunderLancesFx";
+import { STUDS_PER_PX, type LordWeapon, type SimEventLite, type SnapZone } from "shared/net";
+import { ATTACKS, FAN_CONTACT, FAN_OFFSET, SPEAR_CONTACT, flatDir } from "shared/fieldCombat";
+import { SPEAR_STROKES } from "shared/spearCombo";
 import type { FieldFxKind } from "shared/fieldNet";
 import * as fx from "./fx";
 import { armById } from "shared/armory";
 import { createFanProjectile } from "./fanProjectile";
-import { armSwing } from "./armoryFx";
+import { armSwing, barrageSoundPreload, beamSoundPreload, lanceSoundPreload, spearLead, playUltimateScore } from "./armoryFx";
 import { createLordAttackFx } from "./lordAttackFx";
-import { createLordBodyPose } from "./lordBodyPose";
+import { advanceCombo, resetSpearCombo, SWORD_WAVE_ROLL } from "./comboStrokes";
 import { LordFx } from "./lordFx";
 import { createWeaponSwing, equipFieldWeapon } from "./fieldWeapon";
 import type { MatchCtx } from "./fxUtil";
@@ -37,7 +43,7 @@ function rootOf(model: Model | undefined): BasePart | undefined {
 
 export interface FieldFx {
 	/** Plays a swing / ultimate of `userId`'s character (origin and aim come from the server for other players). */
-	play(userId: number, kind: FieldFxKind, weapon: LordWeapon, origin: Vector3, aim: Vector3): void;
+	play(userId: number, kind: FieldFxKind, weapon: LordWeapon, origin: Vector3, aim: Vector3, stroke?: number): void;
 }
 
 let shared: FieldFx | undefined;
@@ -101,6 +107,10 @@ export function createFieldFx(): FieldFx {
 		count: () => ids.size(),
 	};
 	const lordFx = new LordFx(ctx);
+	// Whatever weapon is in the hand: the textures of 一瞬千斬 take seconds to load.
+	stormPreload(BEAM_TEXTURES);
+	lancePreload(); lanceSoundPreload();
+	beamPreload(); beamSoundPreload();
 	const fliers: Flier[] = [];
 	RunService.RenderStepped.Connect((dt) => {
 		for (let i = fliers.size() - 1; i >= 0; i--) {
@@ -130,7 +140,8 @@ export function createFieldFx(): FieldFx {
 	};
 
 	// Basic attack effects, one per character model and weapon.
-	const attackFx = new Map<Model, { kind: LordWeapon; held: Instance | undefined; play: () => void }>();
+	const attackFx = new Map<Model, { kind: LordWeapon; held: Instance | undefined; play: (cut: number, lance?: boolean) => void; barrage?: (index: number) => void; channel?: () => () => void }>();
+	let preloaded = false;
 	const attackOf = (model: Model, weapon: LordWeapon) => {
 		const old = attackFx.get(model);
 		if (old && old.kind === weapon && old.held && old.held === model.FindFirstChild("Weapon")) return old;
@@ -140,44 +151,159 @@ export function createFieldFx(): FieldFx {
 		}
 		const clock = model === Players.LocalPlayer.Character ? combatClock : undefined;
 		const strokes = createLordAttackFx(model, weapon, clock);
-		const body = createLordBodyPose(model);
 		const held = model.FindFirstChild("Weapon");
 		const swing = createWeaponSwing(model, weapon, clock);
+		if (weapon === "sword" && !preloaded) {
+			preloaded = true;
+			barrageSoundPreload();
+		}
 		const entry = {
-			kind: weapon, held,
-			play: () => {
-				strokes.play();
-				swing.play();
-				if (weapon !== "sword" && body.canPlay(weapon)) {
-					const t0 = clock?.time ?? os.clock();
-					pcall(() => body.play(weapon, () => (clock?.time ?? os.clock()) - t0));
-				}
+			kind: weapon, held, barrage: swing.barrage, channel: swing.channel,
+			play: (cut: number, lance?: boolean) => {
+				// The wave leaves the blade in the plane of the cut, when the blade is half way.
+				if (weapon === "sword") strokes.play(SWORD_WAVE_ROLL[cut - 1], 0.06);
+				else if (weapon === "spear") {
+					// The strokes are all sweeps and draw the blade's own trail; the forward lance belongs to the ultimate.
+					if (lance) strokes.play(0, 0.15 - SPEAR_CONTACT);
+					else strokes.cancel();
+				} else strokes.play();
+				swing.play(cut);
 			},
 		};
 		attackFx.set(model, entry);
 		(held ?? model).Destroying.Once(() => {
 			strokes.destroy();
-			body.destroy();
+			swing.destroy();
 			if (attackFx.get(model) === entry) attackFx.delete(model);
 		});
 		return entry;
 	};
 
+	// The own sword is made ready when it is put in his hand (pools, samples, the arm solves spread over the next frames),
+	// so that the first cast does not stall.
+	let warmed: Instance | undefined;
+	RunService.Heartbeat.Connect(() => {
+		const model = Players.LocalPlayer.Character;
+		const held = model?.FindFirstChild("Weapon");
+		if (model === undefined || held === undefined || held === warmed || !model.FindFirstChild("HumanoidRootPart")) return;
+		if (armById(model.GetAttribute("FieldWeapon"))?.kind !== "sword") return;
+		warmed = held;
+		attackOf(model, "sword");
+	});
+
+	// 一瞬千斬: one driver per model times the strokes of the hand and the arcs of the storm around him.
+	const storms = new Map<Model, () => void>();
+	const startSwordStorm = (model: Model, root: BasePart, held: Instance | undefined, aim: Vector3, cutAt: ((index: number) => void) | undefined): void => {
+		storms.get(model)?.();
+		const player = Players.GetPlayerFromCharacter(model);
+		const own = model === Players.LocalPlayer.Character;
+		// No ribbon Trail during the storm: each cut draws its own arc.
+		const tip = held?.FindFirstChild("StrikeTrail", true);
+		if (tip?.IsA("Trail")) tip.Enabled = false;
+		const storm = startStorm(root, own);
+		const silence = own ? playUltimateScore("sword") : undefined;
+		const began = os.clock();
+		let stroke = 0;
+		let cut = 0;
+		let conn: RBXScriptConnection | undefined = undefined;
+		const stop = () => {
+			conn?.Disconnect();
+			if (storms.get(model) === interrupt) storms.delete(model);
+		};
+		const interrupt = () => {
+			stop();
+			storm.stop();
+			silence?.();
+		};
+		conn = RunService.RenderStepped.Connect((dt) => {
+			const hum = model.FindFirstChildOfClass("Humanoid");
+			if (!model.IsDescendantOf(game) || root.Parent !== model || !hum || hum.Health <= 0
+				|| model.FindFirstChild("Weapon") !== held || player?.GetAttribute("Capturing") || player?.GetAttribute("FieldStunned")) {
+				interrupt();
+				return;
+			}
+			const age = os.clock() - began;
+			// A stroke begins half a frame late on average and is drawn a frame behind. The starts are tuned at 60 fps: make up
+			// for the difference at other frame rates, so that the blade still lands with the hit.
+			const ahead = 1.5 * (math.min(dt, 1 / 20) - 1 / 60);
+			while (stroke < STORM_STROKES.size() && age + ahead >= STORM_STROKES[stroke].start) {
+				cutAt?.(stroke);
+				stroke++;
+			}
+			while (cut < STORM_CUTS.size() && age >= STORM_CUTS[cut].at) {
+				storm.cut(cut, flatDir(root.CFrame.LookVector) ?? aim);
+				cut++;
+			}
+			if (age >= STORM_TIME) stop();
+		});
+		storms.set(model, interrupt);
+	};
+
+	// 蓄力光炮: one driver per model holds the thrust of the fan and ends the beam on the same interrupts as the server.
+	const beams = new Map<Model, () => void>();
+	const startFanBeam = (model: Model, root: BasePart, held: Instance | undefined, channel: (() => () => void) | undefined): void => {
+		beams.get(model)?.();
+		const player = Players.GetPlayerFromCharacter(model);
+		const own = model === Players.LocalPlayer.Character;
+		const release = channel?.();
+		const beam = startBeam(model, root, own);
+		const began = os.clock();
+		let conn: RBXScriptConnection | undefined = undefined;
+		const stop = () => {
+			conn?.Disconnect();
+			if (beams.get(model) === interrupt) beams.delete(model);
+		};
+		const interrupt = () => {
+			stop();
+			beam.stop();
+			release?.();
+		};
+		conn = RunService.RenderStepped.Connect(() => {
+			const hum = model.FindFirstChildOfClass("Humanoid");
+			if (!model.IsDescendantOf(game) || root.Parent !== model || !hum || hum.Health <= 0
+				|| model.FindFirstChild("Weapon") !== held || player?.GetAttribute("Capturing") || player?.GetAttribute("FieldStunned")) {
+				interrupt();
+				return;
+			}
+			if (os.clock() - began >= BEAM_LOCK) stop();
+		});
+		beams.set(model, interrupt);
+	};
+
 	return {
-		play(userId, kind, weapon, origin, aim) {
+		play(userId, kind, weapon, origin, aim, stroke) {
 			const idx = idxOf(userId);
 			const model = modelOf(idx);
 			if (model === undefined) return;
 			const attack = attackOf(model, weapon);
 			const tip = model.FindFirstChild("Weapon")?.FindFirstChild("StrikeTrail", true);
-			if (tip?.IsA("Trail")) sweep(tip, kind === "ultimate" ? 0.58 : 0.32);
-			armSwing(model, kind === "ultimate");
+			// The basic attack's trail is gated by the spear motion itself.
+			if (tip?.IsA("Trail") && kind === "ultimate" && weapon === "spear") sweep(tip, 0.58);
+			const cut = kind === "attack" ? advanceCombo(model, weapon, stroke) : 1;
+			// A spear stroke is heard as the blade arrives, not at the request.
+			if (kind === "attack" && weapon === "spear") {
+				task.delay(math.max(0, SPEAR_STROKES[(stroke ?? 1) - 1].contacts[0] - spearLead(cut)), () => armSwing(model, false, cut));
+			} else armSwing(model, kind === "ultimate", cut);
+			if (kind === "ultimate" && weapon === "sword") {
+				const root = rootOf(model);
+				if (root === undefined) return;
+				if (idx === 0) holdFlow(STORM_TIME);
+				startSwordStorm(model, root, attack.held, aim, attack.barrage);
+				return;
+			}
+			if (kind === "ultimate" && weapon === "fan") {
+				const root = rootOf(model);
+				if (root === undefined) return;
+				if (idx === 0) holdFlow(BEAM_LOCK);
+				startFanBeam(model, root, attack.held, attack.channel);
+				return;
+			}
 			if (kind === "attack") {
-				attack.play();
+				attack.play(cut);
 				if (weapon === "fan") {
 					const def = ATTACKS.fan;
 					const arm = armById(model.GetAttribute("FieldWeapon"));
-					task.delay(LORD_FAN_SPAWN_TICK / TICK_RATE, () => {
+					task.delay(FAN_CONTACT, () => {
 						if (arm?.kind === "fan") {
 							createFanProjectile(arm.tier, origin.add(aim.mul(FAN_OFFSET)), aim, def.speed, def.range);
 							return;
@@ -188,8 +314,9 @@ export function createFieldFx(): FieldFx {
 				}
 				return;
 			}
-			ultimateFx(weapon, origin, aim, idx === 0);
-			attack.play();
+			castLances(model, attack.held, origin, aim, idx === 0);
+			resetSpearCombo(model);
+			attack.play(1, weapon === "spear");
 		},
 	};
 }

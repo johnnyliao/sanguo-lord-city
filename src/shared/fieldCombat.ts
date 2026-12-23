@@ -1,7 +1,10 @@
 // Field combat tuning and pure hit rules (studs, seconds). No Instances here: positions and look vectors in, hit target ids out.
 // The server calls these with server-side positions; the client only uses the numbers for its cooldown ring.
-import { TICK_RATE, type LordWeapon } from "shared/net";
-import { LORD_FAN_SPAWN_TICK } from "shared/combat/constants";
+import type { LordWeapon } from "shared/net";
+import { SPEAR_CHAIN_GRACE, SPEAR_STROKES, spearStep, type SpearStroke } from "shared/spearCombo";
+import { STORM_FIRST, STORM_HITS, STORM_KNOCKBACK, STORM_RADIUS, STORM_TIME, stormTickAt } from "shared/thousandSlashes";
+import { LANCE_FINISH_PUSH, LANCE_HITS, LANCE_RADIUS, LANCE_SUSTAIN_END, LANCE_TICK, lanceDamage, lanceTickAt } from "shared/thunderLances";
+import { BEAM_CHARGE, BEAM_EVERY, BEAM_HITS, BEAM_LENGTH, BEAM_LOCK, BEAM_PUSH, BEAM_START, BEAM_WIDTH, beamDamage, beamTickAt } from "shared/chargedBeam";
 
 export type AttackShape = "arc" | "thrust" | "projectile";
 /** NPC strikes and separation must agree at camp and platform edges. */
@@ -13,8 +16,10 @@ export function meleeGap(kind: unknown) {
 }
 
 export const FAN_OFFSET = 1.5;
-export const FAN_RELEASE_RADIUS = 16;
 export const SPEAR_CONTACT = 0.145;
+/** Seconds from the request to the sword contact and to the fan release. The poses land on the same moment (client comboStrokes.ts). */
+export const SWORD_CONTACT = 0.12;
+export const FAN_CONTACT = 0.117;
 
 /** Keep a committed thrust inside a 60-degree turn, even if the target crosses behind us. */
 export function spearFacing(aim: Vector3, offset: Vector3): Vector3 {
@@ -37,7 +42,7 @@ export interface AttackDef {
 }
 
 export interface UltimateDef {
-	/** "radius": circle around the lord. "line": box in front of the lord. */
+	/** "radius": circle around the lord (spear: around the centre of the array, LANCE_AHEAD in front of him). "line": box in front of the lord. */
 	shape: "radius" | "line";
 	radius: number;
 	length: number;
@@ -50,14 +55,14 @@ export interface UltimateDef {
 /** All three weapons land about 34 damage per second with their basic attack; only the feel differs. */
 export const ATTACKS: Record<LordWeapon, AttackDef> = {
 	sword: { shape: "arc", range: 7, arcDeg: 100, speed: 0, width: 0, cooldown: 0.35, damage: 12, knockback: 20 },
-	spear: { shape: "thrust", range: 11, arcDeg: 0, speed: 0, width: 5, cooldown: 0.5, damage: 17, knockback: 45 },
+	spear: { shape: "thrust", range: 11.5, arcDeg: 0, speed: 0, width: 5, cooldown: 0.5, damage: 17, knockback: 45 },
 	fan: { shape: "projectile", range: 40, arcDeg: 0, speed: 80, width: 4.5, cooldown: 0.6, damage: 20, knockback: 15 },
 };
 
 export const ULTIMATES: Record<LordWeapon, UltimateDef> = {
-	sword: { shape: "radius", radius: 12, length: 0, width: 0, cooldown: 12, damage: 45, knockback: 60 },
-	spear: { shape: "line", radius: 0, length: 25, width: 6, cooldown: 12, damage: 45, knockback: 60 },
-	fan: { shape: "radius", radius: 12, length: 0, width: 0, cooldown: 12, damage: 45, knockback: 60 },
+	sword: { shape: "radius", radius: STORM_RADIUS, length: 0, width: 0, cooldown: 12, damage: 45, knockback: STORM_KNOCKBACK },
+	spear: { shape: "radius", radius: LANCE_RADIUS, length: 0, width: 0, cooldown: 12, damage: 45, knockback: LANCE_FINISH_PUSH },
+	fan: { shape: "line", radius: 0, length: BEAM_START + BEAM_LENGTH, width: BEAM_WIDTH, cooldown: 12, damage: 45, knockback: BEAM_PUSH },
 };
 
 /** Server accepts a request this much earlier than the cooldown says (network jitter). */
@@ -140,31 +145,34 @@ export function attackHits(weapon: LordWeapon, origin: Vector3, look: Vector3, t
 	return out;
 }
 
+/** Ids hit by one sample of a stroke of the field spear combo. A thrust only reaches ahead; a sweep covers its arc. */
+export function spearHits(stroke: SpearStroke, origin: Vector3, look: Vector3, targets: Target[]): number[] {
+	const out: number[] = [];
+	for (const t of targets) {
+		const connected = stroke.shape === "thrust"
+			? flatDelta(origin, t.pos).Dot(look) >= 0 && inLine(origin, look, t, stroke.range, stroke.width)
+			: inArc(origin, look, t, stroke.range, stroke.arcDeg);
+		if (connected) out.push(t.id);
+	}
+	return out;
+}
+
 /** Ids hit by the ultimate of a weapon. */
-export function ultimateHits(weapon: LordWeapon, origin: Vector3, look: Vector3, targets: Target[], opening = false): number[] {
+export function ultimateHits(weapon: LordWeapon, origin: Vector3, look: Vector3, targets: Target[]): number[] {
 	const def = ULTIMATES[weapon];
 	const out: number[] = [];
 	for (const t of targets) {
-		const hit = def.shape === "radius" ? inRadius(origin, t, weapon === "fan" && !opening ? FAN_RELEASE_RADIUS : def.radius) : inLine(origin, look, t, def.length, def.width);
+		const hit = def.shape === "radius" ? inRadius(origin, t, def.radius) : inLine(origin, look, t, def.length, def.width);
 		if (hit) out.push(t.id);
 	}
 	return out;
 }
 
-/** Ultimate hit timing: shared by the live wavefront and client visuals. */
-export const ULT_OPENING = 0.18;
-export const ULT_SWORD_DELAY = 0.48;
-export const ULT_SPEAR_WINDUP = 0.32;
-export const ULT_SPEAR_SPEED = 85;
-export const ULT_FAN_BURST = 0.66;
-export const ULT_FAN_WAVE = 0.16;
-
-/** Seconds after the cast at which the ultimate's damage reaches a target at `pos`. */
-export function ultimateDelay(weapon: LordWeapon, origin: Vector3, look: Vector3, pos: Vector3): number {
-	if (weapon === "sword") return ULT_SWORD_DELAY;
-	const d = flatDelta(origin, pos);
-	if (weapon === "spear") return ULT_SPEAR_WINDUP + math.max(0, d.Dot(look)) / ULT_SPEAR_SPEED;
-	return ULT_FAN_BURST + ULT_FAN_WAVE * math.min(1, d.Magnitude / FAN_RELEASE_RADIUS);
+/** Damage of tick `tick` (0..10) of the sword ultimate: the finisher takes what is left, so the shares add up to `total`. */
+export function stormDamage(total: number, tick: number): number {
+	const share = math.floor(total * 0.07);
+	const last = STORM_HITS - 1;
+	return tick < last ? share : total - share * last;
 }
 
 /** Knockback velocity (studs/s): away from `from` along the ground, with a small lift so ground friction does not eat it. */
@@ -188,7 +196,7 @@ export function dps(weapon: LordWeapon): number {
 export function fanAim(delta: Vector3, velocity: Vector3, delay = 0): Vector3 | undefined {
 	const offset = new Vector3(delta.X, 0, delta.Z);
 	const speed = ATTACKS.fan.speed;
-	const travel = (distance: number) => delay + LORD_FAN_SPAWN_TICK / TICK_RATE + math.max(0, distance - FAN_OFFSET) / speed;
+	const travel = (distance: number) => delay + FAN_CONTACT + math.max(0, distance - FAN_OFFSET) / speed;
 	const motion = new Vector3(velocity.X, 0, velocity.Z);
 	// Short launches and knockback do not predict a sustained running direction.
 	if (motion.Magnitude > 24 || offset.Magnitude < 5) return flatDir(offset);
@@ -215,16 +223,65 @@ export function selfTestFieldCombat(): string[] {
 	check("spear reaches farther than sword", attackHits("spear", o, fwd, [at(1, 0, -10)]).size() === 1 && attackHits("sword", o, fwd, [at(1, 0, -10)]).size() === 0);
 	check("spear thrust is narrower than sword", attackHits("spear", o, fwd, [at(1, 5, -3)]).size() === 0 && attackHits("sword", o, fwd, [at(1, 5, -3)]).size() === 1);
 	check("spear covers near and far along the shaft", attackHits("spear", o, fwd, [at(1, 3.5, -2), at(2, 3.5, -11)]).size() === 2);
-	check("spear excludes rear, wide flank and beyond the tip", attackHits("spear", o, fwd, [at(1, 0, -13), at(2, 0, 1), at(3, 5, -10)]).size() === 0);
-	check("fan release reaches past its suction", ultimateHits("fan", o, fwd, [at(1, 15, 0)], true).size() === 0 && ultimateHits("fan", o, fwd, [at(1, 15, 0), at(2, 18, 0)]).size() === 1);
+	check("spear excludes rear, wide flank and beyond the tip", attackHits("spear", o, fwd, [at(1, 0, -13.5), at(2, 0, 1), at(3, 5, -10)]).size() === 0);
+	check("fan beam is a line from the lord to the beam end, 6 wide", ultimateHits("fan", o, fwd, [at(1, 0, -42), at(2, 0, -(BEAM_START + BEAM_LENGTH + 2)), at(3, 4, -10), at(4, 6, -10), at(5, 0, 5)]).size() === 2);
+	for (const total of [45, 137]) {
+		let sum = 0;
+		let largest = true;
+		for (let i = 0; i < BEAM_HITS; i++) {
+			const share = beamDamage(total, i);
+			sum += share;
+			largest &&= share % 1 === 0 && share <= beamDamage(total, BEAM_HITS - 1);
+		}
+		check("fan beam shares add up to " + total, sum === total && largest);
+	}
+	let beamRising = BEAM_HITS === 12 && beamTickAt(0) === BEAM_CHARGE && beamTickAt(BEAM_HITS - 1) < BEAM_LOCK;
+	for (let i = 1; i < BEAM_HITS; i++) beamRising &&= math.abs(beamTickAt(i) - beamTickAt(i - 1) - BEAM_EVERY) < 1e-6;
+	check("fan beam has 12 rising ticks inside the beam", beamRising);
 	check("fan has no melee hit", attackHits("fan", o, fwd, [at(1, 0, -3)]).size() === 0);
 	check("projectile segment hits a target on the path", segmentHits(o, new Vector3(0, 3, -10), 3, at(1, 0.5, -5)));
 	check("projectile segment misses a target to the side", !segmentHits(o, new Vector3(0, 3, -10), 3, at(1, 6, -5)));
-	check("sword ultimate is a full circle (behind too)", ultimateHits("sword", o, fwd, [at(1, 0, 10), at(2, 0, 20)]).size() === 1);
-	check("spear ultimate is a line 25 long 6 wide", ultimateHits("spear", o, fwd, [at(1, 0, -24), at(2, 0, -30), at(3, 6, -10), at(4, 0, 5)]).size() === 1);
-	check("spear ultimate edge: 4 studs aside hits, 6 misses", ultimateHits("spear", o, fwd, [at(5, 4, -10), at(3, 6, -10)]).size() === 1);
+	check("sword ultimate hits all around", ultimateHits("sword", o, fwd, [at(1, 0, 10), at(2, -10, 0)]).size() === 2);
+	check("sword ultimate misses outside its radius", ultimateHits("sword", o, fwd, [at(1, 0, -(STORM_RADIUS + 2))]).size() === 0);
+	for (const total of [45, 137]) {
+		let sum = 0;
+		for (let i = 0; i < STORM_HITS; i++) sum += stormDamage(total, i);
+		check("sword ultimate shares add up to " + total, sum === total);
+	}
+	let rising = STORM_HITS === 11 && stormTickAt(STORM_HITS - 1) < STORM_TIME;
+	for (let i = 1; i < STORM_HITS; i++) rising &&= stormTickAt(i) > stormTickAt(i - 1);
+	check("sword ultimate has 11 rising ticks inside the storm", rising);
+	for (const total of [45, 137]) {
+		let sum = 0;
+		for (let i = 0; i < LANCE_HITS; i++) sum += lanceDamage(total, i);
+		check("spear ultimate shares add up to " + total, sum === total);
+	}
+	let lancesRising = LANCE_HITS === 11 && lanceTickAt(LANCE_HITS - 1) <= LANCE_SUSTAIN_END + 1e-6;
+	for (let i = 1; i < LANCE_HITS; i++) lancesRising &&= math.abs(lanceTickAt(i) - lanceTickAt(i - 1) - LANCE_TICK) < 1e-6;
+	check("spear ultimate has 11 ticks 0.2 s apart", lancesRising);
+	check("spear ultimate hits round the array only", ultimateHits("spear", o, fwd, [at(1, 0, 11), at(2, -11, 0), at(3, 0, 13)]).size() === 2);
 	check("dps of the three weapons within 5 percent", math.abs(dps("sword") - dps("spear")) / dps("sword") < 0.05 && math.abs(dps("sword") - dps("fan")) / dps("sword") < 0.05);
 	check("combo resets and wraps", comboStep(3, 0.7) === 4 && comboStep(4, 0.5) === 1 && comboStep(2, 1.2) === 1);
+	let spearDamage = 0;
+	let spearTime = 0;
+	for (const s of SPEAR_STROKES) {
+		spearDamage += s.share * s.contacts.size() * ATTACKS.spear.damage;
+		spearTime += s.cooldown;
+	}
+	check("spear combo dps within 5 percent of sword", math.abs(spearDamage / spearTime - dps("sword")) / dps("sword") < 0.05);
+	// 60 degrees (flank) and 100 degrees off the facing, 7 studs out.
+	const flank = at(1, 7 * math.sin(math.rad(60)), -7 * math.cos(math.rad(60)));
+	const behind = at(2, 7 * math.sin(math.rad(100)), -7 * math.cos(math.rad(100)));
+	const [slash, flipSweep, , backSweep, whirl] = SPEAR_STROKES;
+	check("spear slash misses at 100 degrees", spearHits(slash, o, fwd, [behind]).size() === 0);
+	check("spear sweeps hit a 60 degree flank", spearHits(slash, o, fwd, [flank]).size() === 1 && spearHits(flipSweep, o, fwd, [flank]).size() === 1 && spearHits(backSweep, o, fwd, [flank]).size() === 1);
+	check("spear whirl hits at 100 degrees", spearHits(whirl, o, fwd, [behind]).size() === 1);
+	for (const s of SPEAR_STROKES) {
+		check("spear " + s.id + " reaches nothing past its range", spearHits(s, o, fwd, [at(1, 0, -(s.range + BODY_RADIUS + 0.1))]).size() === 0);
+	}
+	check("spear combo wraps 5 to 1", spearStep(5, 0.5) === 1 && spearStep(4, 0.5) === 5);
+	check("spear combo resets after the grace", spearStep(2, SPEAR_STROKES[1].cooldown + SPEAR_CHAIN_GRACE + 0.01) === 1);
+	check("spear combo continues inside the grace", spearStep(2, SPEAR_STROKES[1].cooldown + SPEAR_CHAIN_GRACE - 0.01) === 3);
 	for (const kind of ["normal", "elite", "general"]) {
 		const target = at(1, 0, -meleeGap(kind));
 		for (const weapon of ["sword", "spear"] as const) {
@@ -234,7 +291,10 @@ export function selfTestFieldCombat(): string[] {
 	check("spear tracks side movement", spearFacing(fwd, new Vector3(3, 1, -8)).X > 0.3);
 	check("spear never turns around mid-thrust", spearFacing(fwd, new Vector3(0, 0, 3)) === fwd);
 	const across = fanAim(new Vector3(0, 0, -30), new Vector3(16, 0, 0));
-	check("fan leads a running enemy", across !== undefined && across.X > 0.2 && across.X < 0.25 && across.Y === 0);
+	// The blade and the runner must be at the same place when the blade crosses the runner's line (30 studs ahead).
+	const flown = across !== undefined ? 30 / -across.Z : 0;
+	const runner = 16 * (FAN_CONTACT + (flown - FAN_OFFSET) / ATTACKS.fan.speed);
+	check("fan leads a running enemy", across !== undefined && across.X > 0.2 && across.Y === 0 && math.abs(across.X * flown - runner) < 0.1);
 	const delayed = fanAim(fwd.mul(30), new Vector3(16, 0, 0), 0.1);
 	check("fan accounts for replicated movement", delayed !== undefined && across !== undefined && delayed.X > across.X);
 	check("fan ignores launch velocity", fanAim(fwd.mul(20), new Vector3(38, 21, 0)) === fwd);
@@ -242,8 +302,7 @@ export function selfTestFieldCombat(): string[] {
 	check("flatDir rejects zero", flatDir(new Vector3(0, 5, 0)) === undefined);
 	check("flatDir rejects NaN", flatDir(new Vector3(0 / 0, 0, 1)) === undefined);
 	check("flatDir normalises", math.abs((flatDir(new Vector3(3, 9, 4)) as Vector3).Magnitude - 1) < 1e-6);
-	check("spear ultimate hits later the farther the target", ultimateDelay("spear", o, fwd, at(1, 0, -20).pos) > ultimateDelay("spear", o, fwd, at(1, 0, -2).pos) && ultimateDelay("spear", o, fwd, at(1, 0, -2).pos) >= ULT_SPEAR_WINDUP);
-	check("ultimate damage is never instant", ultimateDelay("sword", o, fwd, o) > 0 && ultimateDelay("fan", o, fwd, o) > 0);
+	check("ultimate damage is never instant", STORM_FIRST > 0 && BEAM_CHARGE > 0 && lanceTickAt(0) > 0);
 	check("knockback points away", knockbackVelocity(o, new Vector3(5, 3, 0), fwd, 20).X > 19);
 	return fails;
 }

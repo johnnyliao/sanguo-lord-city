@@ -117,7 +117,7 @@ export function createGuideTips(parent: Instance) {
 		}
 		const capture = parent.FindFirstChild("CaptureShow");
 		if (noticeNeedsRoom() || !hum || hum.Health <= 0 || player.GetAttribute("FieldInputLocked") || player.GetAttribute("RosterOpen")
-			|| player.GetAttribute("InventoryOpen") || player.GetAttribute("ArmoryOpen") || player.GetAttribute("Capturing")
+			|| player.GetAttribute("InventoryOpen") || player.GetAttribute("DailyOpen") || player.GetAttribute("StarterPackOpen") || player.GetAttribute("ArmoryOpen") || player.GetAttribute("Capturing")
 			|| parent.FindFirstChild("TeleportUi")?.FindFirstChild("TeleportPanel") || game.Workspace.GetAttribute("LookPreviewActive")
 			|| parent.FindFirstChild("RecruitShowUi")?.FindFirstChildOfClass("Frame") || capture?.GetAttribute("Playing")
 			|| capture?.GetChildren().some((child) => child.IsA("TextButton") && child.Visible)) {
