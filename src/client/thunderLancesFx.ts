@@ -4,6 +4,7 @@
 import { STREAK as THRUST_STREAK } from "./galeWind";
 import { LANCE_AHEAD, LANCE_ERUPT, LANCE_HITS, LANCE_IMPACTS, LANCE_OFFSETS, LANCE_RADIUS, LANCE_SUSTAIN_END, LANCE_TIME, lanceTickAt } from "shared/thunderLances";
 import { BEAM_1, BEAM_2, BEAM_3, GROUND } from "./lightningPreviewFx";
+import { ultimateLook } from "./ultimateTier";
 
 const RunService = game.GetService("RunService");
 const SEAL = "rbxassetid://73367590695549";
@@ -21,7 +22,27 @@ const FLARE = "rbxassetid://115616508545169";
 const MOTE = "rbxassetid://72047648601806";
 /** White soft-edged stroke of the kinked pillar bolts, tinted per beam. */
 const KINK = "rbxassetid://91293996090788";
-export const LANCE_TEXTURES = [SEAL, CRACKS, NET_A, NET_B, DARK, ...BOLTS, BLADE, RING, HALO, CLOUD, STREAK, FLARE, MOTE, KINK];
+/** Grey copies (tools/make-lance-textures.mjs neutral) that tiers 1, 2 and 4 tint; tier 3 keeps the coloured ones. */
+const NEUTRAL = new Map<string, string>([
+	[SEAL, "rbxassetid://125759764582108"],
+	[CRACKS, "rbxassetid://72255062631850"],
+	[NET_A, "rbxassetid://105292270273462"],
+	[NET_B, "rbxassetid://109217792261191"],
+	[DARK, "rbxassetid://123245382625630"],
+	[BOLTS[0], "rbxassetid://71053863053444"],
+	[BOLTS[1], "rbxassetid://97485299935114"],
+	[BOLTS[2], "rbxassetid://82291219351945"],
+	[BLADE, "rbxassetid://140025931062616"],
+	[RING, "rbxassetid://108512297402008"],
+	[HALO, "rbxassetid://83971241122407"],
+	[CLOUD, "rbxassetid://97802378854119"],
+	[STREAK, "rbxassetid://121872580047605"],
+	[FLARE, "rbxassetid://84488485090331"],
+	[MOTE, "rbxassetid://131335933003779"],
+]);
+const skin = (id: string, neutral: boolean) => (neutral ? NEUTRAL.get(id) ?? id : id);
+const COLOURED = [SEAL, CRACKS, NET_A, NET_B, DARK, ...BOLTS, BLADE, RING, HALO, CLOUD, STREAK, FLARE, MOTE];
+export const LANCE_TEXTURES = [...COLOURED, ...COLOURED.map((id) => skin(id, true)), KINK];
 
 const WHITE = Color3.fromRGB(255, 248, 226);
 const GOLD = Color3.fromRGB(255, 184, 41);
@@ -172,25 +193,27 @@ function strip(host: BasePart, texture: string, brightness: number, facing = tru
 	beam.Brightness = brightness;
 	beam.Enabled = false;
 	beam.Parent = host;
-	return { a0, a1, beam, texture, tint, look: texture, shown: -1, table: ends ? ENDS : FLAT, brightness };
+	// `own` and `base` are the tier 3 colour and brightness; dress() sets the others on every cast.
+	return { a0, a1, beam, texture, tint, own: tint, look: texture, shown: -1, table: ends ? ENDS : FLAT, brightness, base: brightness, neutral: false, fade: 1 };
 }
 type Strip = ReturnType<typeof strip>;
 
 /** `lie` is the way the width runs on a strip that does not face the camera. */
 function draw(s: Strip, from: Vector3, to: Vector3, w0: number, w1: number, alpha: number, lie?: Vector3) {
-	const step = math.floor(clamp01(alpha) * 20 + 0.5);
-	const plain = !has(s.texture);
+	const step = math.floor(clamp01(alpha * s.fade) * 20 + 0.5);
+	const id = skin(s.texture, s.neutral);
+	const plain = !has(id);
 	const spare = plain ? SPARE.get(s.texture) : undefined;
 	const lent = spare && fetched.has(spare[0]) ? spare : undefined;
 	const stand = plain && !lent ? PLAIN.get(s.texture) : undefined;
 	const on = step > 0 && math.max(w0, w1) > 0.03 && (!plain || lent !== undefined || stand !== undefined);
 	s.beam.Enabled = on;
 	if (!on) return;
-	const look = lent ? lent[0] : stand ? "" : s.texture;
+	const look = lent ? lent[0] : stand ? "" : id;
 	if (look !== s.look) {
 		s.look = look;
 		s.shown = -1;
-		s.beam.Color = lent?.[2] ?? stand?.[1] ?? s.tint;
+		s.beam.Color = s.neutral ? s.tint : lent?.[2] ?? stand?.[1] ?? s.tint;
 		s.beam.Texture = look;
 	}
 	const share = lent?.[1] ?? stand?.[0] ?? 1;
@@ -230,11 +253,13 @@ function glowAt(host: BasePart, texture: string, brightness: number, emission = 
 	image.Image = texture;
 	image.Parent = gui;
 	gui.Parent = at;
-	return (pos: Vector3, size: number, alpha: number, turn = 0, tint = WHITE) => {
-		gui.Enabled = size > 0.05 && alpha > 0.02 && has(texture);
+	return (pos: Vector3, size: number, alpha: number, turn = 0, tint = WHITE, neutral = false) => {
+		const id = skin(texture, neutral);
+		gui.Enabled = size > 0.05 && alpha > 0.02 && has(id);
 		if (!gui.Enabled) return;
 		at.WorldPosition = pos;
 		gui.Size = UDim2.fromScale(size, size);
+		image.Image = id;
 		image.ImageTransparency = 1 - clamp01(alpha);
 		image.ImageColor3 = tint;
 		image.Rotation = turn;
@@ -422,10 +447,102 @@ function makeRig() {
 	rise.ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume;
 	rise.Orientation = Enum.ParticleOrientation.VelocityParallel;
 	rise.Squash = new NumberSequence(1.4);
-	return { root, host, scorch, seal, cracks, orbit, hoops, wild, outline, lances, arcs, pillars, spikes, rocks, clouds, flash, orb, lightAt, light, sparkAt, burst, well, inward, field, rise, busy: false };
+	const sprays = [burst, rise, inward, ...pillars.map((pillar) => pillar.jet)].map((e) => ({ e, size: e.Size.Keypoints[0].Value, speed: e.Speed, color: e.Color }));
+	return { sprays, root, host, scorch, seal, cracks, orbit, hoops, wild, outline, lances, arcs, pillars, spikes, rocks, clouds, flash, orb, lightAt, light, sparkAt, burst, well, inward, field, rise, busy: false };
 }
 type Rig = ReturnType<typeof makeRig>;
 const rigs: Rig[] = [];
+
+/** Colours, textures and counts of one cast by weapon tier. Rigs are pooled: everything is set every time. */
+function dress(r: Rig, tier: number) {
+	const look = ultimateLook(tier);
+	const { width, length, amount, glow } = look;
+	const neutral = tier !== 3;
+	const count = (full: number) => math.max(1, math.floor(full * amount + 0.5));
+	// Whatever this tier leaves out must not stay from the last cast.
+	for (const child of r.host.GetDescendants()) if (child.IsA("Beam") || child.IsA("BillboardGui")) child.Enabled = false;
+	for (const rock of r.rocks) rock.Transparency = 1;
+	const paint = (s: Strip, color: Color3, fade = glow, bright = fade) => {
+		s.neutral = neutral;
+		s.tint = neutral ? new ColorSequence(color) : s.own;
+		s.fade = fade;
+		s.brightness = s.base * bright;
+		s.beam.Color = s.tint;
+		s.beam.Brightness = s.brightness;
+		// Makes draw() put texture, colour and transparency on again.
+		s.look = "?";
+		s.shown = -1;
+	};
+	const shaded = (color: Color3, k: number) => new Color3(color.R * k, color.G * k, color.B * k);
+	// The main pieces (seal, pillar cores, bolts) are never faint, only less bright.
+	const lead = math.max(0.75, glow);
+	const { main, deep, core, pale } = look;
+	const heat = [main, deep, pale, main, deep];
+	paint(r.scorch, shaded(deep, 0.16), 1);
+	paint(r.seal, main, lead, glow);
+	paint(r.cracks, main);
+	paint(r.orbit, main);
+	for (const s of r.hoops) paint(s, main);
+	r.wild.forEach((w, i) => {
+		for (const s of w.line) paint(s, heat[i % heat.size()], lead, glow);
+	});
+	for (const l of r.lances) {
+		paint(l.sheath, main);
+		paint(l.halo, main);
+		paint(l.trail, main);
+		paint(l.shock, core);
+		paint(l.leader, deep);
+	}
+	for (const s of r.outline) paint(s, main);
+	for (const s of r.arcs) paint(s, main);
+	for (const s of r.spikes) paint(s, main);
+	r.pillars.forEach((pillar, p) => {
+		if (pillar.halo) paint(pillar.halo, deep);
+		paint(pillar.shade, shaded(deep, 0.25));
+		paint(pillar.dark, shaded(deep, 0.35));
+		paint(pillar.body, main, lead, glow);
+		paint(pillar.edge, deep, lead, glow);
+		paint(pillar.core, core, lead, glow);
+		pillar.bolts.forEach((line, k) => {
+			for (const s of line) paint(s, k === 0 ? core : heat[(k * 3 + p) % heat.size()], lead, glow);
+		});
+		pillar.crackles.forEach((line, k) => {
+			for (const s of line) paint(s, k % 2 === 0 ? core : pale);
+		});
+		for (const s of pillar.helix) paint(s, main);
+		for (const s of pillar.rings) paint(s, main);
+		pillar.dome.Color = neutral ? main : Color3.fromRGB(255, 120, 26);
+	});
+	r.rocks.forEach((rock, i) => {
+		if (i % 4 === 1) rock.Color = neutral ? main : Color3.fromRGB(255, 132, 34);
+	});
+	r.light.Color = neutral ? main : GOLD;
+	const fat = math.max(0.6, width);
+	const mote = skin(MOTE, neutral);
+	for (const s of r.sprays) {
+		// The engine's own spark until the mote is there.
+		s.e.Texture = has(mote) ? mote : "rbxasset://textures/particles/sparkles_main.dds";
+		s.e.Color = !neutral ? s.color : s.e === r.inward ? new ColorSequence(main, core) : new ColorSequence(pale, main);
+		s.e.Size = new NumberSequence(s.size * fat, 0);
+		s.e.Speed = s.e === r.inward ? s.speed : new NumberRange(s.speed.Min * length, s.speed.Max * length);
+		s.e.Brightness = 1.4 * glow;
+	}
+	return {
+		neutral, width, length, amount, glow, fat,
+		main: neutral ? main : GOLD,
+		cloud: neutral ? pale : Color3.fromRGB(255, 196, 148),
+		dusk: tier <= 2 ? new Color3(0.84, 0.84, 0.84).Lerp(main, 0.12) : Color3.fromRGB(238, 204, 184),
+		bolts: BOLT_COUNT.map(count),
+		wild: count(WILD),
+		crackles: count(CRACKLES),
+		hoops: count(HOOPS.size()),
+		rings: RINGS.map((n) => (n > 1 ? count(n) : amount >= 0.4 ? n : 0)),
+		helix: math.ceil(HELIX * 2 * amount),
+		spikes: math.max(2, count(6)),
+		clouds: count(6),
+		rocks: count(ROCKS),
+	};
+}
 
 function lowQuality(): boolean {
 	const [ok, level] = pcall(() => (UserSettings().GetService("UserGameSettings") as UserGameSettings).SavedQualityLevel.Value);
@@ -474,12 +591,11 @@ function shaker() {
 }
 
 /** Own cast only: the daylight sinks while the array burns, so the gold stands out. */
-function grader() {
+function grader(dusk: Color3) {
 	const grade = new Instance("ColorCorrectionEffect");
 	grade.Name = "ThunderLancesGrade";
 	grade.Parent = game.GetService("Lighting");
 	const day = new Color3(1, 1, 1);
-	const dusk = Color3.fromRGB(238, 204, 184);
 	return {
 		set(amount: number, flash: number) {
 			grade.Brightness = -0.24 * amount + 0.22 * flash;
@@ -492,7 +608,7 @@ function grader() {
 }
 
 /** One cast from `origin` (the lord's root part) towards `aim`. The returned function breaks it off: gone at once before the eruption, faded after it. */
-export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => void {
+export function startLances(origin: Vector3, aim: Vector3, own: boolean, tier: number): () => void {
 	const cam = game.Workspace.CurrentCamera;
 	if (!own && cam && cam.CFrame.Position.sub(origin).Magnitude > 150) return () => {};
 	let rig = rigs.find((r) => !r.busy);
@@ -522,16 +638,13 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 	const planted = S.map((s, i) => s.add(dirs[i].mul(2.1 * SCALES[i])));
 	const camera = own && !game.GetService("GuiService").ReducedMotionEnabled ? shaker() : undefined;
 	const calm = game.GetService("GuiService").ReducedMotionEnabled;
-	const grade = own ? grader() : undefined;
+	const fit = dress(r, tier);
+	const grade = own ? grader(fit.dusk) : undefined;
 	// Bolts keep their shape between strikes; a new cast starts from none.
 	for (const w of r.wild) w.seed = -1;
 	for (const pillar of r.pillars) {
 		pillar.seed = -1;
 		for (let k = 0; k < pillar.struck.size(); k++) pillar.struck[k] = -1;
-	}
-	for (const e of [r.burst, r.rise, r.inward, ...r.pillars.map((pillar) => pillar.jet)]) {
-		// The engine's own spark until the mote is there.
-		e.Texture = has(MOTE) ? MOTE : "rbxasset://textures/particles/sparkles_main.dds";
 	}
 	let began = os.clock();
 	let prev = -1;
@@ -573,19 +686,19 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 
 		// ---- ground
 		const sealA = (0.9 * smooth(0, 0.22, age) + 0.1 * smooth(0.92, 1.12, age)) * out;
-		grade?.set(smooth(0.05, 0.6, age) * out, erupted && !calm ? math.max(0, 1 - (age - LANCE_ERUPT) / 0.16) : 0);
+		grade?.set(smooth(0.05, 0.6, age) * out * fit.glow, erupted && !calm ? math.max(0, 1 - (age - LANCE_ERUPT) / 0.16) * fit.glow : 0);
 		plate(r.scorch, C.sub(UP.mul(0.08)), ahead, right, 17, 0.85 * sealA);
 		const roll = age * 0.9;
 		plate(r.orbit, C.add(UP.mul(0.04)), ahead.mul(math.cos(roll)).add(right.mul(math.sin(roll))), right.mul(math.cos(roll)).sub(ahead.mul(math.sin(roll))),
 			19 * (0.6 + 0.4 * outExpo((age - LANCE_ERUPT + 0.1) / 0.3)), 0.8 * smooth(1.2, 1.4, age) * out);
-		for (let i = 0; i < HOOPS.size(); i++) {
+		for (let i = 0; i < fit.hoops; i++) {
 			const [height, radius] = HOOPS[i];
 			const grown = outExpo((age - LANCE_ERUPT - 0.05 * i) / 0.35);
 			const a = age * (i % 2 === 0 ? 1.7 : -2.2) + i * 2;
 			const tilt = 0.13 * (i % 2 === 0 ? 1 : -1);
 			const u = right.mul(math.cos(a)).add(ahead.mul(math.sin(a))).add(UP.mul(tilt)).Unit;
 			const v = u.Cross(UP).Unit;
-			const c = C.add(UP.mul(height * grown));
+			const c = C.add(UP.mul(height * fit.length * grown));
 			const rad = radius * grown * (1 + 0.1 * pulse);
 			draw(r.hoops[i], c.sub(u.mul(rad)), c.add(u.mul(rad)), rad * 2, rad * 2, age >= LANCE_ERUPT ? 0.7 * out * mass : 0, v);
 		}
@@ -594,8 +707,8 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 		plate(r.cracks, C.sub(UP.mul(0.05)), ahead, right, 9 + 11 * outExpo((age - LANCE_ERUPT) / 0.3), smooth(0.92, 0.98, age) * out * (0.3 + 0.7 * mass) * (erupted ? 0.8 : 0.9));
 
 		// The outline stands in for a missing seal; while charging it crackles over the drawn one too.
-		const bareSeal = math.max((has(SEAL) ? 0.6 : 1) * sealA, charge);
-		const thick = 1 + 0.7 * charge;
+		const bareSeal = math.max((has(skin(SEAL, fit.neutral)) ? 0.6 : 1) * sealA, charge);
+		const thick = (1 + 0.7 * charge) * fit.width;
 		for (let i = 0; i < 6; i++) {
 			const s = r.outline[i];
 			const corner = (k: number) => C.add(UP.mul(0.15)).add((k % 2 === 0 ? ahead : right).mul(k % 4 < 2 ? 10 : -10));
@@ -639,7 +752,7 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 			s.texture = BOLTS[math.floor(hash(flick + 7, i) * 3)];
 			const off = side.mul((hash(flick, i * 5) - 0.5) * 1.4 * scale);
 			const flip = hash(flick + 3, i) > 0.5;
-			draw(s, (flip ? tip : butt).add(off), (flip ? butt : tip).sub(off), 3.6 * scale, 3 * scale, shown * buzz * (0.4 + 0.6 * mass));
+			draw(s, (flip ? tip : butt).add(off), (flip ? butt : tip).sub(off), 3.6 * scale * fit.width, 3 * scale * fit.width, shown * buzz * (0.4 + 0.6 * mass));
 			// A ring round the shaft, turning.
 			const mid = tip.sub(d.mul(5.2 * scale));
 			const spin = age * 5 + i;
@@ -647,11 +760,11 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 			const rad = 2.5 * scale * (1 + 0.1 * math.sin(age * 20 + i));
 			draw(l.halo, mid.sub(u.mul(rad)), mid.add(u.mul(rad)), rad * 2, rad * 2, shown * (down ? 0.35 : 0.9) * mass, d.Cross(u));
 			const trail = down ? 1 - clamp01((age - hit) / 0.22) : fly > 0 ? 1 : 0;
-			draw(l.trail, tip.sub(d.mul(22 * scale)), tip, 0.4, 4.4 * scale, trail);
+			draw(l.trail, tip.sub(d.mul(22 * scale)), tip, 0.4, 4.4 * scale * fit.width, trail);
 			const forming = age < 0.45 ? math.sin(clamp01(age / 0.45) * math.pi) : 0;
 			const struck = down ? math.max(0, 1 - (age - hit) / 0.16) : 0;
-			l.glow(struck > 0 ? S[i].add(UP.mul(0.8)) : tip.sub(d.mul(6 * scale)), struck > 0 ? 6 * scale : 6 * scale * forming,
-				struck > 0 ? struck * 0.6 : forming * 0.7, age * 160, GOLD);
+			l.glow(struck > 0 ? S[i].add(UP.mul(0.8)) : tip.sub(d.mul(6 * scale)), (struck > 0 ? 6 * scale : 6 * scale * forming) * fit.fat,
+				(struck > 0 ? struck * 0.6 : forming * 0.7) * fit.glow, age * 160, fit.main, fit.neutral);
 			const wave = down ? clamp01((age - hit) / 0.3) : 0;
 			const waving = wave > 0 && wave < 1;
 			// While charging, a ring closes on each planted lance again and again.
@@ -660,13 +773,13 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 			plate(l.shock, S[i].add(UP.mul(0.12)), ahead, right, ringR, waving ? 1 - wave * wave : charge);
 			if (passed(hit)) {
 				r.sparkAt.WorldPosition = S[i].add(UP.mul(0.6));
-				r.burst.Emit(low ? 24 : i === 0 ? 90 : 50);
-				if (live) camera?.kick(i === 0 ? 0.7 : 0.35);
+				r.burst.Emit(math.floor((low ? 24 : i === 0 ? 90 : 50) * fit.amount));
+				if (live) camera?.kick((i === 0 ? 0.7 : 0.35) * fit.glow);
 			}
 			// Small leaders climb before the eruption.
 			const climb = smooth(0.95, LANCE_ERUPT, age);
 			l.leader.texture = BOLTS[math.floor(hash(flick, i + 40) * 3)];
-			draw(l.leader, S[i], S[i].add(UP.mul(3 + climb * (i === 0 ? 12 : 8))), 4 * climb + 1.4, 1.8, age >= 0.95 && !erupted ? 0.6 + 0.4 * climb : 0);
+			draw(l.leader, S[i], S[i].add(UP.mul((3 + climb * (i === 0 ? 12 : 8)) * fit.length)), (4 * climb + 1.4) * fit.width, 1.8 * fit.width, age >= 0.95 && !erupted ? 0.6 + 0.4 * climb : 0);
 		}
 
 		// ---- arcs from the flank sockets to the centre
@@ -679,7 +792,7 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 			const jig = right.mul((hash(flick, i + 9) - 0.5) * 2.4).add(ahead.mul((hash(flick, i + 19) - 0.5) * 2.4));
 			const alpha = charging ? smooth(0.92, 1.05, age) : erupted && !crawl ? 0.45 + 0.55 * pulse : crawl ? (hash(flick, i) > 0.35 ? out : 0) : 0;
 			s.texture = BOLTS[math.floor(hash(flick + i, 3) * 3)];
-			const width = alpha <= 0 ? 0 : charging ? 8 : crawl ? 2 : 6;
+			const width = (alpha <= 0 ? 0 : charging ? 8 : crawl ? 2 : 6) * fit.width;
 			draw(s, from, to, width, width, alpha);
 			const lift = UP.mul(1.6 + hash(flick, i + 2) * 2).add(jig);
 			s.a0.WorldCFrame = CFrame.fromMatrix(from, lift.Unit, lift.Unit.Cross(to.sub(from).Unit).Unit);
@@ -694,8 +807,8 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 			const start = LANCE_ERUPT + (p === 0 ? 0 : 0.025 * p);
 			const up = outExpo((age - start) / 0.14);
 			const on = age >= start ? out : 0;
-			const H = HEIGHTS[p] * up;
-			const R = RADII[p] * (0.45 + 0.55 * outExpo((age - start - 0.03) / 0.2)) * (1 + 0.14 * pulse);
+			const H = HEIGHTS[p] * fit.length * up;
+			const R = RADII[p] * fit.width * (0.45 + 0.55 * outExpo((age - start - 0.03) / 0.2)) * (1 + 0.14 * pulse);
 			const foot = S[p];
 			const bright = 1 + 0.2 * pulse;
 			const solid = on * mass;
@@ -707,16 +820,16 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 			draw(pillar.core, foot, crown, R * (0.5 + 0.3 * hash(flick, p)), R * 0.3, 0.8 * solid);
 			// The dome of plasma the pillar stands on.
 			const swellUp = smooth(0.95, LANCE_ERUPT, age);
-			const dome = RADII[p] * (erupted ? 1.6 + 0.2 * pulse : 0.8 * swellUp) * (0.2 + 0.8 * mass);
+			const dome = RADII[p] * fit.width * (erupted ? 1.6 + 0.2 * pulse : 0.8 * swellUp) * (0.2 + 0.8 * mass);
 			const domed = (erupted ? 1 : swellUp) * mass;
-			pillar.dome.Transparency = domed > 0.02 ? 1 - 0.8 * domed : 1;
+			pillar.dome.Transparency = domed > 0.02 ? 1 - 0.8 * domed * fit.glow : 1;
 			pillar.dome.Size = Vector3.one.mul(math.max(dome * 2, 0.1));
 			pillar.dome.CFrame = new CFrame(foot.sub(UP.mul(dome * 0.35)));
-			pillar.glow(foot.add(UP.mul(dome * 0.5)), dome * (2.4 + 0.8 * pulse), 0.4 * domed, age * 70 + p * 40, GOLD);
+			pillar.glow(foot.add(UP.mul(dome * 0.5)), dome * (2.4 + 0.8 * pulse), 0.4 * domed * fit.glow, age * 70 + p * 40, fit.main, fit.neutral);
 			const beat = math.floor(age * 18 + p * 0.21);
 			if (beat !== pillar.seed || mass < 1) {
 				pillar.seed = beat;
-				for (let k = 0; k < CRACKLES; k++) {
+				for (let k = 0; k < fit.crackles; k++) {
 					const a0 = hash(beat, k + p * 7) * TAU;
 					const turn = (hash(beat, k * 3 + 50) - 0.5) * 1.6;
 					// From the skirt of the dome over its shoulder.
@@ -726,21 +839,21 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 						const flat0 = math.cos(rise0) * dome * 1.06;
 						return foot.add(right.mul(math.cos(a) * flat0)).add(ahead.mul(math.sin(a) * flat0)).add(UP.mul(math.max(0.1, math.sin(rise0) * dome * 1.06 - dome * 0.35)));
 					};
-					for (let j = 0; j < 3; j++) draw(pillar.crackles[k][j], over(j), over(j + 1), 1, 0.8, low && k > 1 ? 0 : domed);
+					for (let j = 0; j < 3; j++) draw(pillar.crackles[k][j], over(j), over(j + 1), fit.width, 0.8 * fit.width, low && k > 1 ? 0 : domed);
 				}
 			}
 			pillar.jetAt.WorldPosition = foot.add(UP.mul(dome * 0.6));
-			pillar.jet.Rate = erupted && age < LANCE_SUSTAIN_END ? (low ? 22 : p === 0 ? 110 : 65) : 0;
+			pillar.jet.Rate = erupted && age < LANCE_SUSTAIN_END ? (low ? 22 : p === 0 ? 110 : 65) * fit.amount : 0;
 			pillar.body.beam.Brightness = pillar.body.brightness * bright;
 			// While charging, a short gold glow climbs off each socket.
 			const swell = erupted ? 0 : smooth(0.95, LANCE_ERUPT, age);
-			if (swell > 0) draw(pillar.body, foot, foot.add(UP.mul(2 + 5 * swell)), RADII[p] * 2, 0.4, 0.95);
+			if (swell > 0) draw(pillar.body, foot, foot.add(UP.mul((2 + 5 * swell) * fit.length)), RADII[p] * 2 * fit.width, 0.4 * fit.width, 0.95);
 			else draw(pillar.body, foot, crown, R * 1.9, R * 1.35, 0.9 * solid);
 			pillar.edge.beam.Brightness = pillar.edge.brightness * bright;
 			draw(pillar.edge, foot, crown, R * 2.3, R * 1.7, 0.75 * solid);
 			// Re-struck 22 times a second, each bolt on its own beat. Before the eruption the same beams are leaders.
 			const climb = smooth(0.95, LANCE_ERUPT, age);
-			for (let k = 0; k < pillar.bolts.size(); k++) {
+			for (let k = 0; k < fit.bolts[p]; k++) {
 				const line = pillar.bolts[k];
 				const count = line.size();
 				const seed = math.floor(age * 22 + k * 0.37 + p * 0.19) + k * 31 + p * 101;
@@ -748,14 +861,14 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 				pillar.struck[k] = seed;
 				let height = H * (k === 0 ? 1.04 : 0.78 + 0.36 * hash(seed, 4));
 				let amp = R * (k === 0 ? 0.75 : 1.3);
-				let width = (p === 0 ? 1.7 : 1.35) * (k === 0 ? 1 : 0.85) * (1 + 0.25 * pulse) * (0.3 + 0.7 * mass);
+				let width = (p === 0 ? 1.7 : 1.35) * (k === 0 ? 1 : 0.85) * (1 + 0.25 * pulse) * (0.3 + 0.7 * mass) * fit.width;
 				let alpha = low && k > 2 ? 0 : (k === 0 ? 1 : 0.95) * on;
 				const around = k * TAU / count + p;
 				const root0 = foot.add(right.mul(math.cos(around) * R * 0.5)).add(ahead.mul(math.sin(around) * R * 0.5));
 				if (!erupted) {
-					height = 1.5 + climb * (p === 0 ? 9 : 6) * (0.6 + 0.7 * hash(seed, 4));
-					amp = 0.9;
-					width = 1.25;
+					height = (1.5 + climb * (p === 0 ? 9 : 6) * (0.6 + 0.7 * hash(seed, 4))) * fit.length;
+					amp = 0.9 * fit.width;
+					width = 1.25 * fit.width;
 					alpha = age >= 0.95 && hash(seed, 6) > 0.2 ? 0.55 + 0.45 * climb : 0;
 				} else if (mass < 1) alpha *= hash(seed, 6) > 0.3 ? 1 : 0.35;
 				const point = (j: number) => {
@@ -768,7 +881,7 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 				for (let j = 0; j < count; j++) draw(line[j], point(j), point(j + 1), taper(j), taper(j + 1), height > 0.6 ? alpha : 0);
 			}
 			const dh = math.max(H, 0.5) * 0.7;
-			for (let blade = 0; blade < pillar.helix.size(); blade++) {
+			for (let blade = 0; blade < math.min(pillar.helix.size(), fit.helix); blade++) {
 				const s = pillar.helix[blade];
 				const sense = blade === 0 ? 1 : -1;
 				const phase = age * 9 * sense + blade * math.pi;
@@ -791,7 +904,7 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 				s.beam.CurveSize0 = h0.Magnitude;
 				s.beam.CurveSize1 = h1.Magnitude;
 			}
-			const count = RINGS[p];
+			const count = fit.rings[p];
 			for (let k = 0; k < count; k++) {
 				const born = clamp01((age - start - k * 0.05) / 0.2);
 				const lift = ((k + 0.45) / (count + 0.6) + 0.06 * math.sin(age * 3 + k * 2 + p)) * H * 0.8;
@@ -800,13 +913,13 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 				const tilt = 0.22 * (k % 2 === 0 ? 1 : -1);
 				const u = right.mul(math.cos(a)).add(ahead.mul(math.sin(a))).add(UP.mul(tilt * math.sin(a * 0.7 + 1))).Unit;
 				const v = u.Cross(UP).Unit.add(UP.mul(tilt)).Unit;
-				const rad = RADII[p] * (1.35 - 0.2 * k) * outExpo(born) * (1 + 0.25 * pulse);
+				const rad = RADII[p] * fit.width * (1.35 - 0.2 * k) * outExpo(born) * (1 + 0.25 * pulse);
 				draw(pillar.rings[k], c.sub(u.mul(rad)), c.add(u.mul(rad)), rad * 2, rad * 2, 0.5 * solid, v);
 			}
 		}
 
 		// ---- stray bolts: out of a pillar, to the ground far outside the ring or into the air
-		for (let i = 0; i < WILD; i++) {
+		for (let i = 0; i < fit.wild; i++) {
 			const w = r.wild[i];
 			const seed = math.floor(age * 13 + i * 0.37) * WILD + i;
 			if (w.seed === seed && mass >= 1) continue;
@@ -815,8 +928,8 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 			const on = erupted && age < 3.7 && !(low && i > 5) && hash(seed, 1) > 0.18;
 			const a = hash(seed, 2) * TAU;
 			const reach = 9 + hash(seed, 3) * 13;
-			const from = S[p].add(UP.mul((0.03 + 0.5 * hash(seed, 4)) * HEIGHTS[p] * outExpo((age - LANCE_ERUPT) / 0.14) * (0.15 + 0.85 * mass)));
-			const land = rel(math.cos(a) * reach, hash(seed, 5) > 0.4 ? 0.2 : (5 + hash(seed, 6) * 26) * mass, math.sin(a) * reach);
+			const from = S[p].add(UP.mul((0.03 + 0.5 * hash(seed, 4)) * HEIGHTS[p] * fit.length * outExpo((age - LANCE_ERUPT) / 0.14) * (0.15 + 0.85 * mass)));
+			const land = rel(math.cos(a) * reach, hash(seed, 5) > 0.4 ? 0.2 : (5 + hash(seed, 6) * 26) * fit.length * mass, math.sin(a) * reach);
 			const span = land.sub(from).Magnitude;
 			const point = (j: number) => {
 				const at = from.Lerp(land, j / WILD_PARTS);
@@ -824,7 +937,7 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 				const k = span * 0.17;
 				return at.add(right.mul((hash(seed, j * 3 + 10) - 0.5) * 2 * k)).add(UP.mul((hash(seed, j * 3 + 11) - 0.5) * 2 * k)).add(ahead.mul((hash(seed, j * 3 + 12) - 0.5) * k));
 			};
-			const width = (0.75 + 0.75 * hash(seed, 7)) * (1 + 0.4 * pulse) * (0.4 + 0.6 * mass);
+			const width = (0.75 + 0.75 * hash(seed, 7)) * (1 + 0.4 * pulse) * (0.4 + 0.6 * mass) * fit.width;
 			for (let j = 0; j < WILD_PARTS; j++) draw(w.line[j], point(j), point(j + 1), width * (1 - 0.1 * j), width * (0.9 - 0.1 * j), on ? out : 0);
 		}
 
@@ -839,69 +952,70 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean): () => 
 			const reach = tick === 0 ? 24 : last ? LANCE_RADIUS * 1.45 : LANCE_RADIUS;
 			plate(r.lances[0].shock, C.add(UP.mul(0.2)), ahead, right, 3 + (reach - 3) * math.sqrt(wave), wave < 1 ? (1 - wave * wave) * (last || tick === 0 ? 0.9 : 0.6) : 0);
 		}
-		for (let i = 0; i < 6; i++) {
-			const a = i * TAU / 6 + hash(tick, i) * 0.6;
+		for (let i = 0; i < fit.spikes; i++) {
+			const a = i * TAU / fit.spikes + hash(tick, i) * 0.6;
 			const v = right.mul(math.cos(a)).add(ahead.mul(math.sin(a)));
 			const reach = (8 + hash(tick + 2, i) * 7) * (last ? 1.3 : 1) * outExpo(since / 0.12);
-			draw(r.spikes[i], C.add(v.mul(2)).add(UP.mul(0.2)), C.add(v.mul(2 + reach)).add(UP.mul(0.2)), 2.4, 0.3, low || !erupted ? 0 : clamp01(pulse) * 0.8 * mass, v.Cross(UP));
+			draw(r.spikes[i], C.add(v.mul(2)).add(UP.mul(0.2)), C.add(v.mul(2 + reach)).add(UP.mul(0.2)), 2.4 * fit.width, 0.3 * fit.width, low || !erupted ? 0 : clamp01(pulse) * 0.8 * mass, v.Cross(UP));
 		}
 		const blast = erupted ? math.max(0, 1 - (age - LANCE_ERUPT) / 0.11) : 0;
-		r.flash(C.add(UP.mul(7)), 38 * (1.2 - 0.4 * blast), (calm ? 0.3 : 0.8) * blast, age * 90, GOLD);
+		r.flash(C.add(UP.mul(7)), 38 * (1.2 - 0.4 * blast) * fit.fat, (calm ? 0.3 : 0.8) * blast * fit.glow, age * 90, fit.main, fit.neutral);
 		const gather = smooth(0.95, 1.2, age) * (1 - smooth(1.25, 1.3, age));
-		r.orb(C.add(UP.mul(2.2)), 8 * gather * (1 + 0.15 * math.sin(age * 60)), 0.75 * gather, -age * 200, GOLD);
+		r.orb(C.add(UP.mul(2.2)), 8 * fit.fat * gather * (1 + 0.15 * math.sin(age * 60)), 0.75 * gather * fit.glow, -age * 200, fit.main, fit.neutral);
 		r.lightAt.WorldPosition = C.add(UP.mul(5));
-		r.light.Brightness = (erupted ? 2.4 + 1.6 * pulse + 2 * blast : 0.8 * smooth(0.9, 1.25, age)) * out * (0.3 + 0.7 * mass);
+		r.light.Brightness = (erupted ? 2.4 + 1.6 * pulse + 2 * blast : 0.8 * smooth(0.9, 1.25, age)) * out * (0.3 + 0.7 * mass) * fit.glow;
 
 		// ---- dust rolls outwards from the eruption
 		const roll0 = clamp01((age - LANCE_ERUPT) / 1.1);
-		for (let i = 0; i < 6; i++) {
-			const a = i * TAU / 6 + 0.4;
+		for (let i = 0; i < fit.clouds; i++) {
+			const a = i * TAU / fit.clouds + 0.4;
 			const far = 6 + 13 * outExpo(roll0);
-			r.clouds[i](rel(math.cos(a) * far, 1.6 + roll0 * 1.6, math.sin(a) * far), 6 + 7 * roll0, roll0 > 0 && roll0 < 1 ? 0.5 * (1 - roll0) : 0, i * 60 + age * 20, Color3.fromRGB(255, 196, 148));
+			r.clouds[i](rel(math.cos(a) * far, 1.6 + roll0 * 1.6, math.sin(a) * far), 6 + 7 * roll0, roll0 > 0 && roll0 < 1 ? 0.5 * (1 - roll0) : 0, i * 60 + age * 20, fit.cloud, fit.neutral);
 		}
 
 		// ---- rock chips: thrown at each impact, then tumbling round the pillars
-		for (let i = 0; i < ROCKS; i++) {
+		for (let i = 0; i < fit.rocks; i++) {
 			const rock = r.rocks[i];
 			const k = i % 5;
 			const a = i * 2.39996;
 			const out1 = right.mul(math.cos(a)).add(ahead.mul(math.sin(a)));
 			const size = i % 4 === 1 ? 0.25 + hash(i, 7) * 0.35 : 0.35 + math.pow(hash(i, 7), 2) * 1.6;
+			const chip = size * fit.fat;
 			let pos: Vector3 | undefined;
 			let fade = 0;
 			const t = (age - LANCE_IMPACTS[k]) / 0.45;
 			if (t > 0 && t < 1) {
-				pos = S[k].add(out1.mul(0.8 + (4 + 6 * hash(i, 1)) * t)).add(UP.mul(t * (1 - t) * (12 + hash(i, 2) * 20)));
+				pos = S[k].add(out1.mul(0.8 + (4 + 6 * hash(i, 1)) * t)).add(UP.mul(t * (1 - t) * (12 + hash(i, 2) * 20) * fit.length));
 				fade = t * t * t;
 			} else if (erupted && age < 3.55 && !(low && i % 3 !== 0)) {
 				const e = age - LANCE_ERUPT;
-				const lift = 0.6 + outExpo(e / 0.35) * (1 + hash(i, 4) * 17) + e * (0.4 + hash(i, 5));
+				const lift = 0.6 + (outExpo(e / 0.35) * (1 + hash(i, 4) * 17) + e * (0.4 + hash(i, 5))) * fit.length;
 				const drop = age > 3.25 ? (age - 3.25) * (age - 3.25) * 90 : 0;
 				pos = S[k].add(out1.mul(RADII[k] * 1.6 + 0.6 + hash(i, 6) * 4.5)).add(UP.mul(math.max(0.2, lift - drop)));
 				fade = smooth(3.3, 3.55, age);
 			}
 			rock.Transparency = pos ? fade : 1;
 			if (pos) {
-				rock.Size = new Vector3(1, 0.55 + hash(i, 9) * 0.4, 0.75).mul(size);
+				rock.Size = new Vector3(1, 0.55 + hash(i, 9) * 0.4, 0.75).mul(chip);
 				rock.CFrame = new CFrame(pos).mul(CFrame.Angles(a + age * (2 + hash(i, 3) * 4), age * (1 + hash(i, 8) * 3), a * 2 + age * 3));
 			}
 		}
 
 		// ---- particles
 		r.well.CFrame = new CFrame(C.add(UP.mul(2)));
-		r.inward.Rate = age >= 0.92 && age < 1.18 ? (low ? 120 : 420) : 0;
+		r.inward.Rate = age >= 0.92 && age < 1.18 ? (low ? 120 : 420) * fit.amount : 0;
 		r.field.CFrame = CFrame.lookAt(C.add(UP.mul(0.3)), C.add(UP.mul(0.3)).add(ahead));
-		r.rise.Rate = erupted && age < 3.75 ? (age < LANCE_SUSTAIN_END ? (low ? 70 : 260) : 60) : charge > 0 ? (low ? 50 : 160) : 0;
+		r.rise.Rate = (erupted && age < 3.75 ? (age < LANCE_SUSTAIN_END ? (low ? 70 : 260) : 60) : charge > 0 ? (low ? 50 : 160) : 0) * fit.amount;
 		if (passed(LANCE_ERUPT)) {
 			r.inward.Clear();
 			r.sparkAt.WorldPosition = C.add(UP.mul(1.5));
-			r.burst.Emit(low ? 60 : 200);
-			if (live) camera?.kick(1.5);
+			r.burst.Emit(math.floor((low ? 60 : 200) * fit.amount));
+			if (live) camera?.kick(1.5 * fit.glow);
 		}
 		if (erupted && tick > 0 && passed(lanceTickAt(tick))) {
 			r.sparkAt.WorldPosition = S[1 + (tick % 4)].add(UP.mul(1));
-			r.burst.Emit(low ? 12 : last ? 140 : 45);
-			if (live) camera?.kick(last ? 1.3 : 0.4);
+			r.burst.Emit(math.floor((low ? 12 : last ? 140 : 45) * fit.amount));
+			if (live) camera?.kick((last ? 1.3 : 0.4) * fit.glow);
 		}
 		prev = age;
 	};

@@ -2,6 +2,7 @@
 // tools/make-storm-textures.mjs. An arc is a half ellipse on two curved Beams (body, white-hot edge, black ink); its head and tail
 // sweep by a Transparency sequence. Timing, reach and cut directions come from shared/thousandSlashes. All instances are pooled.
 import { STORM_AUTO_AT, STORM_CUTS, STORM_RADIUS, STORM_TIME } from "shared/thousandSlashes";
+import { ultimateLook } from "./ultimateTier";
 
 const BODY = [
 	["rbxassetid://127728219355786", "rbxassetid://137933852321515"],
@@ -15,6 +16,21 @@ const NEEDLE = "rbxassetid://98691380056383";
 const GOUGE = "rbxassetid://78928716843109";
 const FISSURE = "rbxassetid://126418344613613";
 const POOL = "rbxassetid://122364037561618";
+/** The same shapes in light greys (art-src/storm-neutral), tinted for weapon tiers 1-3; the black inks serve every tier. */
+const NEUTRAL = new Map<string, string>([
+	[BODY[0][0], "rbxassetid://124874080476572"],
+	[BODY[0][1], "rbxassetid://70825485827785"],
+	[BODY[1][0], "rbxassetid://133125499341087"],
+	[BODY[1][1], "rbxassetid://120411765304412"],
+	[EDGE[0], "rbxassetid://116094276618237"],
+	[EDGE[1], "rbxassetid://134413781923170"],
+	[FLURRY[0], "rbxassetid://107288050421913"],
+	[FLURRY[1], "rbxassetid://123659687119765"],
+	[NEEDLE, "rbxassetid://94609965549369"],
+	[GOUGE, "rbxassetid://127985549744954"],
+	[FISSURE, "rbxassetid://107902351619140"],
+	[POOL, "rbxassetid://91112543625856"],
+]);
 
 const FAR = 150;
 /** The blade's outer rim lies this share of a beam's width outside its path. */
@@ -62,6 +78,8 @@ const INK_TINT = new ColorSequence(new Color3(0.55, 0.55, 0.55));
 /** Tint of the finisher's cross flash. */
 const FLASH_TINT = new ColorSequence(Color3.fromRGB(255, 150, 70));
 const WHITE = new ColorSequence(new Color3(1, 1, 1));
+/** Takes the orange rim out of the black inks on tiers 1-3. */
+const INK_DARK = new ColorSequence(new Color3(0.15, 0.15, 0.15));
 /** Stand-ins of a cast that starts before the textures are ready: untextured beams, which need no download. */
 const PLAIN_BODY = new ColorSequence(Color3.fromRGB(255, 80, 12));
 const PLAIN_EDGE = new ColorSequence(Color3.fromRGB(255, 215, 150));
@@ -73,6 +91,108 @@ const PLAIN_TIP = 0.12;
 /** Seconds between the last texture being fetched and the textured look being used. */
 const READY_MARGIN = 1;
 
+/** Colours, brightness and shares of tier 4 for one cast. */
+interface Paint {
+	neutral: boolean;
+	width: number;
+	amount: number;
+	/** Opacity of the echo and ink arcs. */
+	soft: number;
+	/** Opacity of the ground glow. */
+	haze: number;
+	body: ColorSequence;
+	edge: ColorSequence;
+	echo: ColorSequence;
+	/** Short arcs, alternating. */
+	flurry: ColorSequence[];
+	ink: ColorSequence;
+	flurryInk: ColorSequence;
+	needle: ColorSequence;
+	flash: ColorSequence;
+	/** Gouges, fissures and the ground glow. */
+	mark: ColorSequence;
+	ring: ColorSequence;
+	plainBody: ColorSequence;
+	plainEdge: ColorSequence;
+	bodyGlow: number;
+	/** Most a finisher multiplies the body by: a tint turns pale above this. */
+	bodyCap: number;
+	edgeGlow: number;
+	echoGlow: number;
+	flurryGlow: number;
+	needleGlow: number;
+	gougeGlow: number;
+	fissureGlow: number;
+}
+
+/** Tier 4 is the orange-red baked into the textures; tiers 1-3 tint the neutral ones from ultimateLook. */
+function paintFor(tier: number): Paint {
+	if (tier >= 4) {
+		return {
+			neutral: false,
+			width: 1,
+			amount: 1,
+			soft: 1,
+			haze: 1,
+			body: WHITE,
+			edge: WHITE,
+			echo: WHITE,
+			flurry: [WHITE, WHITE],
+			ink: WHITE,
+			flurryInk: INK_TINT,
+			needle: WHITE,
+			flash: FLASH_TINT,
+			mark: WHITE,
+			ring: ORANGE,
+			plainBody: PLAIN_BODY,
+			plainEdge: PLAIN_EDGE,
+			bodyGlow: BODY_GLOW,
+			bodyCap: math.huge,
+			edgeGlow: EDGE_GLOW,
+			echoGlow: ECHO_GLOW,
+			flurryGlow: 2.2,
+			needleGlow: 3,
+			gougeGlow: 1.8,
+			fissureGlow: 1.6,
+		};
+	}
+	const look = ultimateLook(tier);
+	const main = new ColorSequence(look.main);
+	const pale = new ColorSequence(look.pale);
+	const core = new ColorSequence(look.core);
+	const lit = math.max(0.7, look.glow);
+	return {
+		neutral: true,
+		width: look.width,
+		amount: look.amount,
+		soft: look.glow,
+		haze: look.glow * look.glow,
+		body: main,
+		edge: core,
+		echo: new ColorSequence(look.deep),
+		flurry: [main, pale],
+		ink: INK_DARK,
+		flurryInk: INK_DARK,
+		needle: pale,
+		flash: main,
+		mark: main,
+		ring: main,
+		plainBody: main,
+		plainEdge: core,
+		bodyGlow: 1.1,
+		bodyCap: 1.15,
+		edgeGlow: EDGE_GLOW * look.glow,
+		echoGlow: ECHO_GLOW * look.glow,
+		flurryGlow: 1.3 * (0.7 + 0.3 * look.glow),
+		needleGlow: 2 * look.glow,
+		gougeGlow: 1.2 * lit,
+		fissureGlow: 1.3 * lit,
+	};
+}
+
+/** How many of `n` the k-th turn gets when only `share` of them are drawn, spread evenly over the turns. */
+const portion = (k: number, n: number, share: number) => math.floor((k + 1) * n * share + 1e-6) - math.floor(k * n * share + 1e-6);
+
 export interface StormFx {
 	cut(index: number, look: Vector3): void;
 	stop(): void;
@@ -83,6 +203,8 @@ interface Strip {
 	a0: Attachment;
 	a1: Attachment;
 	texture: string;
+	/** Its neutral twin, or `texture` again. */
+	neutral: string;
 	/** Share of the length that crosses the joint with the other half, at the start and the end. */
 	lapIn?: number;
 	lapOut?: number;
@@ -128,6 +250,8 @@ interface Storm {
 	low: boolean;
 	/** This whole cast is drawn without textures. */
 	plain: boolean;
+	/** The weapon tier's look. */
+	paint: Paint;
 	/** Root height above the floor. */
 	height: number;
 	/** Follows the lord. */
@@ -166,10 +290,31 @@ function plainCast(): boolean {
 	return forced || !ready;
 }
 
-/** Texture and colour of a pooled strip for this cast. */
-function dress(s: Strip, plain: boolean, colour: ColorSequence): void {
-	s.beam.Texture = plain ? "" : s.texture;
-	s.beam.Color = plain ? colour : WHITE;
+/** Texture, colour and brightness of a pooled strip for this cast. */
+function dress(s: Strip, storm: Storm, colour: ColorSequence, brightness: number): void {
+	s.beam.Texture = storm.plain ? "" : storm.paint.neutral ? s.neutral : s.texture;
+	s.beam.Color = colour;
+	s.beam.Brightness = brightness;
+}
+
+/** Dresses every pooled strip: a set last used by another tier keeps nothing of it. */
+function paintStorm(storm: Storm): void {
+	const p = storm.paint;
+	const body = storm.plain ? p.plainBody : p.body;
+	const edge = storm.plain ? p.plainEdge : p.edge;
+	for (const arc of storm.arcs) {
+		for (const s of arc.body) dress(s, storm, body, p.bodyGlow);
+		for (const s of arc.edge) dress(s, storm, edge, p.edgeGlow);
+		for (const s of arc.ink) dress(s, storm, p.ink, 1);
+		for (const s of arc.echo) dress(s, storm, p.echo, p.echoGlow);
+	}
+	storm.flurry.forEach((bit, i) => dress(bit.strip, storm, storm.plain ? p.plainBody : p.flurry[i % 2], p.flurryGlow));
+	for (const bit of storm.inks) dress(bit.strip, storm, p.flurryInk, 1);
+	for (const bit of storm.needles) dress(bit.strip, storm, p.needle, p.needleGlow);
+	for (const bit of storm.gouges) dress(bit.strip, storm, p.mark, p.gougeGlow);
+	for (const bit of storm.fissures) dress(bit.strip, storm, p.mark, p.fissureGlow);
+	dress(storm.pool, storm, p.mark, 1.05);
+	for (const s of storm.ring) dress(s, storm, p.ring, 2);
 }
 
 /** The stand-in arc: a solid orange band thinning to both ends, a pale line on its outer rim. */
@@ -224,7 +369,7 @@ function strip(host: BasePart, texture: string, emission: number, brightness: nu
 	beam.ZOffset = z;
 	beam.Enabled = false;
 	beam.Parent = host;
-	return { beam, a0, a1, texture };
+	return { beam, a0, a1, texture, neutral: NEUTRAL.get(texture) ?? texture };
 }
 
 function show(s: Strip, alpha: number): void {
@@ -344,6 +489,7 @@ function makeStorm(): Storm {
 		own: true,
 		low: false,
 		plain: false,
+		paint: paintFor(4),
 		height: 3,
 		follow,
 		world,
@@ -364,12 +510,7 @@ function makeStorm(): Storm {
 		random: new Random(202611),
 		heroRandom: new Random(7312),
 	};
-	for (let i = 0; i < RING; i++) {
-		const piece = strip(follow, "", 0.3, 2, 0.05, 24);
-		piece.beam.Color = ORANGE;
-		storm.ring.push(piece);
-	}
-	for (const bit of storm.inks) bit.strip.beam.Color = INK_TINT;
+	for (let i = 0; i < RING; i++) storm.ring.push(strip(follow, "", 0.3, 2, 0.05, 24));
 	storms.push(storm);
 	return storm;
 }
@@ -446,14 +587,11 @@ function spawnFlurry(storm: Storm, bit: Bit, ink: boolean, life: number): void {
 	const shrink = clearance(storm, centre, f, d, -half, half);
 	f = f.mul(shrink);
 	d = d.mul(shrink);
-	layArc([bit.strip], centre, f, d, -half, half, (ink ? r.NextNumber(2.4, 3.4) : r.NextNumber(2.8, 4.4)) * shrink);
-	if (!ink) {
-		dress(bit.strip, storm.plain, PLAIN_BODY);
-		if (storm.plain) {
-			const wide = bit.strip.beam.Width0 * PLAIN_FLURRY;
-			bit.strip.beam.Width0 = wide * PLAIN_TIP;
-			bit.strip.beam.Width1 = wide;
-		}
+	layArc([bit.strip], centre, f, d, -half, half, (ink ? r.NextNumber(2.4, 3.4) : r.NextNumber(2.8, 4.4)) * shrink * storm.paint.width);
+	if (!ink && storm.plain) {
+		const wide = bit.strip.beam.Width0 * PLAIN_FLURRY;
+		bit.strip.beam.Width0 = wide * PLAIN_TIP;
+		bit.strip.beam.Width1 = wide;
 	}
 	bit.age = 0;
 	bit.life = life;
@@ -485,7 +623,7 @@ function freeBit(list: Bit[]): Bit {
 }
 
 /** A needle flash in the screen plane: `at` in the follow host's space. */
-function needle(storm: Storm, at: Vector3, angle: number, length: number, w: number, life: number, tint = WHITE): void {
+function needle(storm: Storm, at: Vector3, angle: number, length: number, w: number, life: number, tint = storm.paint.needle): void {
 	// no stand-in: a needle is nothing but its texture
 	if (storm.plain) return;
 	const camera = game.Workspace.CurrentCamera;
@@ -496,7 +634,7 @@ function needle(storm: Storm, at: Vector3, angle: number, length: number, w: num
 	bit.strip.beam.Color = tint;
 	bit.strip.a0.Position = at.sub(half);
 	bit.strip.a1.Position = at.add(half);
-	width(bit.strip, w);
+	width(bit.strip, w * storm.paint.width);
 	bit.age = 0;
 	bit.life = life;
 	bit.live = true;
@@ -509,17 +647,18 @@ function layGround(storm: Storm, bit: Bit, a: Vector3, b: Vector3, w: number, li
 	const origin = storm.world.Position;
 	bit.strip.a0.CFrame = CFrame.fromMatrix(a.sub(origin), dir, cross);
 	bit.strip.a1.CFrame = CFrame.fromMatrix(b.sub(origin), dir, cross);
-	width(bit.strip, w);
+	width(bit.strip, w * storm.paint.width);
 	bit.age = 0;
 	bit.life = life;
 	bit.live = true;
 }
 
-function ground(storm: Storm, root: BasePart, finisher: boolean): void {
+function ground(storm: Storm, root: BasePart, index: number, finisher: boolean): void {
 	const r = storm.random;
 	const floor = new Vector3(root.Position.X, root.Position.Y - storm.height, root.Position.Z);
 	const way = (angle: number) => new Vector3(math.cos(angle), 0, math.sin(angle));
-	const count = finisher ? (storm.low ? 9 : FISSURES) : storm.low ? 3 : 7;
+	const full = finisher ? (storm.low ? 9 : FISSURES) : storm.low ? 3 : 7;
+	const count = math.max(1, math.round(full * storm.paint.amount));
 	const turn = r.NextNumber(0, math.pi * 2);
 	for (let i = 0; i < count; i++) {
 		const dir = way(turn + ((i + r.NextNumber(-0.3, 0.3)) / count) * math.pi * 2);
@@ -529,7 +668,8 @@ function ground(storm: Storm, root: BasePart, finisher: boolean): void {
 		layGround(storm, freeBit(storm.fissures), near, far, finisher ? r.NextNumber(2.2, 3.2) : r.NextNumber(1.2, 1.8), finisher ? 0.45 : 0.25);
 	}
 	const marks = storm.low ? GOUGES / 2 : GOUGES;
-	for (let i = 0; i < (storm.low ? 1 : 3); i++) {
+	const cuts = portion(index, storm.low ? 1 : 3, storm.paint.amount);
+	for (let i = 0; i < cuts; i++) {
 		const length = r.NextNumber(5, 8.5);
 		const centre = floor.add(way(r.NextNumber(0, math.pi * 2)).mul(r.NextNumber(3, STORM_RADIUS - length / 2)));
 		const half = way(r.NextNumber(0, math.pi * 2)).mul(length / 2);
@@ -571,7 +711,9 @@ function hero(storm: Storm, shape: Shape, echoOn: boolean, inkOn: boolean): void
 		}
 		if (a.age > arc.age) arc = a;
 	}
-	const { look, cut, w, from, to } = shape;
+	const { look, cut, from, to } = shape;
+	// thinner on a low tier; the radius below grows with it, so the outer rim stays at the reach
+	const w = shape.w * storm.paint.width;
 	const right = look.Cross(Vector3.yAxis);
 	const way = right.mul(cut.X).add(Vector3.yAxis.mul(cut.Y * 0.7)).Unit;
 	const normal = look.Cross(way).Unit;
@@ -596,27 +738,26 @@ function hero(storm: Storm, shape: Shape, echoOn: boolean, inkOn: boolean): void
 	layArc(arc.edge, centre, f, d, from, to, thick * 1.06, LAP);
 	layArc(arc.ink, centre, f.mul(1.07), d.mul(1.07), from, to, thick * 0.62, LAP);
 	layArc(arc.echo, centre.add(new Vector3(0, -0.5, 0)), f.mul(0.82), d.mul(0.82), from, to, thick * 0.8, LAP);
-	for (const s of arc.body) dress(s, storm.plain, PLAIN_BODY);
-	for (const s of arc.edge) dress(s, storm.plain, PLAIN_EDGE);
 	if (storm.plain) plainArc(arc, centre, f, d, from, to, thick);
-	for (const s of arc.body) s.beam.Brightness = BODY_GLOW * shape.glow;
-	for (const s of arc.edge) s.beam.Brightness = EDGE_GLOW * shape.glow;
-	for (const s of arc.echo) s.beam.Brightness = ECHO_GLOW * shape.glow;
+	const p = storm.paint;
+	for (const s of arc.body) s.beam.Brightness = p.bodyGlow * math.min(shape.glow, p.bodyCap);
+	for (const s of arc.edge) s.beam.Brightness = p.edgeGlow * shape.glow;
+	for (const s of arc.echo) s.beam.Brightness = p.echoGlow * shape.glow;
 	arc.strength = shape.strength;
 	storm.launched.hero++;
 	arc.age = 0;
 	arc.life = shape.life;
 	arc.live = true;
 	arc.echoOn = echoOn && !storm.low && !storm.plain;
-	arc.inkOn = inkOn && !storm.low && !storm.plain;
+	arc.inkOn = inkOn && !storm.low && !storm.plain && p.amount >= 0.3;
 }
 
 /** One of the storm's own hero arcs: any heading around the lord, any tilt, thinner and dimmer than the hand's. */
-function autoArc(storm: Storm, index: number): void {
+function autoArc(storm: Storm, index: number, nth: number): void {
 	const r = storm.heroRandom;
 	// the golden angle keeps neighbours apart whatever the start
-	const heading = index * 2.39996 + r.NextNumber(-0.4, 0.4);
-	const roll = r.NextNumber(-0.75, 0.75) + (index % 2 === 0 ? 0 : math.pi);
+	const heading = nth * 2.39996 + r.NextNumber(-0.4, 0.4);
+	const roll = r.NextNumber(-0.75, 0.75) + (nth % 2 === 0 ? 0 : math.pi);
 	const half = math.rad(r.NextNumber(45, 55));
 	hero(
 		storm,
@@ -669,14 +810,16 @@ function cutStorm(storm: Storm, index: number, flat: Vector3): void {
 			true,
 			true,
 		);
-		needle(
-			storm,
-			look.mul(r.NextNumber(5, 8)).add(new Vector3(r.NextNumber(-3, 3), r.NextNumber(0, 3), r.NextNumber(-2, 2))),
-			r.NextNumber(0.4, 1.1) * (r.NextInteger(0, 1) === 0 ? 1 : -1),
-			r.NextNumber(8, 12),
-			r.NextNumber(0.6, 0.9),
-			0.08,
-		);
+		if (portion(index, 1, storm.paint.amount) > 0) {
+			needle(
+				storm,
+				look.mul(r.NextNumber(5, 8)).add(new Vector3(r.NextNumber(-3, 3), r.NextNumber(0, 3), r.NextNumber(-2, 2))),
+				r.NextNumber(0.4, 1.1) * (r.NextInteger(0, 1) === 0 ? 1 : -1),
+				r.NextNumber(8, 12),
+				r.NextNumber(0.6, 0.9),
+				0.08,
+			);
+		}
 		storm.flash = math.max(storm.flash, 0.2);
 	} else {
 		// overhead: from behind the lord's head down to the ground ahead
@@ -722,13 +865,14 @@ function cutStorm(storm: Storm, index: number, flat: Vector3): void {
 			true,
 		);
 		const at = look.mul(6).add(new Vector3(0, 5, 0));
-		for (const sign of [1, -1]) {
-			needle(storm, at, sign * 0.75, 14, 1.2, 0.22, FLASH_TINT);
-			needle(storm, at.add(new Vector3(0, -0.5, 0)), sign * 0.55, 8, 0.7, 0.16, FLASH_TINT);
-		}
+		// the large cross first, then the small one as far as the tier goes
+		const flash = storm.paint.flash;
+		const needles = math.max(2, math.round(4 * storm.paint.amount));
+		for (const sign of [1, -1]) needle(storm, at, sign * 0.75, 14, 1.2, 0.22, flash);
+		for (let i = 0; i < needles - 2; i++) needle(storm, at.add(new Vector3(0, -0.5, 0)), (i === 0 ? 1 : -1) * 0.55, 8, 0.7, 0.16, flash);
 		storm.flash = 0.6;
 	}
-	if (!storm.plain) ground(storm, root, finisher);
+	if (!storm.plain) ground(storm, root, index, finisher);
 }
 
 function stepStorm(storm: Storm, dt: number): void {
@@ -760,18 +904,23 @@ function stepStorm(storm: Storm, dt: number): void {
 	storm.pool.a0.CFrame = new CFrame(-poolHalf, floor, 0).mul(CFrame.Angles(-math.pi / 2, 0, 0));
 	storm.pool.a1.CFrame = new CFrame(poolHalf, floor, 0).mul(CFrame.Angles(-math.pi / 2, 0, 0));
 	width(storm.pool, poolHalf * 2);
-	show(storm.pool, storm.plain ? 0 : (0.65 + storm.flash) * math.max(ambient, storm.flash > 0.3 ? last : 0));
+	show(storm.pool, storm.plain ? 0 : (0.65 + storm.flash) * storm.paint.haze * math.max(ambient, storm.flash > 0.3 ? last : 0));
 	const rim = new Vector3(0, floor + 0.04, 0);
 	for (let i = 0; i < 2; i++) {
 		const pieces = [storm.ring[i * 2], storm.ring[i * 2 + 1]];
-		layArc(pieces, rim, Vector3.xAxis.mul(STORM_RADIUS), Vector3.zAxis.mul(STORM_RADIUS), math.pi * i, math.pi * (i + 1), RING_WIDTH);
+		layArc(pieces, rim, Vector3.xAxis.mul(STORM_RADIUS), Vector3.zAxis.mul(STORM_RADIUS), math.pi * i, math.pi * (i + 1), RING_WIDTH * math.max(0.6, storm.paint.width));
 	}
 	const rimAlpha = master * math.min(1, age / 0.08) * (1 - smooth(STORM_TIME - 0.4, STORM_TIME - 0.02, age));
 	for (const s of storm.ring) show(s, rimAlpha * 0.9);
 
 	while (storm.auto < AUTO_AT.size() && age >= AUTO_AT[storm.auto]) {
 		const index = storm.auto++;
-		if (storm.stopAt === undefined && (!storm.low || AUTO_SPARSE.includes(index))) autoArc(storm, index);
+		const sparse = AUTO_SPARSE.indexOf(index);
+		if (storm.stopAt !== undefined || (storm.low && sparse < 0)) continue;
+		// a low tier draws an even share of them (at least one of the few on a weak device)
+		const turn = storm.low ? sparse : index;
+		const amount = storm.low ? math.max(0.25, storm.paint.amount) : storm.paint.amount;
+		if (portion(turn, 1, amount) > 0) autoArc(storm, index, math.floor(index * storm.paint.amount));
 	}
 
 	for (const arc of storm.arcs) {
@@ -791,12 +940,14 @@ function stepStorm(storm: Storm, dt: number): void {
 		arc.body.forEach((s, i) => sweep(s, i * 0.5, head, tail, fade));
 		// the white edge leads and goes out first
 		arc.edge.forEach((s, i) => sweep(s, i * 0.5, head + 0.02, tail * 1.1, fade));
-		arc.ink.forEach((s, i) => sweep(s, i * 0.5, head - 0.08, tail, arc.inkOn ? fade * 0.95 : 0));
-		arc.echo.forEach((s, i) => sweep(s, i * 0.5, head - 0.25, tail - 0.1, arc.echoOn ? fade * 0.45 : 0));
+		arc.ink.forEach((s, i) => sweep(s, i * 0.5, head - 0.08, tail, arc.inkOn ? fade * 0.95 * storm.paint.soft : 0));
+		arc.echo.forEach((s, i) => sweep(s, i * 0.5, head - 0.25, tail - 0.1, arc.echoOn ? fade * 0.45 * storm.paint.soft : 0));
 	}
 
-	const flurry = storm.low ? (storm.own ? 8 : FLURRY_ARCS / 2) : FLURRY_ARCS;
-	const inks = storm.low ? FLURRY_INKS / 2 : FLURRY_INKS;
+	const amount = storm.paint.amount;
+	const flurry = math.round((storm.low ? (storm.own ? 8 : FLURRY_ARCS / 2) : FLURRY_ARCS) * amount);
+	// the lowest tier is a clean cut: no black ink
+	const inks = amount < 0.3 ? 0 : math.round((storm.low ? FLURRY_INKS / 2 : FLURRY_INKS) * amount);
 	const step = (list: Bit[], slots: Slot[], count: number, ink: boolean) => {
 		list.forEach((bit, i) => {
 			if (bit.live) {
@@ -813,7 +964,7 @@ function stepStorm(storm: Storm, dt: number): void {
 					else storm.launched.flurry++;
 				}
 			}
-			if (bit.live) sweepBit(bit, ambient);
+			if (bit.live) sweepBit(bit, ink ? ambient * storm.paint.soft : ambient);
 			else bit.strip.beam.Enabled = false;
 		});
 	};
@@ -858,7 +1009,7 @@ function run(): void {
 	});
 }
 
-export function startStorm(root: BasePart, own: boolean): StormFx {
+export function startStorm(root: BasePart, own: boolean, tier: number): StormFx {
 	build();
 	const storm = storms.find((s) => !s.busy) ?? makeStorm();
 	storm.serial++;
@@ -871,6 +1022,8 @@ export function startStorm(root: BasePart, own: boolean): StormFx {
 	const touch = game.GetService("UserInputService").PreferredInput === Enum.PreferredInput.Touch;
 	storm.low = !own || touch || lowQuality();
 	storm.plain = plainCast();
+	storm.paint = paintFor(tier);
+	paintStorm(storm);
 	storm.flash = 0;
 	storm.nextGouge = 0;
 	storm.random = new Random(202611);
@@ -918,6 +1071,7 @@ export function stormPreload(extra: string[] = []): void {
 	warmed = true;
 	const part = hostPart(game.Workspace, "StormWarm");
 	const all = [...BODY[0], ...BODY[1], ...EDGE, ...INK, ...FLURRY, FLURRY_INK, NEEDLE, GOUGE, FISSURE, POOL, ...extra];
+	NEUTRAL.forEach((id) => all.push(id));
 	all.forEach((id, i) => {
 		const s = strip(part, id, 0, 1, 0, 1, true);
 		const x = (i / (all.size() - 1) - 0.5) * WARM_SPREAD;

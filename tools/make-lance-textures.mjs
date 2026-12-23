@@ -1,10 +1,12 @@
-// Textures of the spear ultimate (src/client/thunderLancesFx.ts). Usage: node tools/make-lance-textures.mjs [outDir]
+// Textures of the spear ultimate (src/client/thunderLancesFx.ts). Usage: node tools/make-lance-textures.mjs [outDir] [neutral]
+// `neutral` writes grey-to-white copies (same alpha) into art-src/lance-neutral, for the tiers that tint their own colour.
 // Ported from the shaders of 00GameDevs "Ultimate Thunder Lance Array" (MIT, docs/THIRD-PARTY.md): the ground seal, pillar
 // bolt network, dark veins, helix blade and blast ring, baked on the CPU. A Beam runs rows along its length.
-import { deflateSync } from 'node:zlib';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { deflateSync, inflateSync } from 'node:zlib';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 
-const out = process.argv[2] ?? 'art-src/lance';
+const neutral = process.argv.includes('neutral');
+const out = process.argv.slice(2).find((a) => a !== 'neutral') ?? (neutral ? 'art-src/lance-neutral' : 'art-src/lance');
 mkdirSync(out, { recursive: true });
 const { PI, sin, cos, exp, pow, max, min, floor, abs, round, hypot, atan2, sqrt } = Math;
 const cl = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
@@ -36,6 +38,21 @@ function tex(name, W, H, f) {
     for (let k = 0; k < 3; k++) raw[i + k] = round(cl(c[k], 0, 255));
     raw[i + 3] = round(255 * cl(a));
   }
+  save(name, W, H, raw);
+}
+/** Colour to luminance; the brightest of the body (98th percentile by alpha) becomes white, shades are lifted. */
+function grey(raw, W, H) {
+  const hist = new Float64Array(256);
+  const luma = (i) => 0.299 * raw[i] + 0.587 * raw[i + 1] + 0.114 * raw[i + 2];
+  let total = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * (W * 4 + 1) + 1 + x * 4; hist[round(luma(i))] += raw[i + 3]; total += raw[i + 3]; }
+  let top = 255, above = 0;
+  while (top > 1 && (above += hist[top]) < total * 0.02) top--;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * (W * 4 + 1) + 1 + x * 4; raw.fill(round(255 * pow(cl(luma(i) / top), 0.6)), i, i + 3); }
+}
+function save(name, W, H, raw) {
+  if (neutral && name === 'kink') return; // white already
+  if (neutral) grey(raw, W, H);
   const h = Buffer.alloc(13); h.writeUInt32BE(W, 0); h.writeUInt32BE(H, 4); h[8] = 8; h[9] = 6;
   raw[raw.length - 1] = name === "blade" ? 9 : 2; // The first upload of this set never loaded in Beams; Roblox gives an identical image its old id again.
   writeFileSync(`${out}/${name}.png`, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', h), chunk('IDAT', deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]));
@@ -209,3 +226,28 @@ tex('cloud', 256, 256, (u, v) => {
   const a = sm(1, 0.05, r + (0.5 - n) * 0.8) * sm(1, 0.6, hypot(x, y));
   return [a * 0.85, mix(mix([78, 96, 150], [128, 146, 190], sm(0.45, 0.75, n)), MID, sm(0.48, 0.7, u + (n - 0.5) * 0.3))];
 });
+// ---- the mote, flare and streak of make-beam-textures.mjs are warm: grey copies of them.
+/** Rows of an 8 bit RGBA PNG, each behind a zero filter byte. */
+function load(path) {
+  const file = readFileSync(path), data = [];
+  let W = 0, H = 0;
+  for (let at = 8; at < file.length;) {
+    const n = file.readUInt32BE(at), type = file.toString('latin1', at + 4, at + 8), body = file.subarray(at + 8, at + 8 + n);
+    if (type === 'IHDR') { W = body.readUInt32BE(0); H = body.readUInt32BE(4); if (body[8] !== 8 || body[9] !== 6) throw new Error(`${path}: not RGBA8`); }
+    if (type === 'IDAT') data.push(body);
+    at += n + 12;
+  }
+  const raw = inflateSync(Buffer.concat(data)), row = W * 4 + 1;
+  for (let y = 0; y < H; y++) {
+    const filter = raw[y * row];
+    for (let x = 1; x < row; x++) {
+      const i = y * row + x, a = x > 4 ? raw[i - 4] : 0, b = y > 0 ? raw[i - row] : 0, c = x > 4 && y > 0 ? raw[i - row - 4] : 0;
+      const p = a + b - c, pa = abs(p - a), pb = abs(p - b), pc = abs(p - c);
+      const add = [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][filter];
+      raw[i] = (raw[i] + add) & 255;
+    }
+    raw[y * row] = 0;
+  }
+  return [W, H, raw];
+}
+if (neutral) for (const name of ['streak', 'flare', 'mote']) save(name, ...load(`art-src/beam/${name}.png`));

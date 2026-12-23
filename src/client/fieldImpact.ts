@@ -1,6 +1,7 @@
 import { BEAM_HITS } from "shared/chargedBeam";
 import { isFinisher } from "shared/spearCombo";
 import { beamStrike } from "./chargedBeamFx";
+import { heldTier, ultimateLook } from "./ultimateTier";
 import { beamHitSound, lanceHitSound } from "./armoryFx";
 import type { LordWeapon } from "shared/net";
 import { play } from "./sfx";
@@ -21,8 +22,6 @@ let last = -1;
 let amplitude = 0;
 let direction = 1;
 let flowUntil = 0;
-const LANCE_TINT = Color3.fromRGB(255,184,41);
-const STORM_TINT = Color3.fromRGB(255,85,20);
 const paused = new Map<AnimationTrack, { speed: number; resumeAt: number }>();
 function freeze(model: Model | undefined, resumeAt: number) {
 	const animator = model?.FindFirstChildOfClass("Humanoid")?.FindFirstChildOfClass("Animator");
@@ -212,7 +211,8 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 	const lance = count <= -50 ? -count - 50 : undefined;
 	const beam = count <= -30 && lance === undefined ? -count - 30 : undefined;
 	const wave = count <= -10 && count > -30 ? -count - 10 : undefined;
-	const tint = wave !== undefined ? STORM_TINT : lance !== undefined ? LANCE_TINT : palette[weapon];
+	const tier = attacker ? heldTier(attacker) : 1;
+	const tint = wave !== undefined || beam !== undefined || lance !== undefined ? ultimateLook(tier).main : palette[weapon];
 	const finisher = wave === STORM_HITS - 1 || beam === BEAM_HITS - 1 || lance === LANCE_HITS - 1;
 	// The storm cuts in quick succession and never stops the lord: a light camera kick for each tick, the full one for the last.
 	const flowing = wave !== undefined || beam !== undefined || lance !== undefined || (now < flowUntil && attacker === me.Character);
@@ -236,7 +236,7 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 		}
 		const from = attacker?.FindFirstChild("HumanoidRootPart");
 		const look = from?.IsA("BasePart") ? from.CFrame.LookVector : Vector3.zAxis;
-		beamStrike(point, new Vector3(look.X, 0, look.Z).Unit, finisher);
+		beamStrike(point, new Vector3(look.X, 0, look.Z).Unit, finisher, tier);
 	} else if (wave !== undefined) {
 		const first = wave !== stormTick || now - stormAt > 0.15;
 		if (first) {

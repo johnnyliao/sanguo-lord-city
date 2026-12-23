@@ -1,10 +1,12 @@
-// Textures of the fan ultimate, the charged beam (src/client/chargedBeamFx.ts). Usage: node tools/make-beam-textures.mjs [outDir]
+// Textures of the fan ultimate, the charged beam (src/client/chargedBeamFx.ts). Usage: node tools/make-beam-textures.mjs [outDir] [neutral]
+// `neutral`: same alpha and shapes, colour as luminance only, for tiers that tint the beam (default outDir art-src/beam-neutral).
 // Ported from 00GameDevs "Charged Light Cannon" (MIT, docs/THIRD-PARTY.md): the gaussian core / sheath / halo of its arc shader
 // and the noise fibres of its variant 2, baked on the CPU. A Beam runs rows along its length, so body and streak tile vertically.
 import { deflateSync } from 'node:zlib';
 import { writeFileSync, mkdirSync } from 'node:fs';
 
-const out = process.argv[2] ?? 'art-src/beam';
+const neutral = process.argv.includes('neutral');
+const out = process.argv.slice(2).find((a) => a !== 'neutral') ?? (neutral ? 'art-src/beam-neutral' : 'art-src/beam');
 mkdirSync(out, { recursive: true });
 const { PI, sin, cos, exp, pow, max, floor, abs, round, hypot, atan2 } = Math;
 const cl = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
@@ -37,7 +39,9 @@ function tex(name, W, H, f) {
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const [a, c] = f((y + 0.5) / H, (x + 0.5) / W);
     const i = (y * W + x) * 4;
-    for (let k = 0; k < 3; k++) px[i + k] = c[k];
+    // PALE and brighter become white, so GOLD is light grey and DEEP keeps its shading.
+    const grey = neutral ? (c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114) * (255 / 235) : 0;
+    for (let k = 0; k < 3; k++) px[i + k] = neutral ? grey : c[k];
     px[i + 3] = 255 * cl(a);
   }
   png(name, W, H, px);

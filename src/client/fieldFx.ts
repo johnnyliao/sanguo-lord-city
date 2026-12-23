@@ -20,6 +20,7 @@ import { advanceCombo, resetSpearCombo, SWORD_WAVE_ROLL } from "./comboStrokes";
 import { LordFx } from "./lordFx";
 import { createWeaponSwing, equipFieldWeapon } from "./fieldWeapon";
 import type { MatchCtx } from "./fxUtil";
+import { heldTier } from "./ultimateTier";
 
 const Players = game.GetService("Players");
 const Workspace = game.GetService("Workspace");
@@ -200,7 +201,7 @@ export function createFieldFx(): FieldFx {
 		// No ribbon Trail during the storm: each cut draws its own arc.
 		const tip = held?.FindFirstChild("StrikeTrail", true);
 		if (tip?.IsA("Trail")) tip.Enabled = false;
-		const storm = startStorm(root, own);
+		const storm = startStorm(root, own, heldTier(model));
 		const silence = own ? playUltimateScore("sword") : undefined;
 		const began = os.clock();
 		let stroke = 0;
@@ -246,7 +247,7 @@ export function createFieldFx(): FieldFx {
 		const player = Players.GetPlayerFromCharacter(model);
 		const own = model === Players.LocalPlayer.Character;
 		const release = channel?.();
-		const beam = startBeam(model, root, own);
+		const beam = startBeam(model, root, own, heldTier(model));
 		const began = os.clock();
 		let conn: RBXScriptConnection | undefined = undefined;
 		const stop = () => {

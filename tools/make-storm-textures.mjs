@@ -1,11 +1,15 @@
-// Textures of the sword ultimate 一瞬千斬 (src/client/thousandSlashesFx.ts). Usage: node tools/make-storm-textures.mjs [outDir]
+// Textures of the sword ultimate 一瞬千斬 (src/client/thousandSlashesFx.ts). Usage: node tools/make-storm-textures.mjs [outDir] [neutral]
 // The shader maths is ported from 00GameDevs "Thousand Slashes" (MIT, docs/THIRD-PARTY.md), evaluated per pixel on the CPU.
 // A Beam runs its texture's rows along its length (top row = Attachment0) and the left column on the +Y side, so u (along the arc)
 // is the image height and v (across the blade, 0 = outer rim) its width. _h / _t are the two halves of one arc (u 0..0.5, 0.5..1).
 import { deflateSync } from 'node:zlib';
 import { writeFileSync, mkdirSync } from 'node:fs';
 
+// neutral: the same shapes in light greys, to be tinted by Beam.Color (weapon tiers 1-3): art-src/storm-neutral.
+const neutral = process.argv[3] === 'neutral';
 const out = process.argv[2] ?? 'art-src/storm';
+/** Luminance with the orange body lifted to near white; the inner shading stays. */
+const grey = (r, g, b) => 255 * Math.pow(Math.min(1, (0.299 * r + 0.587 * g + 0.114 * b) / 140), 0.6);
 mkdirSync(out, { recursive: true });
 const { PI, sin, exp, pow, min, max, floor, abs, round, hypot, atan2 } = Math;
 const cl = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
@@ -59,6 +63,7 @@ function tex(name, W, H, f, u0 = 0, u1 = 1) {
     for (let k = 0; k < 3; k++) px[i4 + k] = a > 1e-3 ? c[k] / a : c0[k] / (s * s);
     px[i4 + 3] = border ? 0 : 255 * a / (s * s);
   }
+  if (neutral) for (let i = 0; i < px.length; i += 4) px[i] = px[i + 1] = px[i + 2] = grey(px[i], px[i + 1], px[i + 2]);
   png(name, W, H, px);
   made.push({ name, W, H, px });
 }

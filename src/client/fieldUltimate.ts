@@ -1,6 +1,7 @@
 import { LANCE_SUSTAIN_END } from "shared/thunderLances";
 import { lanceSound } from "./armoryFx";
 import { startLances } from "./thunderLancesFx";
+import { heldTier } from "./ultimateTier";
 
 const RunService = game.GetService("RunService");
 const Players = game.GetService("Players");
@@ -10,7 +11,7 @@ const casts = new Map<Model, () => void>();
 export function castLances(model: Model, held: Instance | undefined, origin: Vector3, aim: Vector3, own: boolean) {
 	casts.get(model)?.();
 	const player = Players.GetPlayerFromCharacter(model);
-	const stopArray = startLances(origin, aim, own);
+	const stopArray = startLances(origin, aim, own, heldTier(model));
 	const hush = own ? lanceSound() : undefined;
 	const began = os.clock();
 	let conn: RBXScriptConnection | undefined = undefined;
