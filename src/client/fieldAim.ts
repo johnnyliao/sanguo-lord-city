@@ -203,6 +203,7 @@ function easeTo(root: BasePart, aim: Vector3, dt: number) {
 /** The swing's facing is held this long past the cooldown, then the held lock takes the body over. */
 const LINGER = 0.15;
 /** Turn rates (radians a second) of the body between swings and of the beam, which sweeps with weight. */
+const SWING_TURN_RATE = 24;
 const TRACK_RATE = 14;
 const BEAM_RATE = 7;
 
@@ -267,7 +268,6 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 	hold(lord, root, enemies, range);
 	const fixed = spear !== undefined ? spear.contacts[spear.contacts.size() - 1] + 0.09 : 0.115;
 	const release = cooldown + LINGER;
-	face(root, dir);
 	turn = run.PreSimulation.Connect((dt) => {
 		const age = os.clock() - now;
 		// Same validity as the held lock (holds): target gone, dead, or the lord can no longer turn.
@@ -281,7 +281,7 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 			return;
 		}
 		// Only the spear samples live facing at its contacts. Never redirect a released fan.
-		if (age < fixed) face(root, weapon === "spear" ? spearFacing(dir, target.part.Position.sub(root.Position)) : dir);
+		if (age < fixed) turnTo(root, weapon === "spear" ? spearFacing(dir, target.part.Position.sub(root.Position)) : dir, SWING_TURN_RATE, dt);
 		else turnTo(root, flatDir(target.part.Position.sub(root.Position)) ?? dir, TRACK_RATE, dt);
 	});
 	return { dir, target: weapon === "spear" ? target.model : undefined };

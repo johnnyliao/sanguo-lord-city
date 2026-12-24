@@ -43,7 +43,10 @@ const SWING_TIME = 0.6;
 /** A blow only lands while the target is still within reach + this slack and in front of the enemy (dot > SWING_FRONT). */
 const REACH_SLACK = 1;
 const SWING_FRONT = 0.3;
-const RETARGET_EVERY = 0.3;
+const RETARGET_EVERY = 0.1;
+const TURN_RATE = 14;
+const STAND_UP_TIME = 0.2;
+const RUN_STOP_HYSTERESIS = 0.1;
 const FADE_TIME = 1.5;
 const CLEANUP_AFTER = 2;
 const RECOIL = 0.085;
@@ -100,6 +103,9 @@ interface Enemy {
 	/** The walk / idle / run clips and the swing clip (undefined when it failed to load). */
 	anims: EnemyAnims;
 	swing: Swing | undefined;
+	standingUp?: { from: CFrame; to: CFrame; startedAt: number };
+	moving: boolean;
+	stopRunAt: number;
 }
 
 interface EnemyAnims {
@@ -217,6 +223,8 @@ export function playMoveAnims(humanoid: Humanoid, attackId: string): EnemyAnims 
 	const idle = loadTrack(animator, IDLE_ID, true);
 	const run = loadTrack(animator, RUN_ID, true);
 	const attack = loadTrack(animator, attackId, false);
+	if (idle !== undefined) idle.Priority = Enum.AnimationPriority.Idle;
+	if (run !== undefined) run.Priority = Enum.AnimationPriority.Movement;
 	if (attack !== undefined) attack.Priority = Enum.AnimationPriority.Action;
 	idle?.Play();
 	return { idle, run, attack };
@@ -276,14 +284,25 @@ function onDied(e: Enemy): void {
 	fadeAndRemove(e.model);
 }
 
-/** Turns the enemy's root to face `point` (flat, the enemy stays upright). */
-function faceTowards(root: BasePart, point: Vector3): void {
-	const flat = new Vector3(point.X, root.Position.Y, point.Z);
-	if (flat.sub(root.Position).Magnitude < 0.01) return;
-	root.CFrame = CFrame.lookAt(root.Position, flat);
+/** Smoothly turns the enemy's root toward `point` (flat, upright) at up to `rate` rad/s. */
+function faceTowards(root: BasePart, point: Vector3, dt: number, rate = TURN_RATE): void {
+	const delta = new Vector3(point.X - root.Position.X, 0, point.Z - root.Position.Z);
+	if (delta.Magnitude < 0.01) return;
+	const goal = delta.Unit;
+	const look = new Vector3(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z);
+	if (look.Magnitude < 0.01) {
+		root.CFrame = CFrame.lookAt(root.Position, root.Position.add(goal));
+		return;
+	}
+	const cur = look.Unit;
+	const angle = math.atan2(cur.Z * goal.X - cur.X * goal.Z, cur.Dot(goal));
+	if (math.abs(angle) < 0.005) return;
+	const stepAngle = math.clamp(angle, -rate * dt, rate * dt);
+	const nextDir = CFrame.Angles(0, stepAngle, 0).VectorToWorldSpace(cur);
+	root.CFrame = CFrame.lookAt(root.Position, root.Position.add(nextDir));
 }
 
-/** Starts a swing at `target`: the enemy stops, turns to it and stands for WINDUP (the telegraph); the clip and the blow follow. */
+/** Starts a swing at `target`: the enemy stops, smoothly turns to it during WINDUP (keeping idle alive so there is no dead pose gap), then swings. */
 function startSwing(e: Enemy, target: BasePart, now: number): void {
 	e.nextAttack = now + e.cooldown;
 	e.swing = {
@@ -295,15 +314,17 @@ function startSwing(e: Enemy, target: BasePart, now: number): void {
 		resolved: false,
 	};
 	e.humanoid.MoveTo(e.root.Position);
-	faceTowards(e.root, target.Position);
-	e.anims.run?.Stop(0.1);
-	e.anims.idle?.Stop(0.1);
+	e.humanoid.AutoRotate = false;
+	e.stopRunAt = 0;
+	e.anims.run?.Stop(0.12);
+	if (e.anims.idle?.IsPlaying === false) e.anims.idle.Play(0.12);
 }
 
 /** Ends a swing early (knock-back, death). */
 function cancelSwing(e: Enemy): void {
 	e.swing = undefined;
-	e.anims.attack?.Stop(0);
+	e.humanoid.AutoRotate = true;
+	e.anims.attack?.Stop(0.08);
 }
 
 /** The blow: lands only if the target is still in reach + REACH_SLACK and in front of the enemy. */
@@ -335,17 +356,21 @@ function strike(e: Enemy, target: BasePart): void {
 		}
 		const before = hum.Health;
 		applyBlow(e.model, player, hum, damage, absorbed);
-		npcHit(player, e.model, hum, before);
-		if (hum.Health > 0 && hum.Health < before && dist > 0.01 && !target.Anchored && target.AssemblyMass < math.huge && !hum.PlatformStand) {
-			target.ApplyImpulse(to.Unit.mul(target.AssemblyMass * 7));
-		}
+		const knock =
+			hum.Health > 0 && hum.Health < before && dist > 0.01 && !target.Anchored && !hum.PlatformStand
+				? to.Unit.mul(14)
+				: undefined;
+		npcHit(player, e.model, hum, before, knock);
 	} else hum.TakeDamage(damage);
 }
 
 /** Advances the swing in progress: clip start, the blow, and the end (the idle clip comes back). */
-function updateSwing(e: Enemy, now: number): void {
+function updateSwing(e: Enemy, now: number, dt: number): void {
 	const s = e.swing;
 	if (s === undefined) return;
+	if (!s.played && s.target.Parent !== undefined) {
+		faceTowards(e.root, s.target.Position, dt);
+	}
 	if (!s.played && now >= s.playAt) {
 		s.played = true;
 		// Commit to the direction shown during windup. Sidestepping still dodges.
@@ -355,7 +380,7 @@ function updateSwing(e: Enemy, now: number): void {
 			if (room > 0.5) e.humanoid.MoveTo(e.root.Position.add(forward.mul(math.min(room, 3.5))));
 		}
 		npcSweep(e.model);
-		e.anims.attack?.Play(0.05);
+		e.anims.attack?.Play(0.08);
 	}
 	if (!s.resolved && now >= s.impactAt) {
 		s.resolved = true;
@@ -363,8 +388,9 @@ function updateSwing(e: Enemy, now: number): void {
 	}
 	if (now >= s.endAt) {
 		e.swing = undefined;
+		e.humanoid.AutoRotate = true;
 		e.anims.attack?.Stop(0.15);
-		e.anims.idle?.Play(0.15);
+		if (e.anims.idle?.IsPlaying === false) e.anims.idle.Play(0.15);
 	}
 }
 
@@ -373,7 +399,7 @@ function updateSwing(e: Enemy, now: number): void {
  * stud above the floor; turning it upright there would push its legs into the floor. The root is raised to at least the
  * standing height above the floor found by a downward raycast (or by HipHeight when nothing is below).
  */
-function standUp(e: Enemy): void {
+function standUpTarget(e: Enemy): CFrame {
 	const pos = e.root.Position;
 	const params = new RaycastParams();
 	params.RespectCanCollide = true;
@@ -392,11 +418,10 @@ function standUp(e: Enemy): void {
 		const up = e.root.CFrame.UpVector;
 		flat = new Vector3(-up.X, 0, -up.Z).mul(look.Y >= 0 ? 1 : -1);
 	}
-	e.root.CFrame = flat.Magnitude > 0.05 ? CFrame.lookAt(at, at.add(flat.Unit)) : new CFrame(at);
-	e.root.AssemblyLinearVelocity = Vector3.zero;
+	return flat.Magnitude > 0.05 ? CFrame.lookAt(at, at.add(flat.Unit)) : new CFrame(at);
 }
 
-function step(): void {
+function step(dt: number): void {
 	const now = os.clock();
 	for (const [, e] of enemies) {
 		if (e.dead || e.humanoid.Health <= 0) continue;
@@ -422,32 +447,59 @@ function step(): void {
 		}
 		if (now < e.stunUntil) continue;
 		e.pullCenter = undefined;
-		if (e.humanoid.PlatformStand || e.root.CFrame.UpVector.Y < 0.65) {
-			e.humanoid.PlatformStand = false;
+		if (e.standingUp !== undefined) {
+			const t = math.clamp((now - e.standingUp.startedAt) / STAND_UP_TIME, 0, 1);
+			const alpha = t * t * (3 - 2 * t);
+			e.root.CFrame = e.standingUp.from.Lerp(e.standingUp.to, alpha);
+			e.root.AssemblyLinearVelocity = Vector3.zero;
 			e.root.AssemblyAngularVelocity = Vector3.zero;
-			standUp(e);
-			e.humanoid.ChangeState(Enum.HumanoidStateType.GettingUp);
+			if (t >= 1) {
+				e.standingUp = undefined;
+				e.humanoid.PlatformStand = false;
+				e.humanoid.ChangeState(Enum.HumanoidStateType.GettingUp);
+			}
+			continue;
 		}
-		// Counter movement overshoot without teleporting through walls or imparting vertical force.
+		if (e.humanoid.PlatformStand || e.root.CFrame.UpVector.Y < 0.65) {
+			e.humanoid.PlatformStand = true;
+			e.root.AssemblyLinearVelocity = Vector3.zero;
+			e.root.AssemblyAngularVelocity = Vector3.zero;
+			e.standingUp = { from: e.root.CFrame, to: standUpTarget(e), startedAt: now };
+			continue;
+		}
+		// Server-led smooth braking near meleeGap: stop MoveTo cleanly and apply only gentle damped pushback when overlapping.
 		const foe = e.target;
 		if (foe?.Parent) {
 			const delta = e.root.Position.sub(foe.Position);
 			const away = new Vector3(delta.X, 0, delta.Z);
 			const short = meleeGap(e.kind) - away.Magnitude;
-			if (short > -4 && math.abs(delta.Y) <= MELEE_HEIGHT) {
+			if (short > -2.5 && math.abs(delta.Y) <= MELEE_HEIGHT) {
 				const axis = away.Magnitude > 0.01 ? away.Unit : Vector3.xAxis;
 				const v = e.root.AssemblyLinearVelocity;
-				const approach = math.clamp(foe.AssemblyLinearVelocity.Dot(axis), 0, 20);
-				const room = -short - approach * 0.12;
-				// Brake before contact when both sides are closing. Retain sideways and upward velocity.
-				const correction = (short > 0 ? math.min(12, short * 16) : -math.max(0, room) * 10) - v.Dot(axis);
-				if (correction > 0) e.root.AssemblyLinearVelocity = v.add(axis.mul(correction));
-				if (short > 0.1 || (approach > 1 && room <= 0)) e.humanoid.Move(Vector3.zero);
+				const approach = math.clamp(foe.AssemblyLinearVelocity.Dot(axis), 0, 16);
+				const room = -short - approach * 0.08;
+				if (short > 0.05 || (approach > 2 && room <= 0)) {
+					e.humanoid.MoveTo(e.root.Position);
+					e.humanoid.Move(Vector3.zero);
+				}
+				if (short > 0.25) {
+					const desiredOut = math.min(6, (short - 0.25) * 8);
+					const curOut = v.Dot(axis);
+					if (desiredOut > curOut) {
+						const damp = math.min(1, dt * 10);
+						e.root.AssemblyLinearVelocity = v.add(axis.mul((desiredOut - curOut) * damp));
+					}
+				}
 			}
 		}
 		if (e.swing !== undefined) {
-			updateSwing(e, now);
+			updateSwing(e, now, dt);
 			continue;
+		}
+		if (!e.moving && e.stopRunAt > 0 && now >= e.stopRunAt) {
+			e.stopRunAt = 0;
+			e.anims.run?.Stop(0.15);
+			if (e.anims.idle?.IsPlaying === false) e.anims.idle.Play(0.15);
 		}
 		if (now >= e.nextRetarget) {
 			e.nextRetarget = now + RETARGET_EVERY;
@@ -535,15 +587,20 @@ function spawnEnemy(
 		cooldown: stats.cooldown,
 		anims,
 		swing: undefined,
+		moving: false,
+		stopRunAt: 0,
 	};
 	humanoid.Running.Connect((speed) => {
-		if (e.swing !== undefined) return;
 		if (speed > 1) {
+			e.moving = true;
+			e.stopRunAt = 0;
+			if (e.swing !== undefined) return;
 			anims.idle?.Stop(0.15);
 			if (anims.run?.IsPlaying === false) anims.run.Play(0.15);
 		} else {
-			anims.run?.Stop(0.15);
-			if (anims.idle?.IsPlaying === false) anims.idle.Play(0.15);
+			e.moving = false;
+			if (e.swing !== undefined) return;
+			if (e.stopRunAt === 0) e.stopRunAt = os.clock() + RUN_STOP_HYSTERESIS;
 		}
 	});
 	enemies.set(model, e);
@@ -642,6 +699,7 @@ export function knockEnemy(model: Model, velocity: Vector3, force: "light" | "he
 	if (force === "nudge") return nudgeEnemy(e, velocity, now);
 	if (now < e.recoverUntil || (!heavy && e.swing && (e.owner === undefined || e.swing.played))) return;
 	if (e.swing) cancelSwing(e);
+	e.standingUp = undefined;
 	e.nudge = undefined;
 	e.stunUntil = now + (heavy ? 0.24 : RECOIL);
 	// The fan's release follows the pull by 0.48s. Let the burst displace its victims.

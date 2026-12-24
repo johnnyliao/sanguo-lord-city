@@ -21,14 +21,14 @@ export function npcSweep(model: Model) {
 }
 
 const field = getFieldRemotes();
-export function npcHit(player: Player, attacker: Model, victim: Humanoid, before: number) {
+export function npcHit(player: Player, attacker: Model, victim: Humanoid, before: number, knock?: Vector3) {
 	const damage = before - math.max(0, victim.Health);
 	const root = victim.RootPart;
 	if (damage <= 0 || !root || !player.Parent) return;
 	const id = attacker.GetAttribute("CharId");
 	const kind = typeIs(id, "string") ? weaponTypeOf(id) : "polearm";
 	const weapon = kind === "fan" || kind === "sword" ? kind : "spear";
-	field.Hit.FireClient(player, victim.Parent, damage, root.Position, undefined, weapon, 1, victim.Health <= 0, attacker);
+	field.Hit.FireClient(player, victim.Parent, damage, root.Position, undefined, weapon, 1, victim.Health <= 0, attacker, knock);
 }
 
 const ServerStorage = game.GetService("ServerStorage");
