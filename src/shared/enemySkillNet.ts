@@ -1,0 +1,70 @@
+// 敵人技能預警與特效網路介面：伺服器廣播地上紅區預警（circle / sector / lane / aimLine）、中斷取消與命中／狂暴特效。
+const ReplicatedStorage = game.GetService("ReplicatedStorage");
+const RunService = game.GetService("RunService");
+
+export const ENEMY_SKILL_NET_FOLDER = "EnemySkillNet";
+
+export type EnemyTelegraphKind = "circle" | "sector" | "lane" | "aimLine";
+export type EnemyImpactKind = "slam" | "shockwave" | "chargeEnd" | "projectile" | "enrage";
+
+export interface EnemyTelegraphPayload {
+	id: number;
+	enemyId: number;
+	enemyModel: Model;
+	kind: EnemyTelegraphKind;
+	origin: Vector3;
+	dir: Vector3;
+	radius: number;
+	width?: number;
+	angleDeg?: number;
+	duration: number;
+	lockAt?: number;
+	serverTime: number;
+}
+
+export interface EnemyImpactPayload {
+	kind: EnemyImpactKind;
+	origin: Vector3;
+	dir?: Vector3;
+	endPos?: Vector3;
+	speed?: number;
+	radius?: number;
+	angleDeg?: number;
+	enemyModel?: Model;
+	label?: string;
+}
+
+export interface EnemySkillRemotes {
+	Telegraph: RemoteEvent;
+	Cancel: RemoteEvent;
+	Impact: RemoteEvent;
+}
+
+export function getEnemySkillRemotes(): EnemySkillRemotes {
+	if (RunService.IsServer()) {
+		let folder = ReplicatedStorage.FindFirstChild(ENEMY_SKILL_NET_FOLDER) as Folder | undefined;
+		if (!folder) {
+			folder = new Instance("Folder");
+			folder.Name = ENEMY_SKILL_NET_FOLDER;
+			folder.Parent = ReplicatedStorage;
+		}
+		for (const name of ["Telegraph", "Cancel", "Impact"] as const) {
+			if (!folder.FindFirstChild(name)) {
+				const r = new Instance("RemoteEvent");
+				r.Name = name;
+				r.Parent = folder;
+			}
+		}
+		return {
+			Telegraph: folder.FindFirstChild("Telegraph") as RemoteEvent,
+			Cancel: folder.FindFirstChild("Cancel") as RemoteEvent,
+			Impact: folder.FindFirstChild("Impact") as RemoteEvent,
+		};
+	}
+	const folder = ReplicatedStorage.WaitForChild(ENEMY_SKILL_NET_FOLDER) as Folder;
+	return {
+		Telegraph: folder.WaitForChild("Telegraph") as RemoteEvent,
+		Cancel: folder.WaitForChild("Cancel") as RemoteEvent,
+		Impact: folder.WaitForChild("Impact") as RemoteEvent,
+	};
+}
