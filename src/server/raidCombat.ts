@@ -5,6 +5,8 @@ import { attachEnemyWeapon } from "./enemyWeapon";
 
 const remotes = getCityRemotes();
 const world = game.GetService("Workspace");
+const RunService = game.GetService("RunService");
+const GUARD_TURN_RATE = 14;
 const tweens = game.GetService("TweenService");
 const clips = {
 	xuchu: ["83986224991269", "76014857359773"],
@@ -73,6 +75,12 @@ export function raidCombat(player: Player, uid: string, tier: number, guard: Mod
 	let skillReady = 0;
 	let first = true;
 	let cast: { special: boolean; target: BasePart; center: Vector3; facing: Vector3; impact: number; zone?: Part } | undefined;
+	let turnConn: RBXScriptConnection | undefined;
+	const stopTurn = () => {
+		turnConn?.Disconnect();
+		turnConn = undefined;
+	};
+	guard.Destroying.Once(stopTurn);
 
 	function targetAt(center: Vector3, radius: number) {
 		const char = player.Character;
@@ -92,6 +100,7 @@ export function raidCombat(player: Player, uid: string, tier: number, guard: Mod
 			if (now < cast.impact) return true;
 			const swing = cast;
 			cast = undefined;
+			stopTurn();
 			hum.AutoRotate = true;
 			// Blend back to the walk before the next escape waypoint.
 			(swing.special ? skill : basic).Stop(0.22);
@@ -121,7 +130,30 @@ export function raidCombat(player: Player, uid: string, tier: number, guard: Mod
 		const facing = flat.Magnitude > 0.05 ? flat.Unit : root.CFrame.LookVector;
 		hum.MoveTo(center);
 		hum.AutoRotate = false;
-		root.CFrame = CFrame.lookAt(center, center.add(facing));
+		stopTurn();
+		const goalUnit = facing.Unit;
+		turnConn = RunService.Heartbeat.Connect((dt) => {
+			if (!guard.Parent || !root.Parent || cast === undefined) {
+				stopTurn();
+				return;
+			}
+			const look = new Vector3(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z);
+			if (look.Magnitude < 0.01) {
+				root.CFrame = CFrame.lookAt(root.Position, root.Position.add(goalUnit));
+				stopTurn();
+				return;
+			}
+			const cur = look.Unit;
+			const angle = math.atan2(cur.Z * goalUnit.X - cur.X * goalUnit.Z, cur.Dot(goalUnit));
+			if (math.abs(angle) < 0.01) {
+				root.CFrame = CFrame.lookAt(root.Position, root.Position.add(goalUnit));
+				stopTurn();
+				return;
+			}
+			const stepAngle = math.clamp(angle, -GUARD_TURN_RATE * dt, GUARD_TURN_RATE * dt);
+			const nextDir = CFrame.Angles(0, stepAngle, 0).VectorToWorldSpace(cur);
+			root.CFrame = CFrame.lookAt(root.Position, root.Position.add(nextDir));
+		});
 		const delay = special ? WARNING : 0.4;
 		cast = { special, target, center, facing, impact: now + delay, zone: special ? warnZone(guard, center, ray, stats.radius) : undefined };
 		ready = now + delay + (special ? stats.rest + 0.5 : stats.rest);

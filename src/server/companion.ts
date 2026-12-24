@@ -73,6 +73,7 @@ function summon(player: Player, lord: Humanoid, g: OwnedGeneral) {
 		part.CanQuery = false;
 		part.CollisionGroup = ENEMY_GROUP;
 	}
+	for (const state of [Enum.HumanoidStateType.FallingDown, Enum.HumanoidStateType.Ragdoll]) hum.SetStateEnabled(state, false);
 	hum.DisplayName = "隨行・" + def.name;
 	hum.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff;
 	hum.NameDisplayDistance = 36;
@@ -95,7 +96,26 @@ export function focusEnemy(player: Player, model: Model) {
 	b.until = os.clock() + 5;
 }
 
-function step(player: Player, now: number) {
+const COMPANION_TURN_RATE = 12;
+
+function turnTowards(root: BasePart, dir: Vector3, dt: number): void {
+	const goal = new Vector3(dir.X, 0, dir.Z);
+	if (goal.Magnitude < 0.01) return;
+	const goalUnit = goal.Unit;
+	const look = new Vector3(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z);
+	if (look.Magnitude < 0.01) {
+		root.CFrame = CFrame.lookAt(root.Position, root.Position.add(goalUnit));
+		return;
+	}
+	const cur = look.Unit;
+	const angle = math.atan2(cur.Z * goalUnit.X - cur.X * goalUnit.Z, cur.Dot(goalUnit));
+	if (math.abs(angle) < 0.005) return;
+	const stepAngle = math.clamp(angle, -COMPANION_TURN_RATE * dt, COMPANION_TURN_RATE * dt);
+	const nextDir = CFrame.Angles(0, stepAngle, 0).VectorToWorldSpace(cur);
+	root.CFrame = CFrame.lookAt(root.Position, root.Position.add(nextDir));
+}
+
+function step(player: Player, now: number, dt: number) {
 	const p = getProfile(player);
 	const lord = player.Character?.FindFirstChildOfClass("Humanoid");
 	const origin = lord?.RootPart;
@@ -189,7 +209,7 @@ function step(player: Player, now: number) {
 		if (horizontal.Magnitude <= 6 && math.abs(delta.Y) <= MELEE_HEIGHT) {
 			if (horizontal.Magnitude >= gap - 0.25) goal = pos;
 			else goal = victim.Position.sub(axis.mul(gap + 1.1));
-			if (horizontal.Magnitude > 0.1) b.root.CFrame = CFrame.lookAt(pos, pos.add(horizontal));
+			if (horizontal.Magnitude > 0.1) turnTowards(b.root, horizontal, dt);
 			if (now >= b.ready && !player.GetAttribute("Capturing")) {
 				b.ready = now + 1.15;
 				npcSweep(b.model);
@@ -213,17 +233,18 @@ function step(player: Player, now: number) {
 		if (!b.target) {
 			const look = origin.CFrame.LookVector;
 			const flat = new Vector3(look.X, 0, look.Z);
-			if (flat.Magnitude > 0.1 && b.root.CFrame.LookVector.Dot(flat) < 0.99)
-				b.root.CFrame = CFrame.lookAt(pos, pos.add(flat));
+			if (flat.Magnitude > 0.1 && b.root.CFrame.LookVector.Dot(flat.Unit) < 0.995)
+				turnTowards(b.root, flat, dt);
 		}
 	}
 }
 
 Players.PlayerRemoving.Connect(player => dismiss(player));
-let last = 0;
+let last = os.clock();
 game.GetService("RunService").Heartbeat.Connect(() => {
 	const now = os.clock();
-	if (now - last < 0.1) return;
+	const dt = now - last;
+	if (dt < 0.1) return;
 	last = now;
-	for (const player of Players.GetPlayers()) step(player, now);
+	for (const player of Players.GetPlayers()) step(player, now, dt);
 });
