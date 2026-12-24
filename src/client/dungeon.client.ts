@@ -301,7 +301,8 @@ function drawResult(): void {
 	if (!r.won) {
 		resultTitle.Text = "挑戰失敗";
 		gradeWord.Text = "";
-		resultStats.Text = "時間到了，\n再試一次吧！";
+		// 沒帶原因的舊伺服器照舊寫「時間到了」；生怪失敗不是時間到。
+		resultStats.Text = r.reason === "spawnFailed" ? "敵人沒有出現，\n再試一次吧！" : "時間到了，\n再試一次吧！";
 		resultReward.Text = "本次沒有獎勵";
 		resultReward.TextColor3 = WHITE;
 		return;

@@ -8,7 +8,7 @@ import type { Country, LordWeapon } from "shared/net";
 import { START_GENERAL } from "shared/generals";
 import { clearedKey, TUTORIAL_STAGE_ID } from "shared/story";
 import { ADVISORS, getTutorialRemotes, isCountry, isLordWeapon, type TutorialPhase, type TutorialState } from "shared/tutorialNet";
-import { EnemyDefeated, spawnBandit } from "./enemies";
+import { EnemyDefeated, spawnBandit, withdrawGuard } from "./enemies";
 import { generalModel } from "./generalModel";
 import { resetCityUltimate, sendWeapon } from "./fieldCombatService";
 import { getPlotOf, refreshPlotFaction } from "./plotService";
@@ -415,7 +415,7 @@ remotes.ConfirmWeapon.OnServerEvent.Connect((player, weapon) => {
 		}
 		// The player may have left or been dev-reset while the rig was building: nothing of an ended session stays in the arena.
 		if (sessions.get(player) !== s) {
-			bandit.Destroy();
+			withdrawGuard(bandit);
 			return;
 		}
 		s.bandit = bandit;
@@ -426,13 +426,15 @@ EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
 	if (killer === undefined) return;
 	const s = sessions.get(killer);
 	if (s === undefined || s.phase !== "fight" || s.country === undefined) return;
-	// The player's own tutorial bandit counts, and so does any ordinary 黃巾賊 (no TutorialOwner): a player who ended up
-	// outside the tutorial arena during the fight step is not stuck there.
-	const wild = model.GetAttribute("TutorialOwner") === undefined && model.Name === "黃巾賊";
+	// The player's own tutorial bandit counts, and so does any ordinary 黃巾賊 (no TutorialOwner, normal or elite, not a
+	// dungeon enemy): a player who ended up outside the tutorial arena during the fight step is not stuck there.
+	const kind = model.GetAttribute("EnemyKind");
+	const wild = model.GetAttribute("TutorialOwner") === undefined && model.GetAttribute("DungeonRun") === undefined
+		&& (kind === "normal" || kind === "elite");
 	if (s.bandit !== model && !wild) return;
 	if (s.bandit !== model) {
 		// Another bandit finished the step: remove the tutorial bandit so none is left behind.
-		s.bandit?.Destroy();
+		if (s.bandit !== undefined) withdrawGuard(s.bandit);
 	}
 	s.bandit = undefined;
 	s.phase = "recruit";
@@ -505,7 +507,7 @@ remotes.CityGo.OnServerEvent.Connect((player) => {
 		: new CFrame(generalSpotBeside(player, plazaTop(), plazaTop().Y).add(new Vector3(0, 4, 0)));
 	s.phase = "city";
 	// The tutorial field is left behind: its bandit and the arena general go, the private advisor replaces them.
-	s.bandit?.Destroy();
+	if (s.bandit !== undefined) withdrawGuard(s.bandit);
 	s.bandit = undefined;
 	s.arenaIndex = undefined;
 	root.CFrame = landing;
@@ -537,7 +539,7 @@ remotes.CityGo.OnServerEvent.Connect((player) => {
 Players.PlayerRemoving.Connect((p) => {
 	const s = sessions.get(p);
 	s?.npc?.Destroy();
-	s?.bandit?.Destroy();
+	if (s?.bandit !== undefined) withdrawGuard(s.bandit);
 	sessions.delete(p);
 });
 
@@ -556,7 +558,7 @@ function devReset(player: Player): void {
 	});
 	const s = sessions.get(player);
 	s?.npc?.Destroy();
-	s?.bandit?.Destroy();
+	if (s?.bandit !== undefined) withdrawGuard(s.bandit);
 	// The old session (and its arena) is replaced first, so the new session can take a free arena again.
 	const fresh: Session = { phase: "faction", country: undefined, bandit: undefined, npc: undefined, arenaIndex: undefined };
 	sessions.set(player, fresh);

@@ -26,7 +26,10 @@ export type DungeonStateMsg =
 	| { kind: "run"; wave: number; waves: number; boss: boolean; remaining: number; endsAt: number }
 	/** 結算。gold 和 shards 是實際發出的數量。grade、deaths、clearSeconds 是這位玩家本場的評級、死亡次數與通關秒數。 */
 	| {
-			kind: "result"; won: boolean; gold: number; shards: number; limited: boolean;
+			kind: "result"; won: boolean;
+			/** 結束原因（選填，舊版沒有）：cleared 通關、timeout 時間到、spawnFailed 生怪失敗、empty 所有人離開。 */
+			reason?: "cleared" | "timeout" | "spawnFailed" | "empty";
+			gold: number; shards: number; limited: boolean;
 			grade: DungeonGrade; deaths: number; clearSeconds: number;
 	  }
 	/** 已離開副本。 */

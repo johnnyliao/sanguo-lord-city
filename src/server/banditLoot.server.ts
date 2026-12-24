@@ -1,6 +1,7 @@
 // Camp bandit loot: a 黃巾賊 defeated by a player pays BANDIT_GOLD (a 黃巾精英賊 ELITE_GOLD) to that player and shows a "+N 金"
 // popup only to them. Wild generals (EnemyKind "general") pay nothing: the killer recruits them instead (wildGenerals.ts).
 // Tutorial bandits (TutorialOwner attribute) pay nothing: the tutorial already grants TUTORIAL_GOLD.
+// Dungeon enemies (DungeonRun attribute) pay nothing either, gold or lord XP: the dungeon pays by clear grade, REWARDS_PER_DAY a day.
 import { getTutorialRemotes } from "shared/tutorialNet";
 import { BANDIT_GOLD, ELITE_GOLD } from "shared/city";
 import { EnemyDefeated } from "./enemies";
@@ -65,6 +66,7 @@ function showGoldPopup(killer: Player, model: Model, gold: number): void {
 EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
 	if (killer === undefined) return;
 	if (model.GetAttribute("TutorialOwner") !== undefined) return;
+	if (model.GetAttribute("DungeonRun") !== undefined) return;
 	const kind = model.GetAttribute("EnemyKind");
 	if (kind === "general") return;
 	const normal = kind === "elite" ? ELITE_GOLD : BANDIT_GOLD;

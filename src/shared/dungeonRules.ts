@@ -1,6 +1,6 @@
 // 黃巾試煉的純規則：不碰 Workspace，也不記狀態。
 import {
-	ARENA_COUNT, ARENA_RADIUS, arenaCentre, BOSS_HP_MULT, ENTRANCE_RANGE, GRADE_REWARDS, HP_MULT, MAX_PLAYERS, REWARDS_PER_DAY,
+	ARENA_COUNT, ARENA_RADIUS, arenaCentre, BOSS_HP_MULT, ENTRANCE_RANGE, GRADE_MAX_DEATHS, GRADE_REWARDS, HP_MULT, MAX_PLAYERS, REWARDS_PER_DAY,
 	WAVES, type DungeonGrade,
 } from "./dungeonConfig";
 
@@ -65,9 +65,9 @@ export function canReward(runId: string, userId: number, timesToday: number, pai
 /** 本場死亡次數 -> 評級。 */
 export function computeDungeonGrade(deaths: number): DungeonGrade {
 	const n = deaths === deaths ? math.max(0, math.floor(deaths)) : 0;
-	if (n === 0) return "S";
-	if (n <= 2) return "A";
-	if (n <= 5) return "B";
+	if (n <= GRADE_MAX_DEATHS.S) return "S";
+	if (n <= GRADE_MAX_DEATHS.A) return "A";
+	if (n <= GRADE_MAX_DEATHS.B) return "B";
 	return "C";
 }
 
