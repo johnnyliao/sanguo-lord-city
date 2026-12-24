@@ -1,11 +1,10 @@
-// 黃巾試煉的畫面：入口面板（單人／組隊、倒數、準備提示）、螢幕上方的波數與倒數進度條、進度條旁的「離開副本」、
+// 黃巾試煉的畫面：入口面板（單人／組隊、倒數、準備提示）、Roblox 頂列（和 GM 同一排、在 GM 左邊）的波數與倒數進度條和「離開副本」、
 // 離開確認視窗（倒數 3 秒才能確認）、通關結算（S／A／B／C 評級）。副本中暫時隱藏主城導引和左側主城按鈕。
-// 位置都由 hudLayout.ts 的矩形推算；伺服器（dungeon.server.ts）決定能不能進場和發不發獎。
+// 伺服器（dungeon.server.ts）決定能不能進場和發不發獎。
 import { DUNGEON_NAME, ENTRANCE, ENTRANCE_RANGE, MAX_PLAYERS, REWARDS_PER_DAY, TIME_LIMIT } from "shared/dungeonConfig";
 import { getDungeonRemotes, type DungeonOp, type DungeonStateMsg, type LobbyView } from "shared/dungeonNet";
 import { getDungeonRewardForGrade, type DungeonGrade } from "shared/dungeonRules";
 import { GREEN, outlined, RED, slimBar, toy, TOY, WHITE, YELLOW } from "./hudArt";
-import { EDGE, lordSize, onHudMoved, TOP, walletWidth } from "./hudLayout";
 import { notify } from "./notice";
 import { play as cue } from "./sfx";
 
@@ -15,11 +14,13 @@ const remotes = getDungeonRemotes();
 
 const WIDTH = 420;
 const HEIGHT = 292;
-const BAR_HEIGHT = 44;
 const BAR_WIDTH = 230;
 const LEAVE_WIDTH = 116;
-const LEAVE_HEIGHT = 44;
-const GAP = 8;
+/** 頂列裡波數條和離開鈕的高度上限；頂列比較矮時跟著縮小。 */
+const TOPBAR_ITEM_HEIGHT = 36;
+const TOPBAR_GAP = 8;
+/** GM 鈕的點擊範圍寬 48、貼齊右邊，再留 8 的空隙，所以整組靠右停在離右邊 56 的地方。 */
+const GM_RESERVED = 56;
 /** 「確認離開」要等幾秒才能按。 */
 const CONFIRM_SECONDS = 3;
 const MENUS = ["RosterOpen", "InventoryOpen", "ArmoryOpen", "DailyOpen", "StarterPackOpen", "FieldInputLocked"];
@@ -137,13 +138,23 @@ close.button.Activated.Connect(() => {
 // ---------- 進度條與離開 ----------
 
 const hud = screen("DungeonHud", 22);
+// 波數條和「離開副本」放在 Roblox 頂列那一排（TopbarSafeInsets：左邊 Roblox 按鈕到右邊安全區之間），
+// 靠右排在 GM 左邊。確認視窗和結算仍留在 CoreUISafeInsets 的 DungeonHud，置中在整個畫面。
+const topbar = new Instance("ScreenGui");
+topbar.Name = "DungeonTopbar";
+topbar.ResetOnSpawn = false;
+topbar.ScreenInsets = Enum.ScreenInsets.TopbarSafeInsets;
+topbar.DisplayOrder = 22;
+topbar.ZIndexBehavior = Enum.ZIndexBehavior.Sibling;
+topbar.Enabled = false;
+topbar.Parent = player.WaitForChild("PlayerGui");
 const strip = new Instance("Frame");
 strip.Name = "Progress";
 strip.BackgroundColor3 = Color3.fromRGB(19, 24, 38);
 strip.BackgroundTransparency = 0.35;
 strip.BorderSizePixel = 0;
 new Instance("UICorner", strip).CornerRadius = new UDim(0, 12);
-strip.Parent = hud;
+strip.Parent = topbar;
 const waveWord = outlined(strip, "", 18, new UDim2(0.66, -8, 0, 26), UDim2.fromOffset(10, 3));
 waveWord.TextXAlignment = Enum.TextXAlignment.Left;
 const timeWord = outlined(strip, "", 18, new UDim2(0.34, -8, 0, 26), new UDim2(0.66, 0, 0, 3), YELLOW);
@@ -151,7 +162,15 @@ timeWord.TextXAlignment = Enum.TextXAlignment.Right;
 const timeBar = slimBar(strip, "Time", 7, YELLOW);
 timeBar.rail.Position = new UDim2(0, 10, 1, -13);
 timeBar.rail.Size = new UDim2(1, -20, 0, 7);
-const leave = toyButton(hud, "Leave", "離開副本", TOY.red, UDim2.fromOffset(LEAVE_WIDTH, LEAVE_HEIGHT), UDim2.fromOffset(0, 0), 18);
+// 頂列比較窄時，文字跟著框縮小，不會超出或疊到旁邊。
+for (const label of [waveWord, timeWord]) {
+	label.TextScaled = true;
+	const limit = new Instance("UITextSizeConstraint", label);
+	limit.MaxTextSize = 18;
+}
+const leave = toyButton(topbar, "Leave", "離開副本", TOY.red, UDim2.fromOffset(LEAVE_WIDTH, TOPBAR_ITEM_HEIGHT), UDim2.fromOffset(0, 0), 18);
+leave.word.TextScaled = true;
+new Instance("UITextSizeConstraint", leave.word).MaxTextSize = 18;
 
 // 離開確認視窗
 const shade = new Instance("TextButton");
@@ -200,41 +219,48 @@ const resultStats = outlined(banner, "", 20, UDim2.fromOffset(190, 60), UDim2.fr
 resultStats.TextXAlignment = Enum.TextXAlignment.Left;
 const resultReward = outlined(banner, "", 20, UDim2.fromOffset(320, 32), UDim2.fromOffset(20, 160), YELLOW);
 
-/** 目標血條目前的底部（相對 DungeonHud）；沒有目標回傳 0。 */
-function targetBottom(): number {
-	const target = hud.Parent?.FindFirstChild("FieldCombatHud")?.FindFirstChild("Target", true);
-	if (target === undefined || !target.IsA("GuiObject") || !target.Visible) return 0;
-	return target.AbsolutePosition.Y + target.AbsoluteSize.Y - hud.AbsolutePosition.Y;
-}
-
 function layout(): void {
 	const size = hud.AbsoluteSize;
 	if (size.X < 1) return;
 	scale.Scale = math.min(1.15, (size.X - 20) / WIDTH, (size.Y - 16) / HEIGHT);
 	dialogScale.Scale = math.min(1, (size.X - 20) / 380, (size.Y - 16) / 200);
 	bannerScale.Scale = math.min(1.1, (size.X - 20) / 360, (size.Y - 16) / 210);
-	// 上方中央：進度條置中，離開鈕在它右邊；右邊碰到金幣區就整組往左移。
-	// 有目標血條時（打怪中）排在血條下方，仍然在螢幕上方，不會蓋住血條。
-	const leftLimit = EDGE + lordSize(size).width + GAP;
-	const rightLimit = size.X - EDGE - walletWidth(size) - GAP;
-	const y = math.max(TOP + 4, targetBottom() + 6);
-	const beside = rightLimit - leftLimit - LEAVE_WIDTH - GAP;
-	if (beside >= 150) {
-		// 橫向畫面：進度條置中，離開鈕在它右邊。
-		const barW = math.min(BAR_WIDTH, beside);
-		const groupW = barW + GAP + LEAVE_WIDTH;
-		const x = math.floor(math.clamp(size.X / 2 - barW / 2, leftLimit, math.max(leftLimit, rightLimit - groupW)));
-		strip.Position = UDim2.fromOffset(x, y);
-		strip.Size = UDim2.fromOffset(barW, BAR_HEIGHT);
-		leave.button.Position = UDim2.fromOffset(x + barW + GAP, y);
-	} else {
-		// 直向手機放不下並排：進度條置中在上，離開鈕在進度條正下方靠右，仍在螢幕上方。
-		const barW = math.min(BAR_WIDTH, size.X - EDGE * 2);
-		const x = math.floor(size.X / 2 - barW / 2);
-		strip.Position = UDim2.fromOffset(x, y);
-		strip.Size = UDim2.fromOffset(barW, BAR_HEIGHT);
-		leave.button.Position = UDim2.fromOffset(x + barW - LEAVE_WIDTH, y + BAR_HEIGHT + 6);
+}
+
+/** 頂列：〔波數條〕〔離開副本〕並排，靠右停在 GM 左邊，垂直置中在頂列那一排。 */
+function layoutTopbar(): void {
+	const size = topbar.AbsoluteSize;
+	if (size.X < 1 || size.Y < 1) return;
+	const h = math.clamp(size.Y - 8, 24, TOPBAR_ITEM_HEIGHT);
+	const y = math.floor((size.Y - h) / 2);
+	// 左邊留 6，右邊留給 GM。窄螢幕（例如直向手機）放不下時，兩個一起按比例縮小。
+	const avail = size.X - GM_RESERVED - 6 - TOPBAR_GAP;
+	let barW = BAR_WIDTH;
+	let leaveW = LEAVE_WIDTH;
+	if (barW + leaveW > avail) {
+		// 先保住離開鈕至少 76 寬（好按、字看得清楚），剩下給波數條；再不夠就兩個一起縮。
+		const fit = avail / (BAR_WIDTH + LEAVE_WIDTH);
+		leaveW = math.max(76, math.floor(LEAVE_WIDTH * fit));
+		barW = math.max(60, math.floor(avail - leaveW));
+		if (barW + leaveW > avail) {
+			leaveW = math.max(52, math.floor(avail * 0.4));
+			barW = math.max(40, avail - leaveW);
+		}
 	}
+	const leaveX = size.X - GM_RESERVED - leaveW;
+	strip.Position = UDim2.fromOffset(leaveX - TOPBAR_GAP - barW, y);
+	strip.Size = UDim2.fromOffset(barW, h);
+	leave.button.Position = UDim2.fromOffset(leaveX, y);
+	leave.button.Size = UDim2.fromOffset(leaveW, h);
+	// 進度條跟著高度調整，矮的時候不會壓到文字。
+	const railH = h >= 34 ? 7 : 5;
+	timeBar.rail.Position = new UDim2(0, 10, 1, -(railH + 4));
+	timeBar.rail.Size = new UDim2(1, -20, 0, railH);
+	const textH = h - railH - 6;
+	waveWord.Size = new UDim2(0.66, -8, 0, textH);
+	waveWord.Position = UDim2.fromOffset(10, 2);
+	timeWord.Size = new UDim2(0.34, -8, 0, textH);
+	timeWord.Position = new UDim2(0.66, 0, 0, 2);
 }
 
 function confirmLeft(): number {
@@ -309,6 +335,7 @@ function syncHidden(): void {
 function syncHud(): void {
 	const covered = MENUS.some((name) => player.GetAttribute(name) === true) || Workspace.GetAttribute("LookPreviewActive") === true;
 	hud.Enabled = (run !== undefined || result !== undefined) && !covered;
+	topbar.Enabled = run !== undefined && !covered;
 	strip.Visible = run !== undefined;
 	leave.button.Visible = run !== undefined;
 	if (run === undefined) confirmOpenedAt = undefined;
@@ -316,7 +343,7 @@ function syncHud(): void {
 	drawResult();
 	drawRun();
 	drawConfirm();
-	if (run !== undefined) layout();
+	if (run !== undefined) layoutTopbar();
 }
 
 leave.button.Activated.Connect(() => {
@@ -335,9 +362,11 @@ confirm.button.Activated.Connect(() => {
 	request("leave");
 });
 hud.GetPropertyChangedSignal("AbsoluteSize").Connect(layout);
-onHudMoved(layout);
+topbar.GetPropertyChangedSignal("AbsoluteSize").Connect(layoutTopbar);
+topbar.GetPropertyChangedSignal("Enabled").Connect(layoutTopbar);
 for (const name of MENUS) player.GetAttributeChangedSignal(name).Connect(syncHud);
 layout();
+layoutTopbar();
 
 // ---------- 伺服器訊息 ----------
 
