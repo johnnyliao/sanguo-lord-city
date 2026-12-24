@@ -8,7 +8,6 @@ import { IN_DUNGEON } from "shared/dungeonNet";
 const world = game.GetService("Workspace");
 const player = game.GetService("Players").LocalPlayer;
 const run = game.GetService("RunService");
-const input = game.GetService("UserInputService");
 const tags = game.GetService("CollectionService");
 /** enemies.ts ENEMY_TAG: removed the moment an enemy dies or is withdrawn, before its body falls and fades. */
 const ENEMY_TAG = "FieldEnemy";
@@ -21,13 +20,6 @@ const SPEAR_LOCK_RANGE = 30;
 const LOCK_RANGE_BUFFER = 12;
 /** Exponential turn rate (1/s) of the body toward the locked enemy between swings: about 95% of the way in 0.25 s. */
 const LOCK_TURN_SPEED = 12;
-/** A single camera drag (touch or right mouse) longer than this, in pixels, releases the lock. */
-const SWIPE_PIXELS = 70;
-/** ...or one that swings the camera this far off the enemy, and at least SWIPE_MIN_TURN further off than when it began. */
-const SWIPE_ANGLE = math.rad(40);
-const SWIPE_MIN_TURN = math.rad(10);
-/** Seconds after a swipe release during which attacks neither auto-aim nor lock again. */
-const RELOCK_COOLDOWN = 0.5;
 /** How long a target stays preferred by pick() after it was last held. */
 const STICKY = 1.05;
 
@@ -47,7 +39,6 @@ let draw: RBXScriptConnection | undefined;
 let lock: RBXScriptConnection | undefined;
 let lockRange = 0;
 let marked: BasePart | undefined;
-let relockAt = 0;
 /** The lord whose own turning is off while an attack or the lock holds his facing: he walks one way and faces the enemy. */
 let steered: Humanoid | undefined;
 /** 「鎖定」鈕開啟的硬鎖：一直盯著同一隻，攻擊不會換目標。 */
@@ -113,6 +104,84 @@ function endTurn() {
 	turn = undefined;
 }
 
+/**
+ * 軟鎖只在出招（或扇子光束）期間轉身、顯示標記；結束就放開面向、收起標記，走路立刻恢復自由（不再側跑）。
+ * focus 保留到 STICKY 到期，只當作下一次出招選目標時的同分決勝，不會持續接管身體。
+ */
+function releaseSoft() {
+	if (hard) return;
+	steer(undefined);
+	showMark(undefined);
+	if (focus) focus.expires = os.clock() + STICKY;
+}
+
+// ---------- 硬鎖鏡頭：被鎖定的敵人固定在畫面正中央，自己的角色在下方前景 ----------
+const LOCK_CAM_STEP = "FieldHardLockCamera";
+/** 沿用玩家目前的鏡頭距離（鏡頭到頭部），限制在這個範圍；讀不到時用預設值。 */
+const LOCK_CAM_MIN = 10;
+const LOCK_CAM_MAX = 24;
+const LOCK_CAM_DEFAULT = 14;
+/** 鏡頭平滑跟上的指數速率（1/s）。 */
+const LOCK_CAM_DAMP = 10;
+let camCFrame: CFrame | undefined;
+let camBound = false;
+const camRay = new RaycastParams();
+camRay.FilterType = Enum.RaycastFilterType.Exclude;
+
+function stopLockCamera() {
+	if (camBound) {
+		run.UnbindFromRenderStep(LOCK_CAM_STEP);
+		camBound = false;
+	}
+	camCFrame = undefined;
+}
+
+function stepLockCamera(dt: number) {
+	const camera = world.CurrentCamera;
+	const f = focus;
+	const character = player.Character;
+	const root = f?.lord.RootPart;
+	if (!hard || !f || !camera || !character || !root || f.lord.Health <= 0) {
+		stopLockCamera();
+		return;
+	}
+	// 捕捉演出等腳本鏡頭期間不插手。
+	if (camera.CameraType === Enum.CameraType.Scriptable) return;
+	const head = character.FindFirstChild("Head");
+	const anchor = head?.IsA("BasePart") ? head : root;
+	// 預設鏡頭每幀先依玩家縮放寫好 CFrame，所以這裡量到的是玩家自己選的距離（含縮放途中）。
+	const zoom = camera.CFrame.Position.sub(anchor.Position).Magnitude;
+	const camDist = zoom > 0 && zoom < math.huge ? math.clamp(zoom, LOCK_CAM_MIN, LOCK_CAM_MAX) : LOCK_CAM_DEFAULT;
+	const playerPos = root.Position;
+	const enemyPos = f.part.Position;
+	const lookTarget = enemyPos.add(new Vector3(0, 0.8, 0));
+	const backDir = flatDir(playerPos.sub(enemyPos)) ?? flatDir(camera.CFrame.LookVector.mul(-1)) ?? Vector3.zAxis;
+	const camHeight = math.clamp(camDist * 0.34, 4, 7.5);
+	let desired = playerPos.add(backDir.mul(camDist)).add(new Vector3(0, camHeight, 0));
+	// 防穿牆：從玩家上方往目標鏡頭位置打射線，撞到場景就拉到碰撞點前 0.6 格。
+	const origin = playerPos.add(new Vector3(0, 2, 0));
+	const delta = desired.sub(origin);
+	if (delta.Magnitude > 0.05) {
+		const exclude: Instance[] = [character];
+		for (const m of tags.GetTagged(ENEMY_TAG)) exclude.push(m);
+		camRay.FilterDescendantsInstances = exclude;
+		const hit = world.Raycast(origin, delta, camRay);
+		if (hit) desired = hit.Position.sub(delta.Unit.mul(0.6));
+	}
+	const targetCFrame = CFrame.lookAt(desired, lookTarget);
+	camCFrame = camCFrame ? camCFrame.Lerp(targetCFrame, 1 - math.exp(-LOCK_CAM_DAMP * dt)) : camera.CFrame;
+	camera.CFrame = camCFrame;
+	camera.Focus = new CFrame(lookTarget);
+}
+
+function startLockCamera() {
+	if (camBound || !hard) return;
+	camBound = true;
+	camCFrame = undefined;
+	// 在預設鏡頭（Camera）之後、受擊震動 FieldImpact 與捕捉演出（Camera+1）之前，震動仍疊在鎖定鏡頭上。
+	run.BindToRenderStep(LOCK_CAM_STEP, Enum.RenderPriority.Camera.Value + 0.5, stepLockCamera);
+}
+
 /** 刀／槍必殺會放掉軟鎖；硬鎖是玩家自己按的，必殺後繼續盯著原本那隻。 */
 export function clearSoftAim() {
 	if (!hard) clearAim();
@@ -130,6 +199,7 @@ export function clearAim() {
 	focus = undefined;
 	marker.Enabled = false;
 	hideRing();
+	stopLockCamera();
 	if (hard) {
 		hard = false;
 		hardChanged.Fire();
@@ -176,7 +246,6 @@ export function toggleHardLock(): boolean {
 	const enemies = taggedEnemies();
 	const target = pickHard(currentWeapon(), lord, root, HARD_LOCK_RANGE, enemies);
 	if (!target) return false;
-	relockAt = 0;
 	endTurn();
 	focus = target;
 	hard = true;
@@ -484,7 +553,7 @@ function holds(lord: Humanoid, root: BasePart, enemies: Set<Model>): boolean {
  */
 function retarget(lord: Humanoid, root: BasePart, enemies: Set<Model>): boolean {
 	const f = focus;
-	if (!f || !lordFree(lord, root) || os.clock() < relockAt) return false;
+	if (!f || !lordFree(lord, root)) return false;
 	const found = hard
 		? pickHard(f.weapon, lord, root, lockRange, taggedEnemies())
 		: pick(f.weapon, lord, root, lockRange, enemies, undefined);
@@ -503,6 +572,7 @@ function hold(lord: Humanoid, root: BasePart, enemies: Set<Model>, reach: number
 	lockRange = hard ? HARD_LOCK_RANGE : reach + LOCK_RANGE_BUFFER;
 	steer(lord);
 	showMark(focus.part);
+	if (hard) startLockCamera();
 	lock?.Disconnect();
 	lock = run.PreSimulation.Connect((dt) => {
 		if (turn) return;
@@ -526,8 +596,7 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 	const lord = player.Character?.FindFirstChildOfClass("Humanoid");
 	const able = lord !== undefined && canTurn(lord, root);
 	endTurn();
-	// Just swiped off: the swing still goes out, straight ahead.
-	if (!lord || !able || os.clock() < relockAt) {
+	if (!lord || !able) {
 		clearAim();
 		return { dir: facing };
 	}
@@ -545,8 +614,10 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 		target = focus ?? target;
 	} else target = pick(weapon, lord, root, range, enemies, previous);
 	if (!target) {
-		// Out of reach but still locked: keep holding him.
-		if (!lock || !holds(lord, root, enemies)) clearAim();
+		// 硬鎖中原本那隻還在就繼續盯著；軟鎖沒有目標就放開面向、收起標記。
+		if (hard) {
+			if (!lock || !holds(lord, root, enemies)) clearAim();
+		} else releaseSoft();
 		return { dir: facing };
 	}
 	const delta = target.part.Position.sub(root.Position);
@@ -554,20 +625,31 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 	const delay = weapon === "fan" ? math.clamp(0.09 + player.GetNetworkPing(), 0.09, 0.2) : 0;
 	const dir = (weapon === "fan" ? fanAim(delta, target.part.AssemblyLinearVelocity, delay) : flatDir(delta)) ?? facing;
 	focus = target;
-	hold(lord, root, enemies, range);
+	if (hard) hold(lord, root, enemies, range);
+	else {
+		// 軟鎖：只在這一刀期間接管面向並顯示標記，不啟動持續鎖定。
+		lockRange = range + LOCK_RANGE_BUFFER;
+		steer(lord);
+		showMark(target.part);
+	}
 	const fixed = spear !== undefined ? spear.contacts[spear.contacts.size() - 1] + 0.09 : 0.115;
 	const release = cooldown + LINGER;
 	turn = run.PreSimulation.Connect((dt) => {
 		const age = os.clock() - now;
 		// Same validity as the held lock (holds): target gone, dead, or the lord can no longer turn.
 		if (focus !== target || !holds(lord, root, enemies)) {
-			clearAim();
+			if (hard) clearAim();
+			else {
+				endTurn();
+				releaseSoft();
+			}
 			return;
 		}
 		if (rolling(root)) return;
 		if (age >= release) {
-			// The swing is over; the held lock keeps him facing the enemy.
+			// 出招結束：硬鎖繼續盯著敵人；軟鎖立刻放開面向、收起標記。
 			endTurn();
+			releaseSoft();
 			return;
 		}
 		// Only the spear samples live facing at its contacts. Never redirect a released fan.
@@ -599,7 +681,12 @@ export function assistBeam(root: BasePart, enemies: Set<Model>) {
 		if (age >= BEAM_LOCK) {
 			// A beam that ends on a live enemy leaves him locked; otherwise the lock moves on or lets go.
 			endTurn();
-			lockRange = hard ? HARD_LOCK_RANGE : reach + LOCK_RANGE_BUFFER;
+			if (!hard) {
+				// 軟鎖：光束結束就放開，走路恢復自由。
+				releaseSoft();
+				return;
+			}
+			lockRange = HARD_LOCK_RANGE;
 			if (focus && holds(lord, root, enemies)) hold(lord, root, enemies, reach);
 			else if (focus && retarget(lord, root, enemies)) hold(lord, root, enemies, reach);
 			else clearAim();
@@ -613,9 +700,7 @@ export function assistBeam(root: BasePart, enemies: Set<Model>) {
 					: retarget(lord, root, enemies)
 						? focus
 						: undefined
-				: os.clock() < relockAt
-					? undefined
-					: pick("fan", lord, root, reach, enemies, target);
+				: pick("fan", lord, root, reach, enemies, target);
 			target = focus = found;
 			showMark(found?.part);
 			steer(found ? lord : undefined);
@@ -625,62 +710,6 @@ export function assistBeam(root: BasePart, enemies: Set<Model>) {
 		if (aim) turnTo(root, aim, BEAM_RATE, dt);
 	});
 }
-
-// ---------- Swiping the camera away releases the lock ----------
-
-interface Drag {
-	last: Vector3;
-	moved: number;
-	start: number;
-	target?: Model;
-}
-const drags = new Map<InputObject | "mouse", Drag>();
-
-/** Horizontal angle between the camera's look and the locked enemy. */
-function aimOff(): number {
-	const f = focus;
-	const root = f?.lord.RootPart;
-	const camera = world.CurrentCamera;
-	const view = camera && flatDir(camera.CFrame.LookVector);
-	const aim = f && root && flatDir(f.part.Position.sub(root.Position));
-	return view && aim ? math.acos(math.clamp(view.Dot(aim), -1, 1)) : 0;
-}
-
-// Each new drag (a touch off the UI and thumbstick, or the right mouse button) counts from zero.
-input.InputBegan.Connect((io, processed) => {
-	if (processed) return;
-	if (io.UserInputType === Enum.UserInputType.Touch) drags.set(io, { last: io.Position, moved: 0, start: 0 });
-	else if (io.UserInputType === Enum.UserInputType.MouseButton2) drags.set("mouse", { last: io.Position, moved: 0, start: 0 });
-});
-input.InputEnded.Connect((io) => {
-	if (io.UserInputType === Enum.UserInputType.Touch) drags.delete(io);
-	else if (io.UserInputType === Enum.UserInputType.MouseButton2) drags.delete("mouse");
-});
-input.InputChanged.Connect((io, processed) => {
-	if (processed) return;
-	const touch = io.UserInputType === Enum.UserInputType.Touch;
-	if (!touch && (io.UserInputType !== Enum.UserInputType.MouseMovement || !input.IsMouseButtonPressed(Enum.UserInputType.MouseButton2))) return;
-	const drag = drags.get(touch ? io : "mouse");
-	if (!drag) return;
-	// A right-drag pins the mouse in place, so only its delta moves.
-	const step = touch ? io.Position.sub(drag.last).Magnitude : io.Delta.Magnitude;
-	drag.last = io.Position;
-	const f = focus;
-	if (!f) return;
-	if (drag.target !== f.model) {
-		// Count only what is dragged while this enemy is held.
-		drag.target = f.model;
-		drag.moved = 0;
-		drag.start = aimOff();
-		return;
-	}
-	drag.moved += step;
-	const off = aimOff();
-	if (drag.moved < SWIPE_PIXELS && !(off > SWIPE_ANGLE && off - drag.start >= SWIPE_MIN_TURN)) return;
-	drag.target = undefined;
-	clearAim();
-	relockAt = os.clock() + RELOCK_COOLDOWN;
-});
 
 // A new body never inherits the old lock.
 player.CharacterAdded.Connect(() => clearAim());
