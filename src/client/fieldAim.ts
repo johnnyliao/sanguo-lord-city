@@ -128,12 +128,101 @@ let camBound = false;
 const camRay = new RaycastParams();
 camRay.FilterType = Enum.RaycastFilterType.Exclude;
 
+let savedCamDist = LOCK_CAM_DEFAULT;
+/** 硬鎖鏡頭是否把 CameraType 切成 Scriptable 接管中（解除時要交還給預設鏡頭）。 */
+let camOwned = false;
+/** 接管前的 CameraType（通常是 Custom），交還時還原。 */
+let prevCameraType: Enum.CameraType | undefined;
+/** 接管前的 CameraSubject，交還時確保不變。 */
+let prevSubject: BasePart | Humanoid | undefined;
+const RELEASE_CAM_STEP = "FieldHardLockCameraRelease";
+/** 交還預設鏡頭那一幀的 CFrame 與 Focus，下一幀預設鏡頭更新後再套一次，確保不彈回。 */
+let releaseCFrame: CFrame | undefined;
+let releaseFocus: CFrame | undefined;
+/** 解除硬鎖時捕捉演出／外觀預覽等腳本鏡頭正在播放：先不碰 CameraType，等它結束再把殘留的 Scriptable 交還。 */
+let releasePending = false;
+/** 交還後還要再套回 finalCFrame 的幀數：涵蓋「解除發生在本幀鏡頭更新之後」與「預設鏡頭下一幀才重設」兩種情況。 */
+let releaseFrames = 0;
+
+/** 捕捉演出或外觀預覽正在用腳本鏡頭。 */
+function sceneCamera(): boolean {
+	return player.GetAttribute("Capturing") === true || world.GetAttribute("LookPreviewActive") === true;
+}
+
+/** 硬鎖鏡頭目前是否由我們接管（CameraType = Scriptable）。fieldImpact 用它決定受擊震動照常疊上。 */
+export function hardLockCameraOwns(): boolean {
+	return camOwned;
+}
+
+function cancelRelease() {
+	if (releaseCFrame) run.UnbindFromRenderStep(RELEASE_CAM_STEP);
+	releaseCFrame = undefined;
+	releaseFocus = undefined;
+}
+
+/**
+ * 把鏡頭交還預設鏡頭。Roblox 預設鏡頭（Custom）會記住鎖定前的角度，直接切回去會彈回原本方向；
+ * 所以先記下當下畫面，切回 Custom 後立刻把同一個 CFrame 寫回去，讓預設鏡頭從現在的視角接手。
+ * 若期間捕捉演出等腳本鏡頭已接手（CameraType 已不是 Scriptable），就不碰它。
+ */
+function releaseLockCamera() {
+	if (!camOwned) return;
+	camOwned = false;
+	if (sceneCamera()) {
+		// 腳本鏡頭結束時會還原成它開始時存下的 CameraType（可能就是我們的 Scriptable），所以等它結束再檢查。
+		releasePending = true;
+		return;
+	}
+	handBackCamera();
+}
+
+function handBackCamera() {
+	const camera = world.CurrentCamera;
+	const restore = prevCameraType ?? Enum.CameraType.Custom;
+	prevCameraType = undefined;
+	if (!camera || camera.CameraType !== Enum.CameraType.Scriptable) return;
+	const finalCFrame = camera.CFrame;
+	const finalFocus = camera.Focus;
+	camera.CameraType = restore === Enum.CameraType.Scriptable ? Enum.CameraType.Custom : restore;
+	camera.CFrame = finalCFrame;
+	camera.Focus = finalFocus;
+	if (prevSubject && prevSubject.Parent && camera.CameraSubject !== prevSubject) camera.CameraSubject = prevSubject;
+	prevSubject = undefined;
+	releasePending = false;
+	cancelRelease();
+	releaseCFrame = finalCFrame;
+	releaseFocus = finalFocus;
+	// 預設鏡頭（Camera）更新之後、受擊震動（Camera+1）之前再套一次；若這時別的腳本鏡頭已接手就不套。
+	releaseFrames = 2;
+	run.BindToRenderStep(RELEASE_CAM_STEP, Enum.RenderPriority.Camera.Value + 0.75, () => {
+		const cf = releaseCFrame;
+		const fc = releaseFocus;
+		releaseFrames -= 1;
+		if (releaseFrames <= 0) cancelRelease();
+		const cam = world.CurrentCamera;
+		if (!cam || !cf || cam.CameraType === Enum.CameraType.Scriptable) return;
+		cam.CFrame = cf;
+		if (fc) cam.Focus = fc;
+	});
+}
+
+/** 腳本鏡頭結束後：若 CameraType 還留在 Scriptable，就交還預設鏡頭。 */
+function settlePendingRelease() {
+	if (!releasePending || sceneCamera() || camOwned) return;
+	releasePending = false;
+	prevCameraType = Enum.CameraType.Custom;
+	handBackCamera();
+}
+player.GetAttributeChangedSignal("Capturing").Connect(() => task.defer(settlePendingRelease));
+world.GetAttributeChangedSignal("LookPreviewActive").Connect(() => task.defer(settlePendingRelease));
+
 function stopLockCamera() {
 	if (camBound) {
 		run.UnbindFromRenderStep(LOCK_CAM_STEP);
 		camBound = false;
 	}
 	camCFrame = undefined;
+	releaseLockCamera();
 }
 
 function stepLockCamera(dt: number) {
@@ -145,17 +234,22 @@ function stepLockCamera(dt: number) {
 		stopLockCamera();
 		return;
 	}
-	// 捕捉演出等腳本鏡頭期間不插手。
-	if (camera.CameraType === Enum.CameraType.Scriptable) return;
-	const head = character.FindFirstChild("Head");
-	const anchor = head?.IsA("BasePart") ? head : root;
-	// 預設鏡頭每幀先依玩家縮放寫好 CFrame，所以這裡量到的是玩家自己選的距離（含縮放途中）。
-	const zoom = camera.CFrame.Position.sub(anchor.Position).Magnitude;
-	const camDist = zoom > 0 && zoom < math.huge ? math.clamp(zoom, LOCK_CAM_MIN, LOCK_CAM_MAX) : LOCK_CAM_DEFAULT;
+	if (camera.CameraType === Enum.CameraType.Scriptable) {
+		// 不是我們設的 Scriptable：捕捉演出等腳本鏡頭期間不插手。
+		if (!camOwned) return;
+	} else if (sceneCamera()) {
+		return;
+	} else if (camOwned) {
+		// 別的腳本鏡頭結束時把 CameraType 還原了：重新接管。
+		camera.CameraType = Enum.CameraType.Scriptable;
+	} else {
+		takeLockCamera(camera, character, root);
+	}
 	const playerPos = root.Position;
 	const enemyPos = f.part.Position;
 	const lookTarget = enemyPos.add(new Vector3(0, 0.8, 0));
 	const backDir = flatDir(playerPos.sub(enemyPos)) ?? flatDir(camera.CFrame.LookVector.mul(-1)) ?? Vector3.zAxis;
+	const camDist = savedCamDist;
 	const camHeight = math.clamp(camDist * 0.34, 4, 7.5);
 	let desired = playerPos.add(backDir.mul(camDist)).add(new Vector3(0, camHeight, 0));
 	// 防穿牆：從玩家上方往目標鏡頭位置打射線，撞到場景就拉到碰撞點前 0.6 格。
@@ -172,6 +266,19 @@ function stepLockCamera(dt: number) {
 	camCFrame = camCFrame ? camCFrame.Lerp(targetCFrame, 1 - math.exp(-LOCK_CAM_DAMP * dt)) : camera.CFrame;
 	camera.CFrame = camCFrame;
 	camera.Focus = new CFrame(lookTarget);
+}
+
+/** 硬鎖開始接管鏡頭：只在這一次記下玩家目前的鏡頭距離，記住原本的 CameraType 與 CameraSubject，再切成 Scriptable。 */
+function takeLockCamera(camera: Camera, character: Model, root: BasePart) {
+	cancelRelease();
+	const head = character.FindFirstChild("Head");
+	const anchor = head?.IsA("BasePart") ? head : root;
+	const zoom = camera.CFrame.Position.sub(anchor.Position).Magnitude;
+	savedCamDist = zoom > 0 && zoom < math.huge ? math.clamp(zoom, LOCK_CAM_MIN, LOCK_CAM_MAX) : LOCK_CAM_DEFAULT;
+	prevCameraType = camera.CameraType;
+	prevSubject = camera.CameraSubject;
+	camera.CameraType = Enum.CameraType.Scriptable;
+	camOwned = true;
 }
 
 function startLockCamera() {
@@ -232,26 +339,50 @@ function taggedEnemies(): Set<Model> {
 	return set;
 }
 
+export type HardLockResult = "locked" | "unlocked" | "too_far" | "no_enemy" | "blocked";
+
+/** 場上是否有任何屬於自己、活著的敵人（不看距離、高度與視線）。 */
+function anyLiveEnemy(): boolean {
+	for (const m of tags.GetTagged(ENEMY_TAG)) {
+		if (!m.IsA("Model")) continue;
+		const part = m.PrimaryPart;
+		const health = m.FindFirstChildOfClass("Humanoid");
+		if (part && health && targetLive(m, part, health)) return true;
+	}
+	return false;
+}
+
+/**
+ * 「鎖定」鈕狀態用：HARD_LOCK_RANGE（48 格）內是否有至少一隻可硬鎖的活敵人（同高度、屬於自己、看得到）。
+ * 按鈕每 0.2 秒查一次即可。
+ */
+export function hasHardLockTarget(): boolean {
+	const [lord, root] = liveLord();
+	if (!lord || !root) return false;
+	return pickHard(currentWeapon(), lord, root, HARD_LOCK_RANGE, taggedEnemies()) !== undefined;
+}
+
 /**
  * 「鎖定」鈕：關→開時鎖住範圍內最適合的活敵人（野將／精英優先）；開→關時解除。
- * 附近沒有敵人時維持關閉。回傳切換後是否開啟。
+ * 回傳結果：locked 已鎖定、unlocked 已解除、too_far 場上有活敵人但 48 格內沒有可鎖的（太遠或被擋）、
+ * no_enemy 場上沒有活敵人、blocked 目前無法鎖定（死亡、暈眩、捕捉中等）。
  */
-export function toggleHardLock(): boolean {
+export function toggleHardLock(): HardLockResult {
 	if (hard) {
 		clearAim();
-		return false;
+		return "unlocked";
 	}
 	const [lord, root] = liveLord();
-	if (!lord || !root || !canTurn(lord, root) || player.GetAttribute("Capturing")) return false;
+	if (!lord || !root || !canTurn(lord, root) || player.GetAttribute("Capturing")) return "blocked";
 	const enemies = taggedEnemies();
 	const target = pickHard(currentWeapon(), lord, root, HARD_LOCK_RANGE, enemies);
-	if (!target) return false;
+	if (!target) return anyLiveEnemy() ? "too_far" : "no_enemy";
 	endTurn();
 	focus = target;
 	hard = true;
 	hold(lord, root, enemies, HARD_LOCK_RANGE - LOCK_RANGE_BUFFER);
 	hardChanged.Fire();
-	return true;
+	return "locked";
 }
 
 export function canTurn(h: Humanoid, root: BasePart) {

@@ -9,6 +9,7 @@ import { armImpact, barrageHitSound, blowSound } from "./armoryFx";
 import { LANCE_HITS } from "shared/thunderLances";
 import { STORM_HITS } from "shared/thousandSlashes";
 import { burstFx } from "./burstFx";
+import { hardLockCameraOwns } from "./fieldAim";
 
 const run = game.GetService("RunService");
 const world = game.GetService("Workspace");
@@ -65,7 +66,8 @@ run.BindToRenderStep("FieldImpact", Enum.RenderPriority.Camera.Value + 1, (dt) =
 	const camera = world.CurrentCamera;
 	const age = now - last;
 	// the finisher's kick is the largest, and as short as any
-	if (camera && age < 0.18 && camera.CameraType !== Enum.CameraType.Scriptable) {
+	// 硬鎖鏡頭也是 Scriptable，但受擊震動仍要疊在上面；只有捕捉演出等其他腳本鏡頭才跳過。
+	if (camera && age < 0.18 && (camera.CameraType !== Enum.CameraType.Scriptable || hardLockCameraOwns())) {
 		const kick = amplitude * (1 - age / 0.18) ** 2;
 		const punch = kick * math.cos(age * 45);
 		camera.CFrame = camera.CFrame.mul(new CFrame(direction*punch*3,0,-punch*15))
