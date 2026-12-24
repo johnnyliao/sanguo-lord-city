@@ -1,14 +1,14 @@
 // 必殺技「按住瞄準」：短按照原本邏輯直接施放；按住（手機按住必殺鈕、PC 按住 L／手把 Y）超過 TAP_TIME 或拖出死區後，
 // 地上顯示與伺服器判定完全相同的範圍預覽（劍：以自己為圓心的圓；槍：前方 LANCE_AHEAD 的落點圓＋方向線；扇：前方長條）。
 // 手機按住時拖曳同一根手指＝小型瞄準搖桿（映射到鏡頭水平面）；PC 以鏡頭水平朝向瞄準（硬鎖且鏡頭沒轉時瞄準鎖定目標）。
-// 取消：手機拖到「✕ 拖此取消」區放開；PC 按 Esc 或按右鍵。放開施放時把預覽的方向直接交給 doUltimate，落點與預覽一致。
+// 取消：手機拖到「✕ 拖此取消」區放開；PC 按 Esc、手把按 B。右鍵是 Roblox 轉鏡頭的鍵，不用來取消，瞄準時才能轉鏡頭。放開施放時把預覽的方向直接交給 doUltimate，落點與預覽一致。
 // 預覽零件只建立一次、重複使用（Anchored、不可碰撞、不可查詢、不可觸碰、不投影）。
 import { flatDir, ULTIMATES } from "shared/fieldCombat";
 import { LANCE_AHEAD } from "shared/thunderLances";
 import { BEAM_LOCK } from "shared/chargedBeam";
 import { IN_DUNGEON } from "shared/dungeonNet";
 import type { LordWeapon } from "shared/net";
-import { hardLockDirection } from "./fieldAim";
+import { aimSteers, hardLockDirection } from "./fieldAim";
 import { controlSizes } from "./hudLayout";
 import { TOY } from "./hudArt";
 
@@ -22,11 +22,12 @@ const TAP_TIME = 0.16;
 /** 手機拖曳死區（像素）：超過才算開始手動瞄準。 */
 const DRAG_DEADZONE = 14;
 /** 手機拖曳到這個距離（像素）時方向完全跟著手指；之後再遠也只看方向。 */
-const DRAG_FULL = 64;
 /** PC 硬鎖中：鏡頭水平朝向轉超過約 4° 才改用鏡頭瞄準。 */
 const CAM_MOVE_COS = math.cos(math.rad(4));
 const STEP = "UltimateAimPreview";
 const FACE_STEP = "UltimateAimFacing";
+/** 放在 Root 上，讓鎖定系統（fieldAim）在扇光束期間不要轉身體。 */
+const FACE_MARK = "UltimateAimFacing";
 const PREVIEW_FOLDER = "UltimateAimPreview";
 
 const GOLD = Color3.fromRGB(255, 206, 84);
@@ -171,12 +172,20 @@ const rayParams = new RaycastParams();
 rayParams.FilterType = Enum.RaycastFilterType.Exclude;
 rayParams.RespectCanCollide = true;
 
-/** 地面高度：從身體往下打射線（略過角色與預覽本身）；打不到就用腳底高度。 */
+/** 地面高度：從身體往下打射線（略過角色、預覽本身，以及任何活著的角色：敵人、其他玩家、武將，免得預覽跳到頭上）；打不到就用腳底高度。 */
 function groundY(root: BasePart, hum: Humanoid, at: Vector3): number {
 	const character = root.Parent;
-	rayParams.FilterDescendantsInstances = character ? [character, folder] : [folder];
-	const hit = world.Raycast(new Vector3(at.X, root.Position.Y + 3, at.Z), new Vector3(0, -60, 0), rayParams);
-	if (hit) return hit.Position.Y;
+	const skip: Instance[] = character ? [character, folder] : [folder];
+	rayParams.FilterDescendantsInstances = skip;
+	const from = new Vector3(at.X, root.Position.Y + 3, at.Z);
+	for (let i = 0; i < 6; i++) {
+		const hit = world.Raycast(from, new Vector3(0, -60, 0), rayParams);
+		if (!hit) break;
+		const model = hit.Instance.FindFirstAncestorOfClass("Model");
+		if (!model?.FindFirstChildOfClass("Humanoid")) return hit.Position.Y;
+		skip.push(model);
+		rayParams.FilterDescendantsInstances = skip;
+	}
 	return root.Position.Y - (hum.HipHeight + root.Size.Y / 2);
 }
 
@@ -232,13 +241,17 @@ function drawPreview(weapon: LordWeapon, root: BasePart, hum: Humanoid, dir: Vec
 
 let faceConn: RBXScriptConnection | undefined;
 let faceHum: Humanoid | undefined;
-let faceAuto = true;
+let faceMark: Instance | undefined;
 
 function stopFacing(): void {
 	faceConn?.Disconnect();
 	faceConn = undefined;
 	run.UnbindFromRenderStep(FACE_STEP);
-	if (faceHum && faceHum.Parent) faceHum.AutoRotate = faceAuto;
+	faceMark?.Destroy();
+	faceMark = undefined;
+	// 不還原成開始時記下的值：鎖定可能在光束途中解除（目標死亡）或開始，記下來的值會讓 AutoRotate 一直關著或跟鎖定打架。
+	// 跟閃避一樣只看鎖定現在是否接管面向；閃避中則交給閃避結束時還原。
+	if (faceHum && faceHum.Parent && !faceHum.RootPart?.FindFirstChild("DodgeDash")) faceHum.AutoRotate = !aimSteers(faceHum);
 	faceHum = undefined;
 }
 
@@ -251,8 +264,11 @@ export function holdUltimateFacing(root: BasePart, dir: Vector3, seconds: number
 	const hum = root.Parent?.FindFirstChildOfClass("Humanoid");
 	if (!hum) return;
 	faceHum = hum;
-	faceAuto = hum.AutoRotate;
 	hum.AutoRotate = false;
+	const mark = new Instance("BoolValue");
+	mark.Name = FACE_MARK;
+	mark.Parent = root;
+	faceMark = mark;
 	const faceUntil = os.clock() + seconds;
 	const apply = () => {
 		if (os.clock() >= faceUntil || root.Parent !== player.Character || hum.Health <= 0 || root.FindFirstChild("DodgeDash")) {
@@ -263,6 +279,9 @@ export function holdUltimateFacing(root: BasePart, dir: Vector3, seconds: number
 		root.CFrame = CFrame.lookAt(root.Position, root.Position.add(dir));
 	};
 	apply();
+	// PreSimulation（物理之前）：鎖定在這裡轉身體，我們接在它後面寫回，物理與複寫到伺服器的面向才是預覽方向。
+	faceConn = run.PreSimulation.Connect(apply);
+	// 畫面更新前再寫一次，鎖定若在別處改了面向也不會看到抖動。
 	run.BindToRenderStep(FACE_STEP, Enum.RenderPriority.Last.Value, apply);
 }
 
@@ -355,6 +374,8 @@ export function mountUltimateAim(opts: UltimateAimOptions): void {
 	let aim = new Vector3(0, 0, -1);
 	let camAtStart: Vector3 | undefined;
 	let pressCharacter: Model | undefined;
+	/** 目前按在必殺鈕上、尚未放開的觸控／滑鼠輸入。 */
+	let buttonPress: InputObject | undefined;
 
 	function liveBody(): LuaTuple<[Humanoid | undefined, BasePart | undefined]> {
 		const ch = player.Character;
@@ -380,6 +401,14 @@ export function mountUltimateAim(opts: UltimateAimOptions): void {
 
 	function facing(root: BasePart): Vector3 | undefined {
 		return flatDir(root.CFrame.LookVector);
+	}
+
+	function buttonHeld(): boolean {
+		return (
+			buttonPress !== undefined &&
+			buttonPress.UserInputState !== Enum.UserInputState.End &&
+			buttonPress.UserInputState !== Enum.UserInputState.Cancel
+		);
 	}
 
 	function touchAlive(): boolean {
@@ -440,6 +469,12 @@ export function mountUltimateAim(opts: UltimateAimOptions): void {
 			return;
 		}
 		const now = os.clock();
+		// 放開事件漏掉（例如系統取消觸控）時不要讓預覽卡住。
+		if (source !== "key" && touch && !touchAlive()) {
+			if (touch.UserInputState === Enum.UserInputState.Cancel) finish();
+			else release();
+			return;
+		}
 		if (source === "touch" && touch) {
 			const p = new Vector2(touch.Position.X, touch.Position.Y);
 			drag = p.sub(startPos);
@@ -515,17 +550,28 @@ export function mountUltimateAim(opts: UltimateAimOptions): void {
 
 	// 觸控／滑鼠點在必殺鈕上：記下是哪一個輸入，之後追蹤它的移動與放開。
 	button.InputBegan.Connect((io) => {
-		if (io.UserInputType === Enum.UserInputType.Touch) begin("touch", io);
-		else if (io.UserInputType === Enum.UserInputType.MouseButton1) begin("mouse", io);
+		if (io.UserInputType !== Enum.UserInputType.Touch && io.UserInputType !== Enum.UserInputType.MouseButton1) return;
+		buttonPress = io;
+		begin(io.UserInputType === Enum.UserInputType.Touch ? "touch" : "mouse", io);
+	});
+	button.InputEnded.Connect((io) => {
+		if (io === buttonPress) buttonPress = undefined;
 	});
 
 	action.Pressed.Connect(() => {
-		// 觸控或滑鼠點按鈕時，button.InputBegan 已經開始；這裡只處理鍵盤 L 與手把 Y。
 		if (mode !== "idle") return;
-		// 按鈕觸發的 Pressed 交給 button.InputBegan（它帶著那個觸控／滑鼠輸入）；事件先後順序不保證。
-		const last = input.GetLastInputType();
-		if (last === Enum.UserInputType.Touch || last === Enum.UserInputType.MouseButton1) return;
+		// 觸控或滑鼠點按鈕時，button.InputBegan 已經開始或馬上會開始；那裡帶著那個觸控／滑鼠輸入。
+		// 不能看 GetLastInputType：手機上左手同時推搖桿時，最後一個輸入可能是搖桿的 Touch，會把鍵盤／手把以外的按下一律當成按鈕。
+		if (buttonHeld()) return;
 		begin("key");
+		// 事件先後順序不保證：若按鈕的 InputBegan 在這一幀稍後才來，改由它接手並追蹤那根手指。
+		task.defer(() => {
+			if (mode !== "idle" && source === "key" && buttonPress) {
+				const io = buttonPress;
+				finish();
+				begin(io.UserInputType === Enum.UserInputType.Touch ? "touch" : "mouse", io);
+			}
+		});
 	});
 	action.Released.Connect(() => {
 		if (mode === "idle") return;
@@ -537,12 +583,14 @@ export function mountUltimateAim(opts: UltimateAimOptions): void {
 
 	input.InputEnded.Connect((io) => {
 		if (mode === "idle" || !touch || io !== touch) return;
-		release();
+		// 系統取消的觸控（來電、手勢）不算放開施放。
+		if (io.UserInputState === Enum.UserInputState.Cancel) finish();
+		else release();
 	});
 
 	input.InputBegan.Connect((io) => {
 		if (mode !== "aiming") return;
-		if (io.KeyCode === Enum.KeyCode.Escape || io.UserInputType === Enum.UserInputType.MouseButton2 || io.KeyCode === Enum.KeyCode.ButtonB) {
+		if (io.KeyCode === Enum.KeyCode.Escape || io.KeyCode === Enum.KeyCode.ButtonB) {
 			finish();
 		}
 	});
@@ -550,6 +598,8 @@ export function mountUltimateAim(opts: UltimateAimOptions): void {
 	const abort = () => {
 		if (mode !== "idle") finish();
 	};
+	// 視窗失去焦點（Alt+Tab、切 App）時放開事件可能不會來，預覽會卡住：直接收起、不施放。
+	input.WindowFocusReleased.Connect(abort);
 	player.CharacterAdded.Connect(abort);
 	player.CharacterRemoving.Connect(() => {
 		abort();
