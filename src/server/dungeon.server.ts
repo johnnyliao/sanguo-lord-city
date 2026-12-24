@@ -15,6 +15,7 @@ import {
 import { MAP_RADIUS } from "shared/mapLayout";
 import { finishFight } from "./contribution";
 import { pushRoster } from "./displayService";
+import { dressArena } from "./dungeonArenaArt";
 import { EnemyDefeated, spawnBandit, spawnWildGeneral, withdrawGuard, type EnemyKind } from "./enemies";
 import { getProfile, isHolding, updateProfile } from "./profile";
 
@@ -235,6 +236,7 @@ function buildArena(index: number): Model {
 		block(model, "Rail", new Vector3(corner, 1.6, 0.6), face.mul(new CFrame(0, 1, -out + 1.2)), STONE, Enum.Material.Slate, false);
 		block(model, "Banner", new Vector3(5, 11, 0.2), face.mul(new CFrame(0, 13, -out + 1.2)), TURBAN, Enum.Material.Fabric, false);
 	}
+	dressArena(model, arenaCentre(index), ARENA_RADIUS);
 	model.Parent = Workspace;
 	return model;
 }
