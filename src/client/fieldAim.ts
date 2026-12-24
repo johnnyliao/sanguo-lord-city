@@ -70,6 +70,11 @@ function rolling(root: BasePart): boolean {
 	return root.FindFirstChild("DodgeDash") !== undefined;
 }
 
+/** 扇的必殺按預覽方向施放後（ultimateAim 在 Root 上放 UltimateAimFacing），光束期間身體保持預覽方向，不被鎖定轉回敵人。 */
+function facingHeld(root: BasePart): boolean {
+	return rolling(root) || root.FindFirstChild("UltimateAimFacing") !== undefined;
+}
+
 // A single pair of gold pointers follows the selected torso, clear of nameplates.
 const marker = new Instance("ScreenGui");
 marker.Name = "FieldAim";
@@ -316,6 +321,13 @@ export function clearAim() {
 /** 硬鎖是否開啟（按鈕顯示用）。 */
 export function hardLockOn(): boolean {
 	return hard;
+}
+
+/** 必殺按住瞄準用：硬鎖中且目標仍有效時，回傳從 root 指向該敵人的水平單位向量。 */
+export function hardLockDirection(root: BasePart): Vector3 | undefined {
+	const f = focus;
+	if (!hard || !f || !f.part.IsDescendantOf(world) || f.health.Health <= 0) return undefined;
+	return flatDir(f.part.Position.sub(root.Position));
 }
 
 export function onHardLockChanged(fn: () => void): void {
@@ -713,7 +725,7 @@ function hold(lord: Humanoid, root: BasePart, enemies: Set<Model>, reach: number
 		}
 		const f = focus as Focus;
 		f.expires = os.clock() + STICKY;
-		if (rolling(root)) return;
+		if (facingHeld(root)) return;
 		const aim = flatDir(f.part.Position.sub(root.Position));
 		if (aim) easeTo(root, aim, dt);
 	});
@@ -776,7 +788,7 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 			}
 			return;
 		}
-		if (rolling(root)) return;
+		if (facingHeld(root)) return;
 		if (age >= release) {
 			// 出招結束：硬鎖繼續盯著敵人；軟鎖立刻放開面向、收起標記。
 			endTurn();
@@ -836,7 +848,7 @@ export function assistBeam(root: BasePart, enemies: Set<Model>) {
 			showMark(found?.part);
 			steer(found ? lord : undefined);
 		}
-		if (rolling(root)) return;
+		if (facingHeld(root)) return;
 		const aim = target && flatDir(target.part.Position.sub(root.Position));
 		if (aim) turnTo(root, aim, BEAM_RATE, dt);
 	});
