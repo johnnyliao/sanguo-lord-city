@@ -1,3 +1,4 @@
+import { fieldIdleOf } from "shared/charAnims";
 import { setBanter } from "shared/banter";
 import { getFieldRemotes } from "shared/fieldNet";
 import { meleeGap, MELEE_HEIGHT } from "shared/fieldCombat";
@@ -208,15 +209,18 @@ function loadTrack(animator: Animator, id: string, looped: boolean): AnimationTr
 }
 
 /** Loads the idle, run and swing clips on the server Animator and starts the idle one. */
-export function playMoveAnims(humanoid: Humanoid, attackId: string): EnemyAnims {
+export function playMoveAnims(humanoid: Humanoid, attackId: string, idleId = IDLE_ID): EnemyAnims {
 	let animator = humanoid.FindFirstChildOfClass("Animator");
 	if (animator === undefined) {
 		animator = new Instance("Animator");
 		animator.Parent = humanoid;
 	}
-	const idle = loadTrack(animator, IDLE_ID, true);
+	const idle = loadTrack(animator, idleId, true);
 	const run = loadTrack(animator, RUN_ID, true);
 	const attack = loadTrack(animator, attackId, false);
+	// Idle stays playing underneath run and swing, so the body never falls back to the rig's rest pose.
+	if (idle !== undefined) idle.Priority = Enum.AnimationPriority.Idle;
+	if (run !== undefined) run.Priority = Enum.AnimationPriority.Movement;
 	if (attack !== undefined) attack.Priority = Enum.AnimationPriority.Action;
 	idle?.Play();
 	return { idle, run, attack };
@@ -297,13 +301,34 @@ function startSwing(e: Enemy, target: BasePart, now: number): void {
 	e.humanoid.MoveTo(e.root.Position);
 	faceTowards(e.root, target.Position);
 	e.anims.run?.Stop(0.1);
-	e.anims.idle?.Stop(0.1);
 }
 
 /** Ends a swing early (knock-back, death). */
 function cancelSwing(e: Enemy): void {
 	e.swing = undefined;
 	e.anims.attack?.Stop(0);
+}
+
+/** A blow of an NPC on a lord: the lord's guards and companion soften it, then feedback and a small push along `to`. */
+export function blowLord(model: Model, player: Player, hum: Humanoid, target: BasePart, amount: number, to: Vector3): void {
+	if (player.GetAttribute("Capturing")) return;
+	const id = player.GetAttribute("CompanionChar");
+	let absorbed = 0;
+	let damage = id === "xuchu" ? amount * 0.92 : amount;
+	player.SetAttribute("FieldCombatAt", os.clock());
+	if (((player.GetAttribute("GuardUntil") as number | undefined) ?? 0) > game.Workspace.GetServerTimeNow()) damage *= 1 - GUARD.cut;
+	if (id === "sunquan") {
+		const shield = (player.GetAttribute("GuardHP") as number | undefined) ?? 0;
+		absorbed = math.min(damage, shield);
+		player.SetAttribute("GuardHP", shield - absorbed);
+		damage -= absorbed;
+	}
+	const before = hum.Health;
+	applyBlow(model, player, hum, damage, absorbed);
+	npcHit(player, model, hum, before);
+	if (hum.Health > 0 && hum.Health < before && to.Magnitude > 0.01 && !target.Anchored && target.AssemblyMass < math.huge && !hum.PlatformStand) {
+		target.ApplyImpulse(to.Unit.mul(target.AssemblyMass * 7));
+	}
 }
 
 /** The blow: lands only if the target is still in reach + REACH_SLACK and in front of the enemy. */
@@ -320,26 +345,8 @@ function strike(e: Enemy, target: BasePart): void {
 		if (facing <= SWING_FRONT) return;
 	}
 	const player = Players.GetPlayerFromCharacter(target.Parent as Model);
-	if (player?.GetAttribute("Capturing")) return;
-	const id = player?.GetAttribute("CompanionChar");
-	let absorbed = 0;
-	let damage = id === "xuchu" ? e.damage * 0.92 : e.damage;
-	if (player) {
-		player.SetAttribute("FieldCombatAt", os.clock());
-		if (((player.GetAttribute("GuardUntil") as number | undefined) ?? 0) > game.Workspace.GetServerTimeNow()) damage *= 1 - GUARD.cut;
-		if (id === "sunquan") {
-			const shield = (player.GetAttribute("GuardHP") as number | undefined) ?? 0;
-			absorbed = math.min(damage, shield);
-			player.SetAttribute("GuardHP", shield - absorbed);
-			damage -= absorbed;
-		}
-		const before = hum.Health;
-		applyBlow(e.model, player, hum, damage, absorbed);
-		npcHit(player, e.model, hum, before);
-		if (hum.Health > 0 && hum.Health < before && dist > 0.01 && !target.Anchored && target.AssemblyMass < math.huge && !hum.PlatformStand) {
-			target.ApplyImpulse(to.Unit.mul(target.AssemblyMass * 7));
-		}
-	} else hum.TakeDamage(damage);
+	if (player) blowLord(e.model, player, hum, target, e.damage, to);
+	else hum.TakeDamage(e.damage);
 }
 
 /** Advances the swing in progress: clip start, the blow, and the end (the idle clip comes back). */
@@ -483,7 +490,8 @@ function spawnEnemy(
 	if (kind === "general") startFight(model, hp);
 	humanoid.WalkSpeed = kind === "general" ? 18 : kind === "elite" ? 16 : BANDIT_SPEED;
 	for (const state of [Enum.HumanoidStateType.FallingDown, Enum.HumanoidStateType.Ragdoll]) humanoid.SetStateEnabled(state, false);
-	const anims = playMoveAnims(humanoid, attackId);
+	const charId = model.GetAttribute("CharId");
+	const anims = playMoveAnims(humanoid, attackId, typeIs(charId, "string") ? fieldIdleOf(charId) : undefined);
 	attachEnemyPlate(model, name, kind, faction);
 	model.PivotTo(new CFrame(position));
 	model.Parent = Workspace;
@@ -511,7 +519,6 @@ function spawnEnemy(
 	humanoid.Running.Connect((speed) => {
 		if (e.swing !== undefined) return;
 		if (speed > 1) {
-			anims.idle?.Stop(0.15);
 			if (anims.run?.IsPlaying === false) anims.run.Play(0.15);
 		} else {
 			anims.run?.Stop(0.15);

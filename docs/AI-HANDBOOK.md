@@ -58,7 +58,7 @@ src/*.ts  --rbxtsc-->  out/*.luau  --rojo serve(34873)-->  Studio 裡的 lord-ci
 1. 程式碼和 `src/shared/` 的數值表
 2. 本文件
 3. `docs/DESIGN.md`：玩法方向可信，但有些數值已改（見下表）
-4. `AGENTS.md`：工具鏈和驗收流程可用。上半部「武將異變特效」任務和「不可以動的東西」清單是 12-18 的舊狀態
+4. `AGENTS.md`：開發規則、工具鏈和驗收流程。舊的異變任務已搬到 `docs/handoff-mutation-1218.md`
 5. `README.md`：啟動步驟可用。「世界是空的」「按 F8 開試衣間」已過時
 6. `docs/PLAN-1218-舊版.md`：歷史資料，只有偷將轉移帳本的設計細節仍值得看
 

@@ -1,3 +1,4 @@
+import { companionHit } from "./companionSwing";
 import { placeControls } from "./mobileControls";
 import { play as cue } from "./sfx";
 import { rechargeTime } from "shared/companionRules";
@@ -118,6 +119,10 @@ remotes.Hit.OnClientEvent.Connect((target: Model | undefined, _damage: number, p
 		const began = syncSpearCombo(player.Character, count);
 		if (began !== undefined) attackReady = began + SPEAR_STROKES[count - 1].cooldown / haste();
 	} else if (kind && count > 0 && source === undefined) syncCombo(player.Character, count, kind);
+	if (source !== undefined && source.Name.sub(1, 10) === "Companion_") {
+		companionHit(target, point, kill === true, source);
+		return;
+	}
 	// count <= -10: a tick of the sword ultimate; <= -30: of the fan beam.
 	if (kind && (count >= 0 || count <= -10)) impact(target, point, id, kind, count, kill === true, source);
 });

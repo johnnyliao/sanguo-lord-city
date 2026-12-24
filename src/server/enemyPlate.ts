@@ -59,7 +59,7 @@ function chip(parent: Instance, text: string, tint: Color3): void {
  * not AlwaysOnTop) that follows the model's scale. `faction` is the colour of a wild general (野生). The Humanoid's own name tag is
  * turned off by the caller. The plate fades out with the model's death and is destroyed with the model.
  */
-export function attachEnemyPlate(model: Model, name: string, kind: EnemyKind, faction: Color3 | undefined): void {
+export function attachEnemyPlate(model: Model, name: string, kind: EnemyKind, faction: Color3 | undefined, eliteChip = "精英"): void {
 	const hum = model.FindFirstChildOfClass("Humanoid");
 	const head = model.FindFirstChild("Head");
 	if (hum === undefined || head === undefined || !head.IsA("BasePart")) return;
@@ -89,7 +89,7 @@ export function attachEnemyPlate(model: Model, name: string, kind: EnemyKind, fa
 	plate.Parent = gui;
 
 	const hasChip = kind !== "normal";
-	if (kind === "elite") chip(plate, "精英", GOLD);
+	if (kind === "elite") chip(plate, eliteChip, GOLD);
 	if (kind === "general") chip(plate, "野生", accent);
 	const label = new Instance("TextLabel");
 	label.Name = "Name";

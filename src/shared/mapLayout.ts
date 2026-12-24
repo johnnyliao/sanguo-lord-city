@@ -171,3 +171,9 @@ export function zoneFirstCampDeg(id: ZoneId): number {
 export function zoneFirstCampIndex(id: ZoneId): number {
 	return zoneIndexOf(id) * 2;
 }
+
+/** True when `at` stands on plot (1..PLOT_COUNT): anywhere inside its PLOT_WIDTH x PLOT_DEPTH ground, not only near the gate. */
+export function insidePlot(plot: number, at: Vector3): boolean {
+	const rel = plotCFrame(plot - 1).PointToObjectSpace(at);
+	return math.abs(rel.X) <= PLOT_WIDTH / 2 && math.abs(rel.Z) <= PLOT_DEPTH / 2;
+}

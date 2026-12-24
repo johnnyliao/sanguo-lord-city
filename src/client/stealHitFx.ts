@@ -36,7 +36,7 @@ interface Dizzy {
 const remotes = getCityRemotes();
 const player = Players.LocalPlayer;
 /** Dizzy markers by victim userId: one at a time per player (a new hit restarts it). */
-const dizzies = new Map<number, Dizzy>();
+const dizzies = new Map<number | Instance, Dizzy>();
 
 /** A red flash over the whole character, fading out. */
 function flash(char: Model): void {
@@ -82,14 +82,19 @@ function hitClip(char: Model): void {
 	});
 }
 
-/** Three yellow stars circling above the head for OWNER_STUN_SECONDS. */
-function showDizzy(userId: number, head: BasePart): void {
+export function clearDizzy(key: number | Instance): void {
+	dizzies.get(key)?.gui.Destroy();
+	dizzies.delete(key);
+}
+
+/** Three yellow stars circling above the head, for `seconds` or until clearDizzy. The key is a userId or a beaten general's model. */
+export function showDizzy(userId: number | Instance, head: BasePart, seconds?: number, lift = DIZZY_OFFSET_Y): void {
 	const old = dizzies.get(userId);
 	if (old !== undefined) old.gui.Destroy();
 	const gui = new Instance("BillboardGui");
 	gui.Name = "StealDizzy";
 	gui.Size = UDim2.fromOffset(DIZZY_W, DIZZY_H);
-	gui.StudsOffset = new Vector3(0, DIZZY_OFFSET_Y, 0);
+	gui.StudsOffset = new Vector3(0, lift, 0);
 	gui.AlwaysOnTop = true;
 	gui.Adornee = head;
 	gui.Parent = head;
@@ -109,7 +114,8 @@ function showDizzy(userId: number, head: BasePart): void {
 	}
 	const entry: Dizzy = { gui, stars };
 	dizzies.set(userId, entry);
-	task.delay(OWNER_STUN_SECONDS, () => {
+	if (seconds === undefined) return;
+	task.delay(seconds, () => {
 		if (dizzies.get(userId) !== entry) return;
 		dizzies.delete(userId);
 		gui.Destroy();
@@ -164,6 +170,6 @@ remotes.StealHit.OnClientEvent.Connect((victimUserId: unknown, kind: unknown, ve
 	// playing it on every client too would stack a second, unstoppable copy on the other screens.
 	if (victim === player) hitClip(char);
 	const head = char.FindFirstChild("Head");
-	if (kind === "owner" && head !== undefined && head.IsA("BasePart")) showDizzy(victimUserId, head);
+	if (kind === "owner" && head !== undefined && head.IsA("BasePart")) showDizzy(victimUserId, head, OWNER_STUN_SECONDS);
 	if (victim === player) knock(char, velocity);
 });

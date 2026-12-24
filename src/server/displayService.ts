@@ -1,3 +1,4 @@
+import { dressPrompt, embattled, offStand } from "./garrisonState";
 import { cities } from "./npcCities";
 // Server: the city display stands (主公城池 展示台). Each owned plot shows the generals standing in the player's city slots
 // (ProfileSave city.slots) on Stand1..Stand4, with a name tag (name + gold per minute). The server owns the slots: a client
@@ -6,7 +7,7 @@ import { cities } from "./npcCities";
 import { refreshPlotLevel } from "./plotService";
 import { decorateStand } from "./cityArt";
 import { recordSlotUpgrade } from "./retention";
-import { assignToSlot, buyFourthSlot, CITY_SLOTS, goldPerMin, incomePerMin, recallFromSlot, SETTLE_INTERVAL_SEC, STEAL_HOLD_SECONDS, type CityChange, type CitySlot, type OwnedGeneral } from "shared/city";
+import { assignToSlot, buyFourthSlot, CITY_SLOTS, goldPerMin, incomePerMin, recallFromSlot, SETTLE_INTERVAL_SEC, type CityChange, type CitySlot, type OwnedGeneral } from "shared/city";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import { factionColor } from "shared/factionColor";
 import { getCityRemotes, type CityRoster } from "shared/cityNet";
@@ -161,14 +162,13 @@ function buildBadgeTag(head: BasePart, mutationId: string): void {
  * The 綁走 prompt on the general's root (hold STEAL_HOLD_SECONDS). stealService.ts validates and does the carry; the owner's
  * client hides it on the owner's own screen (stealUi.ts).
  */
-function buildStealPrompt(root: BasePart, general: OwnedGeneral): void {
+export function buildStealPrompt(root: BasePart, general: OwnedGeneral, ownerId: number): void {
 	// A 本命 general can never be stolen, so it never gets the prompt at all.
-	if (general.isStarter) return;
+	if (general.isStarter || general.bound) return;
 	const prompt = new Instance("ProximityPrompt");
 	prompt.Name = STEAL_PROMPT;
-	prompt.ActionText = "綁走";
 	prompt.ObjectText = nameOf(general.charId);
-	prompt.HoldDuration = STEAL_HOLD_SECONDS;
+	dressPrompt(prompt, ownerId);
 	prompt.RequiresLineOfSight = false;
 	prompt.Parent = root;
 }
@@ -222,7 +222,7 @@ function buildStanding(general: OwnedGeneral, slot: number, stand: BasePart, fol
 	root.Anchored = true;
 	// Stand generals are city props: players bump into them, an escorted general walks through them.
 	for (const d of model.GetDescendants()) if (d.IsA("BasePart")) d.CollisionGroup = CITY_PROPS_GROUP;
-	buildStealPrompt(root, general);
+	buildStealPrompt(root, general, ownerId);
 
 	const head = (model.FindFirstChild("Head") as BasePart | undefined) ?? root;
 	buildNameTag(head, general, factionColor(def.country));
@@ -266,7 +266,7 @@ function redraw(index: number): void {
 			const general = profile.generals.find((g) => g.uid === profile.city.slots[i].uid);
 			const stand = plot.FindFirstChild(`Stand${i + 1}`) as BasePart | undefined;
 			// A general being carried is not put back on its stand: stealService.ts owns that model.
-			if (general === undefined || stand === undefined || isCarried(general.uid)) continue;
+			if (general === undefined || stand === undefined || isCarried(general.uid) || offStand.has(general.uid)) continue;
 			const model = buildStanding(general, i, stand, folder, userId);
 			if (generation.get(index) !== gen) {
 				model?.Destroy();
@@ -281,6 +281,13 @@ export function refreshCity(userId: number): void {
 	for (let i = 1; i <= PLOT_COUNT; i++) {
 		if (plotModel(i)?.GetAttribute("OwnerUserId") === userId) redraw(i);
 	}
+}
+
+/** No general moves in or out of a city while it is under siege. */
+function besieged(player: Player): boolean {
+	if (!embattled(player.UserId)) return false;
+	remotes.StealAlert.FireClient(player, "info", "交戰中不能調動武將", "-");
+	return true;
 }
 
 /** Per-player throttle: true when the intent may go through now. */
@@ -364,7 +371,7 @@ remotes.Assign.OnServerEvent.Connect((player, uid, slot) => {
 		warn(`[display] ${player.Name} sent a bad Assign, ignored`);
 		return;
 	}
-	if (!allowIntent(player)) return;
+	if (!allowIntent(player) || besieged(player)) return;
 	const p = getProfile(player) ?? loadProfile(player);
 	if (p.generals.some((g) => g.uid === uid && g.instanceId === p.companionId)) return;
 	if (isHolding(player.UserId) || touchesCarried(p, uid, slot)) {
@@ -380,7 +387,7 @@ remotes.Recall.OnServerEvent.Connect((player, uid) => {
 		warn(`[display] ${player.Name} sent a bad Recall, ignored`);
 		return;
 	}
-	if (!allowIntent(player)) return;
+	if (!allowIntent(player) || besieged(player)) return;
 	const p = getProfile(player) ?? loadProfile(player);
 	if (isHolding(player.UserId) || isCarried(uid)) {
 		warn(`[display] ${player.Name} recall ${uid} refused: a general is being stolen`);

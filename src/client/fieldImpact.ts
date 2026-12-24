@@ -22,6 +22,8 @@ let last = -1;
 let amplitude = 0;
 let direction = 1;
 let flowUntil = 0;
+// A companion general's own small camera kick, apart from the lord's.
+let buddyKickAt = -1;
 const paused = new Map<AnimationTrack, { speed: number; resumeAt: number }>();
 function freeze(model: Model | undefined, resumeAt: number) {
 	const animator = model?.FindFirstChildOfClass("Humanoid")?.FindFirstChildOfClass("Animator");
@@ -70,6 +72,12 @@ run.BindToRenderStep("FieldImpact", Enum.RenderPriority.Camera.Value + 1, (dt) =
 		const punch = kick * math.cos(age * 45);
 		camera.CFrame = camera.CFrame.mul(new CFrame(direction*punch*3,0,-punch*15))
 			.mul(CFrame.Angles(kick*math.cos(age*76), direction*punch*0.42, direction*punch*0.32));
+	}
+	const buddyAge = now - buddyKickAt;
+	if (camera && buddyAge < 0.15 && age >= 0.18 && camera.CameraType !== Enum.CameraType.Scriptable) {
+		const kick = 0.009 * (1 - buddyAge / 0.15) ** 2;
+		const punch = kick * math.cos(buddyAge * 45);
+		camera.CFrame = camera.CFrame.mul(new CFrame(punch*3,0,-punch*15)).mul(CFrame.Angles(kick*math.cos(buddyAge*76), punch*0.42, punch*0.32));
 	}
 });
 
@@ -193,6 +201,35 @@ const flashes = new Map<Model, Highlight>();
 function chestOf(root: BasePart): Vector3 {
 	const torso = root.Parent?.FindFirstChild("UpperTorso");
 	return torso?.IsA("BasePart") ? torso.Position : root.Position.add(new Vector3(0, 0.5, 0));
+}
+
+/** A companion general's swing lands: stop, flinch, flash and sparks; never the lord's combat clock or camera kick. */
+export function buddyImpact(target: Model | undefined, fallback: Vector3, kind: "sword" | "polearm" | "fan" | "heavy", tint: Color3, kill: boolean, source: Model) {
+	const root = target?.FindFirstChild("HumanoidRootPart");
+	const point = root?.IsA("BasePart") ? chestOf(root) : fallback;
+	const resumeAt = os.clock() + 0.11;
+	freeze(source, resumeAt);
+	if (!game.GetService("GuiService").ReducedMotionEnabled) buddyKickAt = os.clock();
+	if (target && target.Parent) {
+		freeze(target, resumeAt);
+		flinch(target, kill, 1, source, 1.3);
+		if (!flashes.has(target)) {
+			const flash = new Instance("Highlight");
+			flash.DepthMode = Enum.HighlightDepthMode.Occluded;
+			flash.FillColor = Color3.fromRGB(255,255,255);
+			flash.FillTransparency = 0.45;
+			flash.OutlineColor = tint;
+			flash.Parent = target;
+			flashes.set(target, flash);
+			flash.Destroying.Once(() => {
+				if (flashes.get(target) === flash) flashes.delete(target);
+			});
+			tween.Create(flash,new TweenInfo(0.16),{ FillTransparency: 1, OutlineTransparency: 1 }).Play();
+			debris.AddItem(flash,0.18);
+		}
+	}
+	sparks(point, tint, true);
+	burstFx(kind === "fan" ? "fan" : kind === "polearm" ? "spear" : "sword", point, kill ? 7 : 5.5, 0.3);
 }
 
 /** `count`: 0 ultimate, 1..4 combo (spear: stroke 1..5), -10..-29 tick -count-10 of the sword ultimate, -30..-49 tick -count-30 of the fan beam, <= -50 tick -count-50 of the spear array (each gives its own full hit). */

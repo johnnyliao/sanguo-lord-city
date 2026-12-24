@@ -113,8 +113,36 @@ export interface BladeStroke {
 	step: number;
 	forward: number;
 	drop: number;
+	/** Sink and shift back (studs at scale 1) on the rear leg through the wind-up of a single cut; default none. */
+	loadDrop?: number;
+	loadBack?: number;
+	/** Most degrees the wrist may bend; the hand gives way and the blade follows it. Default unlimited. */
+	wristMax?: number;
+	/** Companion generals only: the elbows fold about the body's side axis (their rigs rest with a bend in another plane). */
+	naturalElbow?: boolean;
+	/** Follow the hand's twist from frame to frame, so the forearm roll cannot jump at +-180 degrees. */
+	unwrapRoll?: boolean;
+	/** Seconds the legs blend in and out; default 0.06. */
+	legFade?: number;
+	/** Share of the front foot's lift in the step and on the way back; default 1. */
+	lift?: number;
+	/** Degrees the rear heel lifts in the step; default 40. */
+	rearPush?: number;
 	/** Extra body work of the sword ultimate's cuts; no other stroke sets it. */
 	barrage?: BarrageBody;
+	/* The fields below are set by the companion generals' swing only; left out, a stroke behaves as before. */
+	/** Most degrees the key search may move the blade off the design (yaw, pitch) and roll it; default 40 / 30 / 60. */
+	limit?: { yaw: number; pitch: number; roll: number };
+	/** Way the right elbow points from the shoulder (x right, y up, z forward) at the keys W, M, I, F, R; default follows the hand. */
+	elbow?: Vector3[];
+	/** The follow-through reaches `share` of the way `at` seconds after the contact and creeps on from there (no overshoot). */
+	settle?: { at: number; share: number };
+	/** Share of the follow-through body twist given back between the follow key and the guard key; default 0.3. */
+	unwind?: number;
+	/** Seconds for the arms to take up the pose; default the wind-up. */
+	rise?: number;
+	/** Left arm: upper arm and forearm directions (x right, y up, z forward, turning with the chest) at wind-up, contact, follow, guard. */
+	left?: { upper: Vector3[]; fore: Vector3[] };
 }
 
 export interface BarrageBody {
@@ -224,14 +252,14 @@ function bodyChan(c: Cfg, kw: number, ki: number, kf: number, t: number, delay: 
 	if (t < c.tH) return ki;
 	if (t < c.tF) return mix(ki, kf, easeOutBack((t - c.tH) / (c.tF - c.tH)));
 	// A combo cut never freezes in its follow-through: the body starts to unwind at once, slowly.
-	if (c.stroke !== undefined) kf *= 1 - 0.3 * math.clamp((t - c.tF) / (c.tR - c.tF), 0, 1);
+	if (c.stroke !== undefined) kf *= 1 - (c.stroke.unwind ?? 0.3) * math.clamp((t - c.tF) / (c.tR - c.tF), 0, 1);
 	return kf * (1 - smooth((t - c.tR) / math.max((endAt ?? c.tT) - c.tR, 0.01)));
 }
 
 function weightAt(c: Cfg, t: number, chained: boolean): number {
 	// The first cut of the ultimate takes the arm up from idle over a few frames, not one.
 	if (c.stroke?.barrage !== undefined && !chained && t < c.tI) return smooth(t / (c.tW + 0.01));
-	if (t < c.tW) return chained ? 1 : smooth(t / c.tW);
+	if (t < c.tW) return chained ? 1 : smooth(math.min(t / (c.stroke?.rise ?? c.tW), 1));
 	if (t < c.tR) return 1;
 	return 1 - smooth((t - c.tR) / (c.tT - c.tR));
 }
@@ -292,7 +320,15 @@ function pathAt(c: Cfg, t: number): PathState {
 	}
 	if (t < c.tH) return { a: 2, b: 3, k: 0, bladeK: 0 };
 	if (t < c.tF) {
-		const k = easeOutBack((t - c.tH) / (c.tF - c.tH));
+		const settle = c.stroke?.settle;
+		let k = easeOutBack((t - c.tH) / (c.tF - c.tH));
+		if (settle !== undefined) {
+			const after = t - c.tH;
+			const rest = math.max(c.tF - c.tH - settle.at, 0.01);
+			k = after < settle.at
+				? settle.share * (1 - math.pow(1 - after / settle.at, 2))
+				: settle.share + (1 - settle.share) * math.sin((math.pi / 2) * ((after - settle.at) / rest));
+		}
 		return { a: 2, b: 3, k, bladeK: k };
 	}
 	if (t < c.tR) {
@@ -331,10 +367,10 @@ interface Arm {
 	elbowToWrist: CFrame;
 }
 
-function findArm(body: Model): Arm | undefined {
-	const shoulder = findJoint(body, "RightShoulder");
-	const elbow = findJoint(body, "RightElbow");
-	const wrist = findJoint(body, "RightWrist");
+function findArm(body: Model, side: "Right" | "Left" = "Right"): Arm | undefined {
+	const shoulder = findJoint(body, `${side}Shoulder`);
+	const elbow = findJoint(body, `${side}Elbow`);
+	const wrist = findJoint(body, `${side}Wrist`);
 	if (shoulder === undefined || elbow === undefined || wrist === undefined) return undefined;
 	const shoulderBase = shoulder.Attachment0;
 	const shoulderEnd = shoulder.Attachment1;
@@ -377,7 +413,7 @@ const WRIST_CAP = math.rad(60);
 const ROLL_RATE = math.rad(32) * 60;
 const CHEST_RATE = 9 * 60; // doubled from just before the strike
 
-function solveArm(arm: Arm, shoulderBase: CFrame, wristGoal: CFrame, pole: Vector3, refTurn?: number, ease?: { roll?: number; step: number }): ArmSolve {
+function solveArm(arm: Arm, shoulderBase: CFrame, wristGoal: CFrame, pole: Vector3, refTurn?: number, ease?: { roll?: number; step: number }, natural?: boolean): ArmSolve {
 	const upper = arm.upperToElbow.Position.Magnitude;
 	const lower = arm.elbowToWrist.Position.Magnitude;
 	const placement = placeElbow(shoulderBase, wristGoal.Position, pole, upper, lower);
@@ -395,7 +431,7 @@ function solveArm(arm: Arm, shoulderBase: CFrame, wristGoal: CFrame, pole: Vecto
 	const restUpper = arm.upperToElbow.Position.Unit;
 	const restFore = arm.upperToElbow.Rotation.mul(arm.elbowToWrist.Position.Unit);
 	const restCross = restUpper.Cross(restFore);
-	const hingeUpper = restCross.Magnitude >= K.eps ? restCross.Unit : arm.upperToElbow.RightVector;
+	const hingeUpper = natural !== true && restCross.Magnitude >= K.eps ? restCross.Unit : arm.upperToElbow.RightVector;
 	const hingeElbow = arm.upperToElbow.Rotation.Inverse().mul(hingeUpper);
 	const shoulderEnd = new CFrame(shoulderBase.Position).mul(hingeFrame(upperDir, hinge).mul(hingeFrame(restUpper, hingeUpper).Inverse()));
 	const elbowBase = shoulderEnd.mul(arm.upperToElbow);
@@ -511,6 +547,27 @@ interface Candidate {
 
 let candidateList: Candidate[] | undefined;
 
+/** The candidates inside a stroke's own limits, nearest first. */
+function limited(limit: { yaw: number; pitch: number; roll: number }): Candidate[] {
+	const steps = (most: number, step: number): number[] => {
+		const list = [0];
+		for (let v = step; v <= most; v += step) {
+			list.push(v);
+			list.push(-v);
+		}
+		return list;
+	};
+	const list: Candidate[] = [];
+	for (const roll of steps(limit.roll, 10)) {
+		for (const yaw of steps(limit.yaw, 5)) {
+			for (const pitch of steps(limit.pitch, 5)) list.push({ roll, yaw, pitch });
+		}
+	}
+	const cost = (cand: Candidate): number => math.abs(cand.roll) / 60 + math.abs(cand.yaw) / 40 + math.abs(cand.pitch) / 30;
+	list.sort((x, y) => cost(x) < cost(y));
+	return list;
+}
+
 /** Blade orientation offsets (degrees) around the design value, nearest first: roll +-60 (5), yaw +-40 (10), pitch +-30 (10). */
 function candidates(): Candidate[] {
 	if (candidateList !== undefined) return candidateList;
@@ -587,6 +644,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 	const leftShoulder = findJoint(body, "LeftShoulder");
 	const leftElbow = findJoint(body, "LeftElbow");
 	const arm = findArm(body);
+	const offArm = findArm(body, "Left");
 	const rightLeg = findLeg(body, "Right");
 	const leftLeg = findLeg(body, "Left");
 	const scale = body.GetScale();
@@ -655,6 +713,8 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 	let chestAt = 0;
 	let edgeTurn: number | undefined;
 	let edgeTurnKey = 0;
+	/** Hand twist about the forearm in the last frame (strokes with unwrapRoll). */
+	let lastTurn: number | undefined;
 	/** Front foot travel (studs at scale 1): now, and where the current cut started from. */
 	let stepNow = 0;
 	let stepFrom = 0;
@@ -677,6 +737,13 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		}
 	}
 
+	// The side axis made square to the forearm: positive folds it forward, whatever bend the rig rests in.
+	let sideHinge = Vector3.xAxis;
+	if (leftElbow?.Attachment1 !== undefined && leftWristAttach?.IsA("Attachment")) {
+		const fore = leftElbow.Attachment1.CFrame.ToObjectSpace(leftWristAttach.CFrame).Position;
+		if (fore.Magnitude > K.eps) sideHinge = Vector3.xAxis.sub(fore.Unit.mul(fore.Unit.X)).Unit;
+	}
+
 	// Body parts approximated as capsules for the blade-clearance check, and the cape part (QA only).
 	const caps: Cap[] = [];
 	for (const name of ["UpperTorso", "LowerTorso", "Head"]) {
@@ -684,7 +751,8 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		if (part?.IsA("BasePart")) caps.push(makeCap(part));
 	}
 	let capePart: BasePart | undefined;
-	for (const d of (body.Parent ?? body).GetDescendants()) {
+	// (A companion general stands in the Workspace itself: only its own model is searched then.)
+	for (const d of (body.Parent === game.GetService("Workspace") ? body : body.Parent ?? body).GetDescendants()) {
 		if (d.IsA("BasePart") && d.Name.lower().find("cape", 1, true)[0] !== undefined) {
 			capePart = d;
 			break;
@@ -793,8 +861,8 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		// (The ultimate loads its weight in the wind-up: up and back over the far foot, and it lands with the blade.)
 		const sideW = extra?.shift.X ?? K.sideShift;
 		// (A light cut of the ultimate loads back less: the front leg, a long step out, must still reach the ground.)
-		const forwardW = extra !== undefined ? (extra.raise !== undefined ? 0.55 : STORM_LOAD) * c.lungeForward : chained ? 0.42 * c.lungeForward : -K.backShift;
-		const dropW = extra !== undefined ? (extra.raise !== undefined ? 0 : STORM_SIT * c.lungeDrop) : chained ? 0.6 * c.lungeDrop : 0;
+		const forwardW = extra !== undefined ? (extra.raise !== undefined ? 0.55 : STORM_LOAD) * c.lungeForward : chained ? 0.42 * c.lungeForward : -(c.stroke?.loadBack ?? K.backShift);
+		const dropW = extra !== undefined ? (extra.raise !== undefined ? 0 : STORM_SIT * c.lungeDrop) : chained ? 0.6 * c.lungeDrop : c.stroke?.loadDrop ?? 0;
 		const side = lead(c, 3, sideW, extra?.shift.Y ?? 0, t, bodyChan(c, sideW, extra?.shift.Y ?? 0, extra?.shift.Z ?? 0, t, 0, from, to, chained)) * scale * sway;
 		const forward = lead(c, 4, forwardW, c.lungeForward, t, bodyChan(c, forwardW, c.lungeForward, c.lungeForward, t, 0, from, to, chained)) * scale;
 		const drop = lead(c, 5, dropW, c.lungeDrop, t, bodyChan(c, dropW, c.lungeDrop, c.lungeDrop * (c.stroke !== undefined ? 0.85 : K.followDrop), t, 0, from, to, chained)) * scale;
@@ -856,7 +924,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		perp = perp.add(refDir.mul(0.3 * upperLen * (1 - keep)));
 		// An ultimate cut names where the elbow points: following the hand would let it change sides between two keys.
 		const pole = elbowDir !== undefined ? elbowDir.Unit.mul(4 * upperLen) : perp;
-		return { solved: solveArm(a, shoulderBase, wristGoal, shoulderBase.Position.add(pole), refTurn, ease), grip, clamp };
+		return { solved: solveArm(a, shoulderBase, wristGoal, shoulderBase.Position.add(pole), refTurn, ease, cfg.stroke?.naturalElbow), grip, clamp };
 	}
 
 	/** Body part frames (through the current joint Transforms) for the clearance check. */
@@ -895,7 +963,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		rolls = [0, 0, 0, 0, 0];
 		if (arm === undefined || root === undefined || armLength <= 0) return;
 		const names = ["W", "M", "I", "F", "R"];
-		const sig = `${scale}|${armLength}|${c.tW}|${c.tM}|${c.tI}|${c.tH}|${c.tF}|${c.tR}|${c.tT}|${c.gripW}|${c.gripM}|${c.gripI}|${c.gripF}|${c.gripR}|${c.bladeW}|${c.bladeM}|${c.bladeI}|${c.bladeF}|${c.bladeR}|${c.hipYaw}|${c.waistYaw}|${c.lean}|${c.lungeForward}|${c.lungeDrop}|${c.pole}|${tipLocal}|${c.stroke?.cut}|${c.stroke?.barrage?.shift}|${c.stroke?.barrage?.level?.join(",")}|${c.stroke?.barrage?.maxYaw}|${c.stroke?.barrage?.elbow.map((key) => tostring(key)).join(";")}`;
+		const sig = `${scale}|${armLength}|${c.tW}|${c.tM}|${c.tI}|${c.tH}|${c.tF}|${c.tR}|${c.tT}|${c.gripW}|${c.gripM}|${c.gripI}|${c.gripF}|${c.gripR}|${c.bladeW}|${c.bladeM}|${c.bladeI}|${c.bladeF}|${c.bladeR}|${c.hipYaw}|${c.waistYaw}|${c.lean}|${c.lungeForward}|${c.lungeDrop}|${c.pole}|${tipLocal}|${c.stroke?.cut}|${c.stroke?.barrage?.shift}|${c.stroke?.barrage?.level?.join(",")}|${c.stroke?.barrage?.maxYaw}|${c.stroke?.barrage?.elbow.map((key) => tostring(key)).join(";")}|${c.stroke?.limit?.yaw},${c.stroke?.limit?.pitch},${c.stroke?.limit?.roll}|${c.stroke?.elbow?.map((key) => tostring(key)).join(";")}|${bladeWeld.C0.Rotation}|${bladeWeld.C1.Position}`;
 		const known = cache.get(sig);
 		if (known !== undefined) {
 			bladeSol = known.blade;
@@ -911,7 +979,8 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		const times = [c.tW, c.tM, c.tI, c.tF, c.tR];
 		const gripKeys = [c.gripW, c.gripM, c.gripI, c.gripF, c.gripR];
 		const refPole = toWorldV(c.pole, fwd, rgt, upv).mul(scale);
-		const all = candidates();
+		const limit = c.stroke?.limit;
+		const all = limit !== undefined ? limited(limit) : candidates();
 		const level = c.stroke?.barrage?.level;
 		const flat = level !== undefined ? all.filter((cand) => cand.pitch === 0) : all;
 		const resultBlade: Vector3[] = [];
@@ -928,7 +997,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 			const pool = level !== undefined && level.includes(index) ? flat : all;
 			const maxYaw = c.stroke?.barrage?.maxYaw;
 			const list = maxYaw !== undefined ? pool.filter((cand) => math.abs(cand.yaw) <= maxYaw) : pool;
-			const elbowKey = c.stroke?.barrage?.elbow[index];
+			const elbowKey = c.stroke?.barrage?.elbow[index] ?? c.stroke?.elbow?.[index];
 			const elbowDir = elbowKey !== undefined ? toWorldV(elbowKey, fwd, rgt, upv) : undefined;
 			let picked = list[0];
 			let pickedSwing = math.huge;
@@ -984,6 +1053,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 	function beginPlay(stroke?: BladeStroke): void {
 		playing = true;
 		chestAt = 0;
+		lastTurn = undefined;
 		pinnedFoot = rightLeg?.foot.CFrame;
 		gate = 1;
 		lastRootPos = undefined;
@@ -1006,6 +1076,31 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		impacted = false;
 		burst = false;
 		setSlash(false);
+	}
+
+	/** The free arm of a stroke that keys it: both bones point where the keys say, in the frame of the turned chest. */
+	function poseLeft(c: Cfg, a: Arm, keys: { upper: Vector3[]; fore: Vector3[] }, t: number, weight: number): void {
+		if (root === undefined) return;
+		const cf = root.CFrame;
+		const out = math.clamp((t - c.tW) / math.max(c.tI - c.tW, 0.01), 0, 1);
+		const [from, to, k] = t < c.tI
+			? [0, 1, easeStrike(out)]
+			: t < c.tF
+				? [1, 2, smooth((t - c.tI) / (c.tF - c.tI))]
+				: [2, 3, smooth(math.clamp((t - c.tF) / math.max(c.tR - c.tF, 0.01), 0, 1))];
+		const turn = math.rad(bodyChan(c, c.hipYaw.X, c.hipYaw.Y, c.hipYaw.Z, t, 0, 0, undefined, false)
+			+ bodyChan(c, c.waistYaw.X, c.waistYaw.Y, c.waistYaw.Z, t, chestDelay(c), 0, undefined, false));
+		const chest = CFrame.fromAxisAngle(cf.UpVector, turn);
+		const bone = (list: Vector3[]): Vector3 =>
+			chest.VectorToWorldSpace(slerpVec(toWorldV(list[from], cf.LookVector, cf.RightVector, cf.UpVector).Unit,
+				toWorldV(list[to], cf.LookVector, cf.RightVector, cf.UpVector).Unit, k)).Unit;
+		const shoulderBase = fkWorld(a.shoulderBase, 0);
+		const elbow = shoulderBase.Position.add(bone(keys.upper).mul(a.upperToElbow.Position.Magnitude));
+		const wrist = elbow.add(bone(keys.fore).mul(a.elbowToWrist.Position.Magnitude));
+		// (No forearm roll: the hand keeps the side the hinge gives it.)
+		const solved = solveArm(a, shoulderBase, new CFrame(wrist), elbow, undefined, { roll: 0, step: 0 }, c.stroke?.naturalElbow);
+		a.shoulder.Transform = a.shoulder.Transform.Lerp(solved.pose[0], weight);
+		a.elbow.Transform = a.elbow.Transform.Lerp(solved.pose[1], weight);
 	}
 
 	function apply(): void {
@@ -1057,10 +1152,10 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 			// (An ultimate cut that keeps the stance does not lift the foot at all.)
 			const held = stroke?.barrage !== undefined && math.abs(c.step - stepFrom) < 0.05;
 			const travel = held ? 0 : stroke !== undefined ? math.clamp(math.abs(c.step - stepFrom), 0.3, 1) : 1;
-			const lift = K.stepLift * travel * scale * math.sin(math.pi * stepU) + K.recoverLift * scale * math.sin(math.pi * recover);
+			const lift = (K.stepLift * travel * scale * math.sin(math.pi * stepU) + K.recoverLift * scale * math.sin(math.pi * recover)) * (stroke?.lift ?? 1);
 			const rightGoal = pinnedFoot ?? rightSynced;
 			if (rightLeg !== undefined && rightGoal !== undefined) {
-				const push = stroke !== undefined ? math.rad(40) * math.clamp(stepNow / 1.4, 0, 1) : 0;
+				const push = stroke !== undefined ? math.rad(stroke.rearPush ?? 40) * math.clamp(stepNow / 1.4, 0, 1) : 0;
 				let goal = push > 0 ? heelUp(rightGoal, rightLeg.foot.Size, rgt, upv, push) : rightGoal;
 				const look = rightGoal.LookVector;
 				const flat = look.sub(upv.mul(look.Dot(upv)));
@@ -1131,7 +1226,11 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		const leftDelay = stroke?.barrage !== undefined ? 0 : armDelay(c);
 		const leftLift = math.rad(bodyChan(c, lSh.X, lSh.Y, lSh.Z, t, leftDelay, 0, undefined, chained));
 		const leftBend = math.rad(bodyChan(c, lEl.X, lEl.Y, lEl.Z, t, leftDelay, 0, undefined, chained));
-		if (leftShoulder?.Attachment0 !== undefined) {
+		const keyedLeft = stroke?.left;
+		if (keyedLeft !== undefined && offArm !== undefined) {
+			poseLeft(c, offArm, keyedLeft, t, weight);
+		}
+		if (keyedLeft === undefined && leftShoulder?.Attachment0 !== undefined) {
 			let swung = pitchR(leftLift);
 			const out = stroke?.barrage?.leftOut;
 			if (out !== undefined) {
@@ -1144,11 +1243,12 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 			const held = out !== undefined ? leftShoulder.Transform.Lerp(new CFrame(), weight) : leftShoulder.Transform;
 			leftShoulder.Transform = inFrame(fkWorld(leftShoulder.Attachment0, 0), swung).mul(held);
 		}
-		if (leftElbow?.Attachment0 !== undefined) {
+		if (keyedLeft === undefined && leftElbow?.Attachment0 !== undefined) {
 			const idle = leftElbow.Transform;
+			const hinge = stroke?.naturalElbow ? sideHinge : leftHinge;
 			// (Kept a little bent in the ultimate: a straight arm has no elbow side.)
-			const angle = math.max(stroke?.barrage !== undefined ? 0.3 : 0, twistAbout(idle.Rotation, leftHinge) + leftBend);
-			leftElbow.Transform = idle.Lerp(CFrame.fromAxisAngle(leftHinge, angle), weight);
+			const angle = math.max(stroke?.barrage !== undefined ? 0.3 : 0, twistAbout(idle.Rotation, hinge) + leftBend);
+			leftElbow.Transform = idle.Lerp(CFrame.fromAxisAngle(hinge, angle), weight);
 		}
 
 		// Right arm.
@@ -1175,7 +1275,18 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 			let aim: Aim;
 			if (extraArm === undefined) {
 				const roll = mix(rolls[path.a], rolls[path.b], path.bladeK);
-				aim = aimArm(arm, shoulderBase, gripVec, bladeDir, edgeOf(bladeDir, rgt, upv), roll, refPole);
+				const keys = stroke?.elbow;
+				const point = keys !== undefined
+					? slerpVec(toWorldV(keys[path.a], fwd, rgt, upv), toWorldV(keys[path.b], fwd, rgt, upv), math.clamp(path.k, 0, 1))
+					: undefined;
+				aim = aimArm(arm, shoulderBase, gripVec, bladeDir, edgeOf(bladeDir, rgt, upv), roll, refPole, point, stroke?.unwrapRoll ? lastTurn : undefined);
+				lastTurn = aim.solved.turn;
+				const most = stroke?.wristMax !== undefined ? math.rad(stroke.wristMax) : undefined;
+				if (most !== undefined && aim.solved.swing > most) {
+					const axisLocal = arm.elbowToWrist.Rotation.Inverse().mul(arm.elbowToWrist.Position.Unit);
+					const side = axisLocal.Cross(aim.solved.pose[2].VectorToWorldSpace(axisLocal));
+					if (side.Magnitude > K.eps) aim.solved.pose[2] = CFrame.fromAxisAngle(side.Unit, most - aim.solved.swing).mul(aim.solved.pose[2]);
+				}
 			} else {
 				const edgeKey = (i: number): Vector3 => {
 					if (i === 0 && fromArm !== undefined) return rootCF.VectorToWorldSpace(fromArm.edge);
@@ -1254,7 +1365,8 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		}
 
 		// Legs: IK to the goals (pinned right foot), the animated pose only blends in / out through legWeight (fade 0.06 s each end, run gate).
-		const legWeight = gate * (chained ? 1 : smooth(t / K.legFade)) * (1 - smooth((t - (c.tT - K.legFade)) / K.legFade));
+		const fade = stroke?.legFade ?? K.legFade;
+		const legWeight = gate * (chained ? 1 : smooth(t / fade)) * (1 - smooth((t - (c.tT - fade)) / fade));
 		let footErr = 0;
 		let reachR = 0;
 		if (legWeight > 0.001) {

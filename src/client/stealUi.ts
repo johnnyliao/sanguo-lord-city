@@ -143,6 +143,7 @@ function guideCity(): Vector3 | undefined {
 	if (!root || !world) return;
 	let best = math.huge;
 	let name = "";
+	let strong = false;
 	guidePoint = undefined;
 	for (let i = 1; i <= PLOT_COUNT; i++) {
 		const city = world.FindFirstChild(string.format("Plot%02d", i));
@@ -155,9 +156,10 @@ function guideCity(): Vector3 | undefined {
 		if (score >= best) continue;
 		best = score;
 		name = tostring(city.GetAttribute("OwnerName"));
+		strong = tier === 3;
 		guidePoint = stand.Position;
 	}
-	if (name !== guideName && name !== "") showNotice("info", `去${name}城，長按武將再押回家！`, false);
+	if (name !== guideName && name !== "") showNotice("info", strong ? `去${name}城按「挑戰」，打倒守將再綁人！` : `去${name}城，長按武將再押回家！`, false);
 	guideName = name;
 	return guidePoint;
 }

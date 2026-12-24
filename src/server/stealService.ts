@@ -1,5 +1,6 @@
 import { startWalkPose, type Pose } from "./walkPose";
 import { cities, troop, type NpcCity } from "./npcCities";
+import { askGarrison, garrisonDuels, garrisonReleased, garrisonTaken, garrisonTargets } from "./garrisonService";
 import { beginRaid, raidTarget, stopRaid } from "./npcRaid";
 // Server: stealing and escorting (偷竊、押送、掙脫). A thief holds the 綁走 prompt on a general standing in a city (built by
 // displayService.ts) for STEAL_HOLD_SECONDS: the general leaves the stand and walks on the ground behind the thief
@@ -17,7 +18,7 @@ import { setBanter } from "shared/banter";
 import { CARRY_SPEED_MULT, MAX_GENERALS, OWNER_STUN_SECONDS, STRUGGLE_HITS } from "shared/city";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import { BODY_RADIUS, type Target } from "shared/fieldCombat";
-import { PLOT_DEPTH, PLOT_WIDTH, plotCFrame } from "shared/mapLayout";
+import { insidePlot, PLOT_DEPTH, plotCFrame } from "shared/mapLayout";
 import { canSteal, selfTestSteal, STEAL_PROMPT, struggleAfterHit, type StealStatus } from "shared/stealRules";
 import { getPlotOf } from "./plotService";
 import { ESCORT_GROUP } from "./collisionGroups";
@@ -184,12 +185,6 @@ function carryingBy(player: Player): boolean {
 	return false;
 }
 
-/** True when `at` stands on plot (1..PLOT_COUNT): anywhere inside its PLOT_WIDTH x PLOT_DEPTH ground, not only near the gate. */
-function insidePlot(plot: number, at: Vector3): boolean {
-	const rel = plotCFrame(plot - 1).PointToObjectSpace(at);
-	return math.abs(rel.X) <= PLOT_WIDTH / 2 && math.abs(rel.Z) <= PLOT_DEPTH / 2;
-}
-
 /** Moves the whole model so that its root lands on target (the shape of the model is kept). */
 function placeRoot(model: Model, root: BasePart, target: CFrame): void {
 	model.PivotTo(target.mul(root.CFrame.Inverse()).mul(model.GetPivot()));
@@ -332,6 +327,7 @@ function endCarry(c: Carry): void {
 	const stun = c.owner && stuns.get(c.owner);
 	if (c.owner && stun !== undefined && stun.from === c.uid) clearStun(c.owner);
 	refreshMove(c.holder);
+	garrisonReleased(c.uid);
 }
 
 /**
@@ -609,7 +605,7 @@ function stunOwner(uid: string, owner: Player, root: BasePart, from: Vector3, lo
 	task.delay(OWNER_STUN_SECONDS * (owner.GetAttribute("CompanionChar") === "daqiao" ? 0.8 : 1), () => {
 		if (stuns.get(owner) === stun) clearStun(owner);
 	});
-	alert(owner, "bad", "被小偷打中，暫時動不了", "-");
+	alert(owner, "bad", "被打中了，暫時動不了", "-");
 }
 
 /** The thief pressed 綁走 on a general standing in a city: validate, then take it. */
@@ -656,6 +652,14 @@ function tryPick(model: Model, thief: Player): void {
 		alert(thief, "info", reason, "-");
 		return;
 	}
+	// A guarded city: the press starts a siege, and only a beaten garrison lets a general go. A revenge skips it.
+	if (!reclaim && !model.GetAttribute("Dropped")) {
+		const answer = askGarrison(thief, ownerId);
+		if (answer !== "take") {
+			if (answer !== "") alert(thief, "info", answer, "-");
+			return;
+		}
+	}
 	// Standing in the owner's city: settle the owner first (the gold up to now is theirs), then take the model off the stand.
 	if (owner) settleIncome(owner);
 	const c: Carry = {
@@ -677,6 +681,7 @@ function tryPick(model: Model, thief: Player): void {
 		holdUntil: undefined,
 	};
 	carries.set(uid, c);
+	garrisonTaken(thief, ownerId, uid, model);
 	model.Parent = carryFolder();
 	pickUp(c, thiefRoot, root);
 	if (reclaim) refreshCity(ownerId);
@@ -750,6 +755,23 @@ export function stealTargets(attacker: Player): { list: Target[]; hits: Map<numb
 		list.push({ id: raid.id, pos: raid.pos, radius: BODY_RADIUS });
 		hits.set(raid.id, (_from, _look, damage) => raid.hit(damage));
 		guards.set(raid.id, raid.model);
+	}
+	for (const g of garrisonTargets(attacker)) {
+		list.push(g.target);
+		hits.set(g.target.id, g.hit);
+		guards.set(g.target.id, g.model);
+	}
+	for (const d of garrisonDuels(attacker)) {
+		const foeRoot = aliveRootOf(d.foe);
+		if (!foeRoot) continue;
+		const id = -2 * d.foe.UserId - (d.defending ? 1 : 0);
+		if (d.foe.Character) bodies.set(id, d.foe.Character);
+		list.push({ id, pos: foeRoot.Position, radius: BODY_RADIUS });
+		hits.set(id, (from, look) => {
+			if (!d.land()) return;
+			if (d.defending) remotes.StealHit.FireAllClients(d.foe.UserId, "thief", knockVelocity(from, foeRoot.Position, look, THIEF_KNOCK_SPEED));
+			else stunOwner("siege", d.foe, foeRoot, from, look);
+		});
 	}
 	for (const c of carriesList()) {
 		if (c.delivering) continue;

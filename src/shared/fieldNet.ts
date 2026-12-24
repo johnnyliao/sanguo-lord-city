@@ -13,9 +13,10 @@ export interface FieldRemotes {
 	Ultimate: RemoteEvent; // client -> server: (aim). Server -> client: clear cooldown on city arrival or level up (new level).
 	Fx: RemoteEvent; // server -> client: (userId: number, kind: FieldFxKind, weapon: LordWeapon, origin: Vector3, aimDir: Vector3, stroke?: number for a spear attack)
 	Weapon: RemoteEvent; // server -> client: (weapon: LordWeapon, id: string) the weapon the server will use for this player
+	BuddySwing: RemoteEvent; // server -> all clients: (model: Model) a companion general starts its swing (shared/companionCombat.ts)
 }
 
-const NAMES = ["Hit", "Attack", "Ultimate", "Fx", "Weapon"] as const;
+const NAMES = ["Hit", "Attack", "Ultimate", "Fx", "Weapon", "BuddySwing"] as const;
 
 export function getFieldRemotes(): FieldRemotes {
 	if (RunService.IsServer()) {
@@ -38,6 +39,7 @@ export function getFieldRemotes(): FieldRemotes {
 			Ultimate: folder.FindFirstChild("Ultimate") as RemoteEvent,
 			Fx: folder.FindFirstChild("Fx") as RemoteEvent,
 			Weapon: folder.FindFirstChild("Weapon") as RemoteEvent,
+			BuddySwing: folder.FindFirstChild("BuddySwing") as RemoteEvent,
 		};
 	}
 	const folder = ReplicatedStorage.WaitForChild(FIELD_NET_FOLDER) as Folder;
@@ -47,6 +49,7 @@ export function getFieldRemotes(): FieldRemotes {
 		Ultimate: folder.WaitForChild("Ultimate") as RemoteEvent,
 		Fx: folder.WaitForChild("Fx") as RemoteEvent,
 		Weapon: folder.WaitForChild("Weapon") as RemoteEvent,
+		BuddySwing: folder.WaitForChild("BuddySwing") as RemoteEvent,
 	};
 }
 

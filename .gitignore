@@ -7,4 +7,6 @@ node_modules/
 scratch-shots/
 anim-check-out/
 PLAN.md
+PLAN-archive.md
 __pycache__/
+.claude/settings.local.json

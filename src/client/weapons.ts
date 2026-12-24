@@ -1,6 +1,7 @@
 // Weapon attachment for 3D avatars. ReplicatedStorage.Weapons.<charId> is a Model whose MeshParts each hold an Attachment
 // named "RightGrip" or "LeftGrip"; the part is welded to the matching hand grip attachment. Missing weapon -> nothing.
 import type { LordWeapon } from "shared/net";
+import { gripCFrame } from "shared/weaponGrip";
 import { isLordId, isSoldierId } from "./animIds";
 
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
@@ -86,7 +87,7 @@ export function attachWeapons(avatar: Model, charId: string, factor: number, lor
 		weld.Part0 = hand;
 		weld.Part1 = part;
 		weld.C0 = grip.CFrame;
-		weld.C1 = d.CFrame;
+		weld.C1 = gripCFrame(charId, d.CFrame);
 		weld.Parent = part;
 		parts.push(part);
 	}

@@ -10,9 +10,9 @@ export const NARROW = 780;
 export const GUIDE_HEIGHT = 112;
 export const TOP = 4;
 // The battle HUD and the world events report where they end; the notice line moves out of their way.
-const bottoms = { target: 0, events: 0, revenge: 0 };
+const bottoms = { target: 0, events: 0, revenge: 0, siege: 0 };
 const moved = new Instance("BindableEvent");
-export function reportBottom(key: "target" | "events" | "revenge", y: number): void {
+export function reportBottom(key: "target" | "events" | "revenge" | "siege", y: number): void {
 	if (bottoms[key] === y) return;
 	bottoms[key] = y;
 	moved.Fire();
@@ -61,7 +61,7 @@ export function walletWidth(size: Vector2): number {
 export const EVENT_HEIGHT = 44;
 /** Under the coins. Upright phones have the target bar there, so the line moves down while it shows. */
 export function eventsTop(size: Vector2): number {
-	if (isPortrait(size) && bottoms.target > 0) return bottoms.target + 4;
+	if (isPortrait(size) && middleBottom() > 0) return middleBottom() + 4;
 	return TOP + (isCompact(size) ? 42 : 52);
 }
 /** The open list of events: left of the skill buttons on phones, else right under the event line. */
@@ -73,7 +73,7 @@ export function eventListPlace(size: Vector2): { right: number; y: number } {
 	const below = sideways ? under : math.max(under, bottoms.revenge + 4);
 	if (!isCompact(size)) return { right: EDGE, y: below };
 	// With a target up, the notice line runs across here first.
-	const notice = bottoms.target > 0 ? noticePlace(size, true, false) : undefined;
+	const notice = middleBottom() > 0 ? noticePlace(size, true, false) : undefined;
 	const beside = sideways && bottoms.revenge > 0 ? REVENGE_WIDTH + 60 : 0;
 	return { right: margin + attack + 10 + beside, y: notice ? math.max(below, notice.y + notice.h + 4) : below };
 }
@@ -87,6 +87,17 @@ export function targetPlace(size: Vector2): { x: number; y: number; w: number } 
 	const { left, right } = topStrip(size);
 	const w = math.min(isCompact(size) ? 200 : 260, right - left);
 	return { x: math.floor(math.clamp(size.X / 2 - w / 2, left, math.max(left, right - w))), y: TOP, w };
+}
+
+export const SIEGE_HEIGHT = 34;
+/** The siege line: right under the target bar, or in its place while no target is shown. */
+export function siegePlace(size: Vector2): { x: number; y: number; w: number } {
+	const { x, w } = targetPlace(size);
+	return { x, y: bottoms.target > 0 ? bottoms.target + 4 : TOP, w };
+}
+/** Where the target bar and the siege line end, 0 when neither is shown. */
+function middleBottom(): number {
+	return math.max(bottoms.target, bottoms.siege);
 }
 
 export function onHudMoved(run: () => void): void {
@@ -107,13 +118,13 @@ export function noticePlace(size: Vector2, touch: boolean, menuOpen: boolean): N
 	const w = size.X;
 	if (isPortrait(size)) {
 		const x = EDGE + entryRect(size, 0).side + 10;
-		return { x, y: math.max(bottoms.target, bottoms.events, bottoms.revenge, TOP + 54) + 8, w: w - x - EDGE, h: 40, low: true };
+		return { x, y: math.max(middleBottom(), bottoms.events, bottoms.revenge, TOP + 54) + 8, w: w - x - EDGE, h: 40, low: true };
 	}
 	const { left, right } = topStrip(size);
 	const width = math.min(460, right - left);
 	const x = math.floor(math.clamp(w / 2 - width / 2, left, math.max(left, right - width)));
-	if (bottoms.target === 0 || menuOpen) return { x, y: 6, w: width, h: 44, low: false };
-	return { x, y: bottoms.target + 8, w: width, h: 40, low: true };
+	if (middleBottom() === 0 || menuOpen) return { x, y: 6, w: width, h: 44, low: false };
+	return { x, y: middleBottom() + 8, w: width, h: 40, low: true };
 }
 
 /** Bottom card for the advisor: between the entries and the jump button on phones. */

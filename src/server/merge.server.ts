@@ -2,6 +2,7 @@ import { polarAt, MARKET_PAD_RADIUS, MARKET_PAD_DEG } from "shared/mapLayout";
 import { merge, salvage, quote, type Quote } from "shared/merge";
 import { canShop, getProfile, isCarried, updateProfile, saveProfile } from "./profile";
 import { pushRoster } from "./displayService";
+import { offStand } from "./garrisonState";
 import { mutationDef } from "shared/mutationRules";
 import { RAW_CHARACTERS } from "shared/combat/data";
 
@@ -13,6 +14,11 @@ game.GetService("Players").PlayerRemoving.Connect((player) => {
 	offers.delete(player);
 	last.delete(player);
 });
+
+/** Being stolen, or fighting for the city. */
+function busy(uid: string): boolean {
+	return isCarried(uid) || offStand.has(uid);
+}
 
 function preview(player: Player, id: string) {
 	const gui = player.FindFirstChildOfClass("PlayerGui");
@@ -36,7 +42,7 @@ remote.OnServerInvoke = (player, action: unknown, uid: unknown, token: unknown) 
 		const now = os.clock();
 		if (now - (last.get(player) ?? -1) < 0.25) return "請稍後再試";
 		last.set(player, now);
-		const q = quote(p, uid, os.time(), isCarried);
+		const q = quote(p, uid, os.time(), busy);
 		if (!q) return "找不到這位武將";
 		offers.set(player, q);
 		preview(player, q.charId);
@@ -46,7 +52,7 @@ remote.OnServerInvoke = (player, action: unknown, uid: unknown, token: unknown) 
 	if ((action !== "merge" && action !== "salvage") || !shown || shown.uid !== uid || shown.from !== token || (action === "merge" ? shown.block : shown.salvageBlock)) return "請重新預覽";
 	offers.delete(player);
 	let done = false;
-	updateProfile(player, (data) => { done = (action === "merge" ? merge : salvage)(data, shown, os.time(), isCarried); }, true);
+	updateProfile(player, (data) => { done = (action === "merge" ? merge : salvage)(data, shown, os.time(), busy); }, true);
 	if (!done) return "材料或狀態已變更，請重新預覽";
 	pushRoster(player);
 	if (action === "merge" && (shown.to === "thunder" || shown.to === "demon")) {

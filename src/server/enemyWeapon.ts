@@ -4,6 +4,7 @@
 import { strikeTrail, sweep } from "shared/strikeTrail";
 import { weaponTypeOf } from "shared/loadout";
 import { getFieldRemotes } from "shared/fieldNet";
+import { gripCFrame } from "shared/weaponGrip";
 
 export function npcSweep(model: Model) {
 	const weapon = model.FindFirstChild("Weapon");
@@ -65,7 +66,7 @@ export function attachEnemyWeapon(model: Model, charId: string): void {
 		weld.Part0 = hand;
 		weld.Part1 = part;
 		weld.C0 = grip.CFrame;
-		weld.C1 = d.CFrame;
+		weld.C1 = gripCFrame(charId, d.CFrame);
 		weld.Parent = part;
 	}
 	weapon.Parent = model;

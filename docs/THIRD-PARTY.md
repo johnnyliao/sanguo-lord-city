@@ -48,3 +48,8 @@ src/client/swordBarrageFx.ts 與 tools/make-barrage-textures.mjs（及其產出�
 
 來源：https://00gamedevs.com/zh-TW/effects/five-thunder-lances/（MIT，Copyright (c) 2026 00GameDevs (@00vchannel)；授權全文同上）。
 用途：槍必殺（src/client/thunderLancesFx.ts、src/shared/thunderLances.ts）與貼圖 art-src/lance/*.png（tools/make-lance-textures.mjs）。原始碼副本：art-src/five-thunder-lances.src.js。原特效相依 Three.js（MIT，Copyright © 2010-2026 three.js authors），本專案未引入 Three.js。
+
+## 00GameDevs 流光刃影、蒼刃迴斬
+
+來源：https://00gamedevs.com/zh-TW/effects/weapon-smear/ 、https://00gamedevs.com/zh-TW/effects/azure-sweep/（MIT，Copyright (c) 2026 00GameDevs (@00vchannel)；授權全文同上）。
+用途：隨行武將普攻的刀光（src/client/companionSwing*）。原始碼節錄：art-src/weapon-smear.src.js、art-src/azure-sweep.src.js。

@@ -1,3 +1,4 @@
+import { embattled, sieges } from "./garrisonState";
 import { cities } from "./npcCities";
 // Server: city gate lock (城門上鎖). A lord locks their own gate for lockSecondsFor(city level) seconds (manual lock), and the
 // gate is locked once for AUTO_LOCK_SECONDS when the lord gets a plot. A light wall fence goes around the whole plot floor
@@ -9,7 +10,7 @@ import { cities } from "./npcCities";
 import { getCityRemotes } from "shared/cityNet";
 import { AUTO_LOCK_SECONDS } from "shared/city";
 import { GATE_OPEN, lockSecondsFor, selfTestGate, tick, tryLock, unlock, type GateState } from "shared/gateRules";
-import { PLOT_COUNT, PLOT_DEPTH, plotCFrame } from "shared/mapLayout";
+import { insidePlot, PLOT_COUNT, PLOT_DEPTH, plotCFrame } from "shared/mapLayout";
 import { cityLevel, getPlotOf } from "./plotService";
 import { ENEMY_GROUP, ESCORT_GROUP, PLAYER_GROUP, TUTORIAL_GHOST_GROUP } from "./collisionGroups";
 
@@ -283,7 +284,8 @@ function step(): void {
 		applyState(rec, now);
 	}
 	for (const [id, npc] of cities) {
-		if (npc.tier === 1) continue;
+		// A city under siege stays open until the siege is over.
+		if (npc.tier === 1 || sieges.has(id)) continue;
 		const rec = recordOf(id);
 		if (!rec || rec.state.kind !== "open") continue;
 		const result = tryLock(rec.state, now, npc.tier === 2 ? 12 : 30);
@@ -302,9 +304,28 @@ function step(): void {
 	}
 }
 
+/** A thief leading one of this lord's generals is still inside: locking would move the thief outside and help the escape. */
+function thiefInside(rec: GateRecord): boolean {
+	for (const general of Workspace.FindFirstChild("StealGenerals")?.GetChildren() ?? []) {
+		const holder = general.GetAttribute("EscortHolderUserId");
+		if (general.GetAttribute("OwnerUserId") !== rec.userId || !typeIs(holder, "number") || holder === rec.userId) continue;
+		const root = (Players.GetPlayerByUserId(holder) as Player | undefined)?.Character?.PrimaryPart;
+		if (root && insidePlot(rec.plot, root.Position)) return true;
+	}
+	return false;
+}
+
 remotes.LockGate.OnServerEvent.Connect((player) => {
 	const rec = recordOf(player.UserId);
 	if (rec === undefined) return;
+	if (embattled(player.UserId)) {
+		remotes.StealAlert.FireClient(player, "info", "交戰中不能鎖門，先打退入侵者", "-");
+		return;
+	}
+	if (thiefInside(rec)) {
+		remotes.StealAlert.FireClient(player, "info", "小偷還在城裡，先救回武將才能鎖門", "-");
+		return;
+	}
 	const now = Workspace.GetServerTimeNow();
 	const result = tryLock(rec.state, now, lockSecondsFor(cityLevel(player.UserId)));
 	if (!result.ok) return;

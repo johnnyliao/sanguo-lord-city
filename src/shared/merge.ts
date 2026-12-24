@@ -26,7 +26,7 @@ export function quote(p: Profile, uid: string, now: number, carried: (id: string
 	const need = index === 0 ? 9 : 4;
 	const slots = new Set(p.city.slots.map((s) => s.uid));
 	function blocked(g: OwnedGeneral) {
-		if (carried(g.uid)) return "武將正在押送中";
+		if (carried(g.uid)) return "武將正在押送或交戰中";
 		if (slots.has(g.uid)) return "請先收回駐城武將";
 		if (p.companionId === g.instanceId) return "請先收回隨行武將";
 		if (g.isLocked) return "請先解除收藏鎖定";

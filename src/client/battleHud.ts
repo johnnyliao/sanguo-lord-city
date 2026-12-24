@@ -417,9 +417,10 @@ function watchPlates(root: Frame, current: () => Humanoid | undefined): void {
 			const fill = frame(rail, UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0), jade, 0);
 			function refresh(): void {
 				const thief = me.GetAttribute("TrackedHolder") === other.UserId;
-				name.Text = thief ? `奪將者 · ${other.DisplayName}` : other.DisplayName;
-				name.TextColor3 = thief ? Color3.fromRGB(255, 146, 112) : ivory;
-				fill.BackgroundColor3 = thief ? red : Color3.fromRGB(98, 188, 246);
+				const invader = me.GetAttribute("SiegeFoe") === other.UserId;
+				name.Text = thief ? `奪將者 · ${other.DisplayName}` : invader ? `入侵者 · ${other.DisplayName}` : other.DisplayName;
+				name.TextColor3 = thief || invader ? Color3.fromRGB(255, 146, 112) : ivory;
+				fill.BackgroundColor3 = thief || invader ? red : Color3.fromRGB(98, 188, 246);
 				fill.Size = UDim2.fromScale(math.clamp(hum!.Health / math.max(1, hum!.MaxHealth), 0, 1), 1);
 			}
 			function relayout(): void {
@@ -441,6 +442,7 @@ function watchPlates(root: Frame, current: () => Humanoid | undefined): void {
 				refresh();
 				links.push(
 					me.GetAttributeChangedSignal("TrackedHolder").Connect(refresh),
+					me.GetAttributeChangedSignal("SiegeFoe").Connect(refresh),
 					hum.HealthChanged.Connect(refresh),
 					hum.GetPropertyChangedSignal("MaxHealth").Connect(refresh),
 				);

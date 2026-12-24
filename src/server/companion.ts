@@ -1,4 +1,5 @@
 import { healLord } from "./contribution";
+import { fieldIdleOf } from "shared/charAnims";
 import { scaleDisplay } from "shared/mutationVisual";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import { factionColor } from "shared/factionColor";
@@ -6,9 +7,11 @@ import { STEAL_PROMPT } from "shared/stealRules";
 import { STEAL_HOLD_SECONDS, type OwnedGeneral } from "shared/city";
 import { freezeCarried, releaseCarried, isCarried, getProfile, isHolding } from "./profile";
 import { meleeGap, MELEE_HEIGHT } from "shared/fieldCombat";
-import { damageEnemy, knockEnemy, playMoveAnims, visibleTo } from "./enemies";
+import { BUDDY_AFK, BUDDY_AGGRO, BUDDY_SWING, buddyDamage, buddySpeed } from "shared/companionCombat";
+import { getFieldRemotes } from "shared/fieldNet";
+import { damageEnemy, knockEnemy, livingEnemies, playMoveAnims, visibleTo } from "./enemies";
 import { generalModel } from "./generalModel";
-import { attachEnemyWeapon, npcHit, npcSweep } from "./enemyWeapon";
+import { attachEnemyWeapon, npcHit } from "./enemyWeapon";
 import { ENEMY_GROUP } from "./collisionGroups";
 import { isStunned, removeCompanionSpeed } from "./stealService";
 
@@ -16,6 +19,7 @@ const Players = game.GetService("Players");
 const world = game.GetService("Workspace");
 const party = new Map<Player, Buddy>();
 const loading = new Set<Player>();
+const field = getFieldRemotes();
 interface Buddy {
 	id: string;
 	lord: Humanoid;
@@ -24,11 +28,21 @@ interface Buddy {
 	hum: Humanoid;
 	anim: ReturnType<typeof playMoveAnims>;
 	target?: Model;
+	/** The target was picked by the general itself (not focused by the lord). */
+	auto: boolean;
 	until: number;
 	ready: number;
+	/** The swing in progress is planted until this time. */
+	swingUntil: number;
+	/** Next auto-target scan. */
+	scanAt: number;
+	/** Lord's last horizontal position that counted as movement, and the last time the lord was active. */
+	lordPos?: Vector3;
+	lastActive: number;
 	pulse: number;
 	speed: number;
 	hp: number;
+	power: number;
 }
 
 function dismiss(player: Player, keep = false) {
@@ -79,12 +93,13 @@ function summon(player: Player, lord: Humanoid, g: OwnedGeneral) {
 	model.PivotTo(lord.RootPart.CFrame.mul(new CFrame(3, 1, 2)));
 	model.Parent = world;
 	root.SetNetworkOwner(undefined);
-	const anim = playMoveAnims(hum, "rbxassetid://100367276490268");
+	const anim = playMoveAnims(hum, "rbxassetid://100367276490268", fieldIdleOf(g.charId));
 	const hp = g.charId === "sunce" ? lord.MaxHealth * 0.1 : 0;
 	lord.MaxHealth += hp;
 	player.SetAttribute("CompanionChar", g.charId);
 	party.set(player, { id: g.instanceId, lord, model, hum, root, anim, hp, speed: 0,
-		until: 0, ready: 0, pulse: os.clock() + 5 });
+		until: 0, ready: 0, swingUntil: 0, scanAt: 0, auto: false, lastActive: os.clock(), power: def.stats.power,
+		pulse: os.clock() + 5 });
 }
 
 export function focusEnemy(player: Player, model: Model) {
@@ -92,7 +107,25 @@ export function focusEnemy(player: Player, model: Model) {
 	if (!b) return;
 	player.SetAttribute("FieldCombatAt", os.clock());
 	b.target = model;
+	b.auto = false;
 	b.until = os.clock() + 5;
+}
+
+/** The blade lands at the end of the wind-up: damage only if lord, general and target still fit the swing. */
+function buddyStrike(player: Player, b: Buddy, target: Model, enemy: Humanoid, power: number) {
+	const lord = player.Character?.FindFirstChildOfClass("Humanoid");
+	const victim = enemy.RootPart;
+	if (party.get(player) !== b || !lord || lord.Health <= 0 || player.Parent !== Players || isStunned(player) ||
+		isHolding(player.UserId) || !!player.GetAttribute("Capturing") || target.Parent === undefined ||
+		enemy.Health <= 0 || !victim || !visibleTo(target, player)) return;
+	const delta = victim.Position.sub(b.root.Position);
+	const horizontal = new Vector3(delta.X, 0, delta.Z);
+	if (horizontal.Magnitude > 7.5 || math.abs(delta.Y) > MELEE_HEIGHT) return;
+	const axis = horizontal.Magnitude > 0.1 ? horizontal.Unit : Vector3.zAxis;
+	const before = enemy.Health;
+	damageEnemy(target, buddyDamage(power), player);
+	npcHit(player, b.model, enemy, before);
+	if (enemy.Health < before) knockEnemy(target, axis.mul(BUDDY_SWING.knockback));
 }
 
 function step(player: Player, now: number) {
@@ -150,6 +183,7 @@ function step(player: Player, now: number) {
 	}
 	if (isStunned(player) || isHolding(player.UserId)) {
 		b.target = undefined;
+		b.auto = false;
 		b.hum.Move(Vector3.zero);
 		b.anim.run?.Stop();
 		return;
@@ -167,17 +201,55 @@ function step(player: Player, now: number) {
 		if (id === "zhenji") healLord(player, lord, 5);
 		if (id === "sunquan") player.SetAttribute("GuardHP", 5);
 	}
+	// The lord's activity: moving more than a stud, or a fight (FieldCombatAt), counts. Away for BUDDY_AFK means no fights.
+	const flat = new Vector3(origin.Position.X, 0, origin.Position.Z);
+	if (!b.lordPos || flat.sub(b.lordPos).Magnitude > 1) {
+		b.lordPos = flat;
+		b.lastActive = now;
+	}
+	const fightAt = player.GetAttribute("FieldCombatAt") as number | undefined;
+	if (fightAt !== undefined && fightAt > b.lastActive) b.lastActive = fightAt;
+	const busy = now - b.lastActive > BUDDY_AFK || !!player.GetAttribute("Capturing");
+	if (busy && b.auto) {
+		b.target = undefined;
+		b.auto = false;
+	}
+	// Auto target: while idle, every 0.3 s the nearest fair enemy close to the lord.
+	if (!b.target && !busy && now >= b.scanAt) {
+		b.scanAt = now + 0.3;
+		let best: Model | undefined;
+		let bestDist = BUDDY_AGGRO + 1;
+		for (const e of livingEnemies()) {
+			const offset = e.pos.sub(origin.Position);
+			const d = new Vector3(offset.X, 0, offset.Z).Magnitude;
+			if (d > BUDDY_AGGRO || d >= bestDist || math.abs(offset.Y) > MELEE_HEIGHT + 3) continue;
+			if (e.model.GetAttribute("EnemyKind") === "general" || e.model.GetAttribute("TutorialOwner") !== undefined ||
+				e.model.GetAttribute("RaidOwner") !== undefined || !visibleTo(e.model, player)) continue;
+			best = e.model;
+			bestDist = d;
+		}
+		if (best) {
+			b.target = best;
+			b.auto = true;
+			b.until = now + 5;
+		}
+	}
 	const target = b.target;
 	const enemy = target?.FindFirstChildOfClass("Humanoid");
 	const victim = enemy?.RootPart;
 	let goal = origin.CFrame.PointToWorldSpace(new Vector3(3, 0, 2));
 	const pos = b.root.Position;
+	const swinging = now < b.swingUntil;
 	if (pos.sub(origin.Position).Magnitude > 28) {
 		b.model.PivotTo(origin.CFrame.mul(new CFrame(3, 1, 2)));
 		b.root.AssemblyLinearVelocity = Vector3.zero;
 		b.target = undefined;
+		b.auto = false;
 		return;
 	}
+	// An auto target stays alive while it is valid within the leash.
+	if (b.auto && target && enemy && enemy.Health > 0 && victim && visibleTo(target, player) &&
+		victim.Position.sub(origin.Position).Magnitude <= 24) b.until = now + 5;
 	if (target && enemy && enemy.Health > 0 && victim && now < b.until && visibleTo(target, player) &&
 		victim.Position.sub(origin.Position).Magnitude <= 24) {
 		const delta = victim.Position.sub(pos);
@@ -189,18 +261,27 @@ function step(player: Player, now: number) {
 		if (horizontal.Magnitude <= 6 && math.abs(delta.Y) <= MELEE_HEIGHT) {
 			if (horizontal.Magnitude >= gap - 0.25) goal = pos;
 			else goal = victim.Position.sub(axis.mul(gap + 1.1));
-			if (horizontal.Magnitude > 0.1) b.root.CFrame = CFrame.lookAt(pos, pos.add(horizontal));
+			if (horizontal.Magnitude > 0.1 && !swinging) b.root.CFrame = CFrame.lookAt(pos, pos.add(horizontal));
 			if (now >= b.ready && !player.GetAttribute("Capturing")) {
-				b.ready = now + 1.15;
-				npcSweep(b.model);
-				b.anim.attack?.Play();
-				const before = enemy.Health;
-				damageEnemy(target, 8, player);
-				npcHit(player, b.model, enemy, before);
-				if (enemy.Health < before) knockEnemy(target, axis.mul(16));
+				const speed = buddySpeed(b.model.GetAttribute("MutationId"));
+				// Counted from when it was due (at most one 0.1 s step ago), so the step does not slow the fast tiers down.
+				b.ready = math.max(b.ready, now - 0.1) + BUDDY_SWING.cooldown / speed;
+				b.swingUntil = now + BUDDY_SWING.follow / speed;
+				field.BuddySwing.FireAllClients(b.model);
+				const power = b.power;
+				task.delay(BUDDY_SWING.contact / speed, () => buddyStrike(player, b, target, enemy, power));
 			}
 		}
-	} else b.target = undefined;
+	} else {
+		b.target = undefined;
+		b.auto = false;
+	}
+	// Planted during a swing: no walking, so the feet stay put and the cut lands where it was aimed.
+	if (now < b.swingUntil) {
+		b.hum.Move(Vector3.zero);
+		b.anim.run?.Stop();
+		return;
+	}
 	const gap = goal.sub(pos).mul(new Vector3(1, 0, 1)).Magnitude;
 	if (gap > (b.target ? 0.8 : 1.4)) {
 		const speed = math.max(18, lord.WalkSpeed + math.min(14, gap));
