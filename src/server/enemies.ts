@@ -49,6 +49,22 @@ const STAND_UP_TIME = 0.2;
 const RUN_STOP_HYSTERESIS = 0.1;
 const FADE_TIME = 1.5;
 const CLEANUP_AFTER = 2;
+/** Enemy death collapse: seconds from standing to lying flat, the small pre-fall dip share, root height when lying. */
+const DEATH_FALL_SECONDS = 0.45;
+const DEATH_KNEEL_SHARE = 0.25;
+const DEATH_LIE_CLEARANCE = 1.1;
+/** Downward ground search on death; nothing found (fell into the void) means no anchor and no collapse. */
+const DEATH_GROUND_RAY = 60;
+/** After lying down: rest on the ground, then fade out. */
+const DEATH_REST = 0.35;
+const DEATH_FADE = 0.8;
+const DEATH_CLEANUP = 1.0;
+/** Stuck detection while chasing: sample every STUCK_SAMPLE s; moved less than STUCK_MIN_MOVE studs = stuck. */
+const STUCK_SAMPLE = 0.35;
+const STUCK_MIN_MOVE = 0.6;
+const DETOUR_TIME = 0.7;
+const DETOUR_RAY = 8;
+const DETOUR_STEP = 6;
 const RECOIL = 0.085;
 /** A nudge slides for this long; its stagger lasts a little short of the sword ultimate's tick gap. */
 export const NUDGE_TIME = 0.16;
@@ -106,6 +122,24 @@ interface Enemy {
 	standingUp?: { from: CFrame; to: CFrame; startedAt: number };
 	moving: boolean;
 	stopRunAt: number;
+	/** Flat unit direction the last damaging hit pushed this enemy (attacker -> enemy); death falls along it. */
+	lastHitDir?: Vector3;
+	/** Stuck detector while chasing: last sample time/position. Undefined when not chasing. */
+	stuckAt?: number;
+	stuckPos?: Vector3;
+	/** Active detour: steer along detourDir until detourUntil. */
+	detourUntil: number;
+	detourDir?: Vector3;
+	/** Last detour side (1 = left, -1 = right); flipped when the enemy is still stuck afterwards. */
+	detourSide: number;
+}
+
+interface DeathCollapse {
+	model: Model;
+	start: CFrame;
+	finish: CFrame;
+	startedAt: number;
+	conn?: RBXScriptConnection;
 }
 
 interface EnemyAnims {
@@ -265,23 +299,193 @@ export function visibleTo(model: Model, player: Player): boolean {
 	return owner === undefined || owner === player.UserId;
 }
 
-function fadeAndRemove(model: Model): void {
-	const info = new TweenInfo(FADE_TIME, Enum.EasingStyle.Linear);
+function fadeAndRemove(model: Model, fadeTime = FADE_TIME, cleanupAfter = CLEANUP_AFTER): void {
+	const info = new TweenInfo(fadeTime, Enum.EasingStyle.Linear);
 	for (const d of model.GetDescendants()) {
 		if (d.IsA("BasePart")) TweenService.Create(d, info, { Transparency: 1 }).Play();
+		else if (d.IsA("Decal") || d.IsA("Texture")) TweenService.Create(d, info, { Transparency: 1 }).Play();
 	}
-	task.delay(CLEANUP_AFTER, () => model.Destroy());
+	task.delay(cleanupAfter, () => model.Destroy());
+}
+
+const deathCollapses = new Map<Model, DeathCollapse>();
+
+function smooth(t: number): number {
+	return t * t * (3 - 2 * t);
+}
+
+function stepDeathCollapse(c: DeathCollapse): void {
+	if (c.model.Parent === undefined) {
+		c.conn?.Disconnect();
+		deathCollapses.delete(c.model);
+		return;
+	}
+	const t = math.clamp((os.clock() - c.startedAt) / DEATH_FALL_SECONDS, 0, 1);
+	let pose: CFrame;
+	if (t < DEATH_KNEEL_SHARE) {
+		pose = c.start.mul(new CFrame(0, -0.3 * smooth(t / DEATH_KNEEL_SHARE), 0));
+	} else {
+		const from = c.start.mul(new CFrame(0, -0.3, 0));
+		pose = from.Lerp(c.finish, smooth((t - DEATH_KNEEL_SHARE) / (1 - DEATH_KNEEL_SHARE)));
+	}
+	c.model.PivotTo(pose);
+	if (t >= 1) {
+		c.conn?.Disconnect();
+		deathCollapses.delete(c.model);
+	}
+}
+
+/**
+ * Death presentation (same safe pattern as death.server.ts for players): anchor the root only when there is ground below,
+ * then tip the whole model over ~0.45s so the head points along `fallDir` (away from the last hit), lying face up on the ground.
+ */
+function collapseOnDeath(e: Enemy): void {
+	const root = e.root;
+	if (root.Parent === undefined) return;
+	const params = new RaycastParams();
+	params.FilterType = Enum.RaycastFilterType.Exclude;
+	params.FilterDescendantsInstances = [e.model];
+	params.RespectCanCollide = true;
+	const hit = Workspace.Raycast(root.Position, new Vector3(0, -DEATH_GROUND_RAY, 0), params);
+	// No ground (void death): leave physics alone so it keeps falling.
+	if (hit === undefined) return;
+
+	e.humanoid.AutoRotate = false;
+	e.humanoid.PlatformStand = true;
+	root.AssemblyLinearVelocity = Vector3.zero;
+	root.AssemblyAngularVelocity = Vector3.zero;
+
+	const start = e.model.GetPivot();
+	let fallDir = e.lastHitDir;
+	if (fallDir === undefined) {
+		const look = root.CFrame.LookVector;
+		const flat = new Vector3(look.X, 0, look.Z);
+		fallDir = flat.Magnitude > 0.05 ? flat.Unit.mul(-1) : new Vector3(0, 0, 1);
+	}
+	const scale = e.model.GetScale();
+	const lieAt = new Vector3(
+		root.Position.X + fallDir.X * 0.8 * scale,
+		hit.Position.Y + DEATH_LIE_CLEARANCE * scale,
+		root.Position.Z + fallDir.Z * 0.8 * scale,
+	);
+	// Lying face up (LookVector up), head (UpVector) toward fallDir.
+	const finish = CFrame.lookAt(lieAt, lieAt.add(Vector3.yAxis), fallDir);
+	root.Anchored = true;
+	const c: DeathCollapse = { model: e.model, start, finish, startedAt: os.clock() };
+	deathCollapses.set(e.model, c);
+	c.conn = RunService.Heartbeat.Connect(() => stepDeathCollapse(c));
+}
+
+/** Flat unit vector from `from` to the enemy root, or undefined when too close to tell. */
+function hitDirection(e: Enemy, from: Vector3): Vector3 | undefined {
+	const d = e.root.Position.sub(from);
+	const flat = new Vector3(d.X, 0, d.Z);
+	return flat.Magnitude > 0.05 ? flat.Unit : undefined;
+}
+
+/** Short obstacle ray from the root along a flat direction; returns free distance (DETOUR_RAY when clear). */
+function obstacleDistance(e: Enemy, dir: Vector3, params: RaycastParams): number {
+	const hit = Workspace.Raycast(e.root.Position, dir.mul(DETOUR_RAY), params);
+	return hit !== undefined ? hit.Distance : DETOUR_RAY;
+}
+
+/** Picks a detour direction: the clearer of front-left / front-right 45°, alternating side when still stuck. */
+function chooseDetour(e: Enemy, toward: Vector3): Vector3 {
+	const ignore: Instance[] = [];
+	for (const [m] of enemies) ignore.push(m);
+	for (const p of Players.GetPlayers()) if (p.Character !== undefined) ignore.push(p.Character);
+	const params = new RaycastParams();
+	params.FilterType = Enum.RaycastFilterType.Exclude;
+	params.FilterDescendantsInstances = ignore;
+	params.RespectCanCollide = true;
+	const left = CFrame.Angles(0, math.rad(45), 0).VectorToWorldSpace(toward);
+	const right = CFrame.Angles(0, math.rad(-45), 0).VectorToWorldSpace(toward);
+	const dl = obstacleDistance(e, left, params);
+	const dr = obstacleDistance(e, right, params);
+	let side: number;
+	if (e.detourDir !== undefined && math.abs(dl - dr) < 1.5) {
+		// Still stuck after a detour and both sides look alike: try the other side.
+		side = -e.detourSide;
+	} else if (math.abs(dl - dr) < 0.5) {
+		side = e.id % 2 === 0 ? 1 : -1;
+	} else {
+		side = dl > dr ? 1 : -1;
+	}
+	let dir = side === 1 ? left : right;
+	const free = side === 1 ? dl : dr;
+	if (free < 2.5) {
+		// Diagonal blocked too: slide along the wall, perpendicular to the chase direction.
+		const perp = toward.Cross(Vector3.yAxis).mul(side);
+		if (obstacleDistance(e, perp, params) > free) dir = perp;
+	}
+	e.detourSide = side;
+	return dir;
+}
+
+/**
+ * Lightweight stuck detector + local steering. Runs only while chasing a target farther than meleeGap + 1; raycasts only
+ * when the enemy failed to move. Overrides the chase MoveTo during a detour.
+ */
+function updateAvoidance(e: Enemy, now: number): void {
+	const t = e.target;
+	if (t === undefined || t.Parent === undefined || e.swing !== undefined || e.humanoid.PlatformStand) {
+		e.stuckAt = undefined;
+		e.stuckPos = undefined;
+		e.detourUntil = 0;
+		e.detourDir = undefined;
+		return;
+	}
+	const delta = t.Position.sub(e.root.Position);
+	const planar = new Vector3(delta.X, 0, delta.Z);
+	if (planar.Magnitude <= meleeGap(e.kind) + 1 || math.abs(delta.Y) > MELEE_HEIGHT) {
+		e.stuckAt = undefined;
+		e.stuckPos = undefined;
+		e.detourUntil = 0;
+		e.detourDir = undefined;
+		return;
+	}
+	const pos = e.root.Position;
+	if (e.stuckAt === undefined || e.stuckPos === undefined) {
+		e.stuckAt = now;
+		e.stuckPos = pos;
+	} else if (now >= e.stuckAt + STUCK_SAMPLE) {
+		const moved = new Vector3(pos.X - e.stuckPos.X, 0, pos.Z - e.stuckPos.Z).Magnitude;
+		e.stuckAt = now;
+		e.stuckPos = pos;
+		if (moved < STUCK_MIN_MOVE && now >= e.stunUntil) {
+			const toward = planar.Unit;
+			e.detourDir = chooseDetour(e, toward);
+			e.detourUntil = now + DETOUR_TIME;
+		} else if (moved >= STUCK_MIN_MOVE && now >= e.detourUntil) {
+			// Moving freely again: forget the last detour so the next one is not treated as a retry.
+			e.detourDir = undefined;
+		}
+	}
+	if (e.detourDir !== undefined && now < e.detourUntil) {
+		e.humanoid.MoveTo(pos.add(e.detourDir.mul(DETOUR_STEP)));
+	} else if (e.detourDir !== undefined) {
+		e.detourUntil = 0;
+	}
 }
 
 function onDied(e: Enemy): void {
 	if (e.dead) return;
 	e.dead = true;
 	cancelSwing(e);
+	e.stuckAt = undefined;
+	e.stuckPos = undefined;
+	e.detourDir = undefined;
+	// Stop every running clip so the body falls in a clean pose instead of snapping back.
+	for (const track of e.humanoid.FindFirstChildOfClass("Animator")?.GetPlayingAnimationTracks() ?? []) track.Stop(0.1);
+	for (const d of e.model.GetDescendants()) {
+		if (d.IsA("BasePart")) d.CanCollide = false;
+	}
+	collapseOnDeath(e);
 	enemies.delete(e.model);
 	CollectionService.RemoveTag(e.model, ENEMY_TAG);
 	const killer = e.lastAttacker !== undefined && e.lastAttacker.Parent === Players ? e.lastAttacker : undefined;
 	EnemyDefeated.Fire(e.model, killer);
-	fadeAndRemove(e.model);
+	task.delay(DEATH_FALL_SECONDS + DEATH_REST, () => fadeAndRemove(e.model, DEATH_FADE, DEATH_CLEANUP));
 }
 
 /** Smoothly turns the enemy's root toward `point` (flat, upright) at up to `rate` rad/s. */
@@ -520,6 +724,7 @@ function step(dt: number): void {
 				e.humanoid.MoveTo(lead.Magnitude < 5 ? goal.add(safeLead) : goal);
 			}
 		}
+		updateAvoidance(e, now);
 		const t = e.target;
 		if (t === undefined || t.Parent === undefined) continue;
 		const delta = t.Position.sub(e.root.Position);
@@ -562,6 +767,8 @@ function spawnEnemy(
 	humanoid.Health = hp;
 	if (kind === "general") startFight(model, hp);
 	humanoid.WalkSpeed = kind === "general" ? 18 : kind === "elite" ? 16 : BANDIT_SPEED;
+	// Like players (death.server.ts): a dead enemy never breaks into detached parts.
+	humanoid.BreakJointsOnDeath = false;
 	for (const state of [Enum.HumanoidStateType.FallingDown, Enum.HumanoidStateType.Ragdoll]) humanoid.SetStateEnabled(state, false);
 	const anims = playMoveAnims(humanoid, attackId);
 	attachEnemyPlate(model, name, kind, faction);
@@ -589,6 +796,8 @@ function spawnEnemy(
 		swing: undefined,
 		moving: false,
 		stopRunAt: 0,
+		detourUntil: 0,
+		detourSide: 1,
 	};
 	humanoid.Running.Connect((speed) => {
 		if (speed > 1) {
@@ -666,6 +875,8 @@ export function damageEnemy(model: Model, amount: number, attacker: Player, seco
 	const before = e.humanoid.Health;
 	if (before <= 0 || amount <= 0) return;
 	e.lastAttacker = attacker;
+	const attackerRoot = attacker.Character?.FindFirstChild("HumanoidRootPart");
+	if (attackerRoot !== undefined && attackerRoot.IsA("BasePart")) e.lastHitDir = hitDirection(e, attackerRoot.Position) ?? e.lastHitDir;
 	e.humanoid.TakeDamage(amount);
 	// TakeDamage can leave Health negative until the next simulation step.
 	const dealt = before - math.max(0, e.humanoid.Health);
@@ -696,6 +907,10 @@ export function knockEnemy(model: Model, velocity: Vector3, force: "light" | "he
 	const e = enemies.get(model);
 	if (!e || e.dead || e.humanoid.Health <= 0) return;
 	const now = os.clock();
+	if (attacker !== undefined) {
+		const flat = new Vector3(velocity.X, 0, velocity.Z);
+		if (flat.Magnitude > 0.05) e.lastHitDir = flat.Unit;
+	}
 	if (force === "nudge") return nudgeEnemy(e, velocity, now);
 	if (now < e.recoverUntil || (!heavy && e.swing && (e.owner === undefined || e.swing.played))) return;
 	if (e.swing) cancelSwing(e);
