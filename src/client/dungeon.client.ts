@@ -162,9 +162,28 @@ function drawRun(): void {
 	timeBar.fill.Size = UDim2.fromScale(math.clamp(left / TIME_LIMIT, 0, 1), 1);
 	leave.word.Text = os.clock() < confirmUntil ? "再按就離開" : "離開副本";
 }
+const hiddenGuides = new Set<string>();
+function syncGuides(): void {
+	const guiParent = hud.Parent;
+	if (guiParent === undefined) return;
+	for (const name of ["WorldGuide", "GuideTips"]) {
+		const g = guiParent.FindFirstChild(name);
+		if (g === undefined || !g.IsA("ScreenGui")) continue;
+		if (run !== undefined) {
+			if (g.Enabled) {
+				hiddenGuides.add(name);
+				g.Enabled = false;
+			}
+		} else if (hiddenGuides.has(name)) {
+			hiddenGuides.delete(name);
+			g.Enabled = true;
+		}
+	}
+}
 function syncHud(): void {
 	const covered = MENUS.some((name) => player.GetAttribute(name) === true) || Workspace.GetAttribute("LookPreviewActive") === true;
 	hud.Enabled = run !== undefined && !covered;
+	syncGuides();
 	drawRun();
 }
 

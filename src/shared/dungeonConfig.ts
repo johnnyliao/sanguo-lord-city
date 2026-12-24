@@ -35,7 +35,7 @@ export const TIME_LIMIT = 360;
 /** 進場後、兩波之間的喘息秒數。 */
 export const WAVE_PAUSE = 3;
 /** 倒地到復活的秒數。 */
-export const RESPAWN_SECONDS = 5;
+export const RESPAWN_SECONDS = 3;
 /** 結算後停留幾秒才傳回原位。 */
 export const RESULT_SECONDS = 4;
 
