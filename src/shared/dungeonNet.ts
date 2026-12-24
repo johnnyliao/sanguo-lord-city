@@ -7,8 +7,11 @@ export const DUNGEON_FOLDER = "DungeonNet";
 /** 玩家屬性（伺服器設定）：正在試煉中。 */
 export const IN_DUNGEON = "InDungeon";
 
-/** open 開隊伍（已經有隊伍就加入）、solo 單人、join 加入隊伍、leave 離開隊伍或副本、start 隊長提前出發。 */
-export type DungeonOp = "open" | "solo" | "join" | "leave" | "start";
+/**
+ * open 開隊伍（已經有隊伍就加入）、solo 單人、join 加入隊伍、leave 離開隊伍或副本、start 隊長提前出發、
+ * recruit 隊員向同伺服器的其他玩家召集。
+ */
+export type DungeonOp = "open" | "solo" | "join" | "leave" | "start" | "recruit";
 
 /** 結算排行的一列：這位成員本場對副本敵人造成的傷害、擊殺數與倒地次數。 */
 export interface DungeonScoreRow {
@@ -44,6 +47,8 @@ export type DungeonStateMsg =
 			/** 本場所有成員的戰績（選填，舊版沒有）：依傷害、再依擊殺由高到低排。 */
 			scoreboard?: DungeonScoreRow[];
 	  }
+	/** 隊伍召集同伺服器的玩家：橫幅顯示，按「一鍵加入」就送 join。 */
+	| { kind: "recruit"; leaderId: number; leaderName: string; count: number; max: number; startsAt: number }
 	/** 已離開副本。 */
 	| { kind: "idle" }
 	| { kind: "notice"; message: string };

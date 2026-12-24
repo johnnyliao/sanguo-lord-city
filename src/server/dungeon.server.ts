@@ -3,7 +3,7 @@
 import { BANTER_TAG } from "shared/banter";
 import { dailyUnlocked } from "shared/daily";
 import {
-	ARENA_COUNT, ARENA_RADIUS, ARENA_WALL_HEIGHT, arenaCentre, ARRIVE_OFFSET, ARRIVE_SPACING, BOSS_CHAR, DUNGEON_NAME, ENTRANCE,
+	ARENA_COUNT, ARENA_RADIUS, ARENA_WALL_HEIGHT, arenaCentre, ARRIVE_OFFSET, ARRIVE_SPACING, BOSS_CHAR, DUNGEON_NAME, ENTRANCE, ENTRANCE_RANGE,
 	LOBBY_SECONDS, MAX_PLAYERS, RESPAWN_SECONDS, RESULT_SECONDS, REWARDS_PER_DAY, SPAWN_RING, TIME_LIMIT,
 	WAVE_PAUSE,
 } from "shared/dungeonConfig";
@@ -12,6 +12,7 @@ import {
 	canEnter, canReward, computeDungeonGrade, getDungeonRewardForGrade, rewardKey, selfTestDungeonRules, TOTAL_WAVES, waveFor,
 	type WavePlan,
 } from "shared/dungeonRules";
+import { MAP_RADIUS } from "shared/mapLayout";
 import { finishFight } from "./contribution";
 import { pushRoster } from "./displayService";
 import { EnemyDefeated, spawnBandit, spawnWildGeneral, withdrawGuard, type EnemyKind } from "./enemies";
@@ -36,6 +37,10 @@ const RETURN_LIFT = 2;
 /** 傳送後保持固定的時間，讓手機端串流與碰撞穩定。 */
 const SETTLE_SECONDS = 0.35;
 const ENTER_SETTLE_SECONDS = 0.2;
+/** 同一支隊伍兩次召集之間至少隔幾秒，避免洗頻。 */
+const RECRUIT_COOLDOWN = 15;
+/** 和 teleportService 的 offMap 一樣：離原點超過這個距離就是教學等場地，不能從那裡遠端加入隊伍。 */
+const OFF_MAP_DISTANCE = MAP_RADIUS + 50;
 
 const testFails = selfTestDungeonRules();
 print(`[dungeon] self-test ${testFails.size() === 0 ? "passed" : "FAILED: " + testFails.join(", ")}`);
@@ -100,6 +105,10 @@ type EndReason = "cleared" | "timeout" | "spawnFailed" | "empty";
 interface Lobby {
 	members: Player[];
 	startsAt: number;
+	/** 從遠端（召集橫幅、不在入口旁）加入的人：等待時不因離開入口而被踢，出發時也從原地傳進場地。 */
+	remote: Set<Player>;
+	/** 上次召集的伺服器時間；undefined 表示還沒召集過。 */
+	recruitedAt: number | undefined;
 }
 
 const runs = new Map<number, Run>();
@@ -304,6 +313,7 @@ function slotOf(run: Run, player: Player): number {
 function refusal(player: Player, anywhere = false): string | undefined {
 	const p = getProfile(player);
 	const root = liveRoot(player);
+	if (anywhere && root !== undefined && flat(root.Position).Magnitude > OFF_MAP_DISTANCE) return "現在不能進入試煉";
 	return canEnter({
 		alive: root !== undefined,
 		distance: anywhere ? 0 : root !== undefined ? flat(root.Position.sub(ENTRANCE)).Magnitude : math.huge,
@@ -683,8 +693,11 @@ function enter(run: Run, player: Player, slot: number, anywhere: boolean): void 
 	if (joined && runOf.get(player) === run && run.members.has(player)) watchDeaths(run, player);
 }
 
-/** 呼叫前要先確認每個人都能進場。沒有空場地時回傳 false。 */
-function startRun(players: Player[], anywhere = false): boolean {
+/**
+ * 呼叫前要先確認每個人都能進場。沒有空場地時回傳 false。
+ * fromFar 是隊伍裡從遠端加入的人：他們進場前的再次檢查不看入口距離（其他條件照樣檢查）。
+ */
+function startRun(players: Player[], anywhere = false, fromFar?: ReadonlySet<Player>): boolean {
 	const arena = freeArena();
 	if (arena === undefined) return false;
 	const run: Run = {
@@ -700,7 +713,7 @@ function startRun(players: Player[], anywhere = false): boolean {
 	}
 	let entering = players.size();
 	players.forEach((player, slot) => task.spawn(() => {
-		enter(run, player, slot, anywhere);
+		enter(run, player, slot, anywhere || (fromFar !== undefined && fromFar.has(player)));
 		run.moving--;
 		entering--;
 		if (entering > 0 || run.over) return;
@@ -727,6 +740,7 @@ function sendLobby(): void {
 function leaveLobby(player: Player): boolean {
 	if (lobby === undefined || !lobby.members.includes(player)) return false;
 	lobby.members = lobby.members.filter((p) => p !== player);
+	lobby.remote.delete(player);
 	if (lobby.members.size() === 0) lobby = undefined;
 	sendLobby();
 	return true;
@@ -736,16 +750,22 @@ function launchLobby(): void {
 	if (group === undefined) return;
 	lobby = undefined;
 	sendLobby();
-	if (!startRun(group.members)) for (const player of group.members) tell(player, "試煉場都滿了，請稍後再試");
+	if (!startRun(group.members, false, group.remote)) for (const player of group.members) tell(player, "試煉場都滿了，請稍後再試");
 }
-function joinLobby(player: Player, create: boolean): void {
+/** fromFar：不在入口旁加入（召集橫幅的「一鍵加入」），記成遠端成員。 */
+function joinLobby(player: Player, create: boolean, fromFar = false): void {
 	if (lobby === undefined) {
 		if (!create) return tell(player, "隊伍已經出發了");
 		if (freeArena() === undefined) return tell(player, "試煉場都滿了，請稍後再試");
-		lobby = { members: [], startsAt: Workspace.GetServerTimeNow() + LOBBY_SECONDS };
+		lobby = { members: [], startsAt: Workspace.GetServerTimeNow() + LOBBY_SECONDS, remote: new Set(), recruitedAt: undefined };
 	}
 	if (lobby.members.includes(player)) return;
 	lobby.members.push(player);
+	if (fromFar) {
+		lobby.remote.add(player);
+		const left = math.max(0, math.ceil(lobby.startsAt - Workspace.GetServerTimeNow()));
+		tell(player, string.format("已加入%s隊伍，%d 秒後出發", DUNGEON_NAME, left));
+	}
 	if (lobby.members.size() >= MAX_PLAYERS) launchLobby();
 	else sendLobby();
 }
@@ -753,12 +773,44 @@ function updateLobby(now: number): void {
 	if (lobby === undefined) return;
 	// 等待中走遠、倒地、開始搬運的人先退出，不要拖累隊友。
 	for (const player of [...lobby.members]) {
-		const reason = refusal(player);
+		// 遠端加入的人不看入口距離，其他條件（倒地、教學、搬運、捕捉、已在副本）照樣檢查。
+		const reason = refusal(player, lobby.remote.has(player));
 		if (reason === undefined) continue;
 		leaveLobby(player);
 		tell(player, `已離開隊伍：${reason}`);
 	}
 	if (lobby !== undefined && now >= lobby.startsAt) launchLobby();
+}
+
+// ---------- 召集 ----------
+
+function nearEntrance(player: Player): boolean {
+	const root = liveRoot(player);
+	return root !== undefined && flat(root.Position.sub(ENTRANCE)).Magnitude <= ENTRANCE_RANGE;
+}
+
+/** 隊員向同伺服器其他能加入的玩家發出召集橫幅。 */
+function recruit(player: Player): void {
+	const group = lobby;
+	if (group === undefined || !group.members.includes(player)) return tell(player, "先加入隊伍才能召集");
+	const now = Workspace.GetServerTimeNow();
+	if (group.recruitedAt !== undefined && now - group.recruitedAt < RECRUIT_COOLDOWN) {
+		return tell(player, string.format("請等 %d 秒後再召集", math.ceil(RECRUIT_COOLDOWN - (now - group.recruitedAt))));
+	}
+	group.recruitedAt = now;
+	const leader = group.members[0];
+	const msg: DungeonStateMsg = {
+		kind: "recruit", leaderId: leader.UserId, leaderName: leader.DisplayName !== "" ? leader.DisplayName : leader.Name,
+		count: group.members.size(), max: MAX_PLAYERS, startsAt: group.startsAt,
+	};
+	let sent = 0;
+	for (const other of Players.GetPlayers()) {
+		if (group.members.includes(other) || runOf.has(other)) continue;
+		if (refusal(other, true) !== undefined) continue;
+		send(other, msg);
+		sent++;
+	}
+	tell(player, sent > 0 ? string.format("已向 %d 位玩家發出召集", sent) : "目前沒有可以召集的玩家");
 }
 
 // ---------- 請求 ----------
@@ -773,6 +825,10 @@ remotes.DungeonRequest.OnServerEvent.Connect((player, op) => {
 		launchLobby();
 		return;
 	}
+	if (op === "recruit") {
+		recruit(player);
+		return;
+	}
 	if (op === "leave") {
 		if (leaveLobby(player)) return;
 		const run = runOf.get(player);
@@ -780,9 +836,11 @@ remotes.DungeonRequest.OnServerEvent.Connect((player, op) => {
 		return;
 	}
 	if (op !== "open" && op !== "solo" && op !== "join") return;
-	const reason = refusal(player);
+	// 加入現有隊伍不要求站在入口旁（召集橫幅可以從主地圖任何地方加入）；開隊伍和單人仍要在入口旁。
+	const remoteJoin = op === "join" && lobby !== undefined && !nearEntrance(player);
+	const reason = refusal(player, remoteJoin);
 	if (reason !== undefined) return tell(player, reason);
-	if (op !== "solo") return joinLobby(player, op === "open");
+	if (op !== "solo") return joinLobby(player, op === "open", remoteJoin);
 	leaveLobby(player);
 	if (!startRun([player])) tell(player, "試煉場都滿了，請稍後再試");
 });
