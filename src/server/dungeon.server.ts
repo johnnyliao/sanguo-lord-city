@@ -4,11 +4,14 @@ import { BANTER_TAG } from "shared/banter";
 import { dailyUnlocked } from "shared/daily";
 import {
 	ARENA_COUNT, ARENA_RADIUS, ARENA_WALL_HEIGHT, arenaCentre, ARRIVE_OFFSET, ARRIVE_SPACING, BOSS_CHAR, DUNGEON_NAME, ENTRANCE,
-	LOBBY_SECONDS, MAX_PLAYERS, RESPAWN_SECONDS, RESULT_SECONDS, REWARD_GOLD, REWARD_SHARDS, REWARDS_PER_DAY, SPAWN_RING, TIME_LIMIT,
+	LOBBY_SECONDS, MAX_PLAYERS, RESPAWN_SECONDS, RESULT_SECONDS, REWARDS_PER_DAY, SPAWN_RING, TIME_LIMIT,
 	WAVE_PAUSE,
 } from "shared/dungeonConfig";
 import { getDungeonRemotes, IN_DUNGEON, type DungeonStateMsg, type LobbyView } from "shared/dungeonNet";
-import { canEnter, canReward, rewardKey, selfTestDungeonRules, TOTAL_WAVES, waveFor, type WavePlan } from "shared/dungeonRules";
+import {
+	canEnter, canReward, computeDungeonGrade, getDungeonRewardForGrade, rewardKey, selfTestDungeonRules, TOTAL_WAVES, waveFor,
+	type WavePlan,
+} from "shared/dungeonRules";
 import { finishFight } from "./contribution";
 import { pushRoster } from "./displayService";
 import { EnemyDefeated, spawnBandit, spawnWildGeneral, withdrawGuard, type EnemyKind } from "./enemies";
@@ -49,6 +52,12 @@ interface Run {
 	nextWaveAt: number | undefined;
 	pending: number;
 	living: Set<Model>;
+	/** 開始戰鬥的伺服器時間，用來算通關秒數。 */
+	startedAt: number;
+	/** 每位成員本場的死亡次數。 */
+	deaths: Map<Player, number>;
+	/** 每位成員的死亡監聽（角色重生、Humanoid.Died）。 */
+	deathWatch: Map<Player, RBXScriptConnection[]>;
 }
 
 interface Lobby {
@@ -233,10 +242,41 @@ function sendRun(run: Run): void {
 	for (const [player] of run.members) send(player, runState(run));
 }
 
+// ---------- 死亡次數（評級用） ----------
+
+function unwatchDeaths(run: Run, player: Player): void {
+	const conns = run.deathWatch.get(player);
+	if (conns === undefined) return;
+	run.deathWatch.delete(player);
+	for (const conn of conns) conn.Disconnect();
+}
+function watchCharacterDeath(run: Run, player: Player, character: Model): void {
+	const conns = run.deathWatch.get(player);
+	if (conns === undefined) return;
+	task.spawn(() => {
+		const hum = character.WaitForChild("Humanoid", 10);
+		if (hum === undefined || !hum.IsA("Humanoid")) return;
+		if (run.deathWatch.get(player) !== conns || run.over) return;
+		conns.push(hum.Died.Connect(() => {
+			if (run.over || runOf.get(player) !== run || !run.members.has(player)) return;
+			run.deaths.set(player, (run.deaths.get(player) ?? 0) + 1);
+		}));
+	});
+}
+/** 進場後開始記錄這位成員的死亡；重生的新角色也接著聽。 */
+function watchDeaths(run: Run, player: Player): void {
+	unwatchDeaths(run, player);
+	run.deathWatch.set(player, []);
+	if (!run.deaths.has(player)) run.deaths.set(player, 0);
+	run.deathWatch.get(player)!.push(player.CharacterAdded.Connect((character) => watchCharacterDeath(run, player, character)));
+	if (player.Character !== undefined) watchCharacterDeath(run, player, player.Character);
+}
+
 /** 離開這一場並回到原位。離線的人只清資料。 */
 function depart(run: Run, player: Player): void {
 	const back = run.members.get(player);
 	if (back === undefined) return;
+	unwatchDeaths(run, player);
 	run.members.delete(player);
 	runOf.delete(player);
 	if (player.Parent !== Players) return;
@@ -277,14 +317,14 @@ function usedToday(userId: number): number {
 }
 
 /** 先記「已發」再加獎勵，所以重複呼叫也不會多發。回傳是否真的發了。 */
-function reward(run: Run, player: Player): boolean {
+function reward(run: Run, player: Player, gold: number, shards: number): boolean {
 	const used = usedToday(player.UserId);
 	if (player.Parent !== Players || getProfile(player) === undefined || !canReward(run.id, player.UserId, used, paid)) return false;
 	paid.add(rewardKey(run.id, player.UserId));
 	rewardsToday.set(player.UserId, { day: math.floor(os.time() / DAY), count: used + 1 });
 	updateProfile(player, (p) => {
-		p.coins += REWARD_GOLD;
-		p.shards.common += REWARD_SHARDS;
+		p.coins += gold;
+		p.shards.common += shards;
 	});
 	pushRoster(player);
 	return true;
@@ -294,9 +334,17 @@ function finishRun(run: Run, won: boolean): void {
 	if (run.over) return;
 	run.over = true;
 	withdrawAll(run);
+	const clearSeconds = run.startedAt > 0 ? math.max(0, math.floor(Workspace.GetServerTimeNow() - run.startedAt)) : 0;
 	for (const [player] of run.members) {
-		const got = won && reward(run, player);
-		send(player, { kind: "result", won, gold: got ? REWARD_GOLD : 0, shards: got ? REWARD_SHARDS : 0, limited: won && !got });
+		unwatchDeaths(run, player);
+		const deaths = run.deaths.get(player) ?? 0;
+		const grade = computeDungeonGrade(deaths);
+		const tier = getDungeonRewardForGrade(grade);
+		const got = won && reward(run, player, tier.gold, tier.shards);
+		send(player, {
+			kind: "result", won, gold: got ? tier.gold : 0, shards: got ? tier.shards : 0, limited: won && !got,
+			grade, deaths, clearSeconds,
+		});
 	}
 	print(`[dungeon] ${run.id} ${won ? "won" : "ended"} at wave ${run.wave}, ${run.members.size()} left`);
 	task.delay(run.members.size() > 0 ? RESULT_SECONDS : 0, () => closeRun(run));
@@ -406,6 +454,7 @@ function enter(run: Run, player: Player, slot: number, anywhere: boolean): void 
 	run.members.set(player, character.GetPivot());
 	player.SetAttribute(IN_DUNGEON, true);
 	place(player, arrival(run, slot));
+	watchDeaths(run, player);
 }
 
 /** 呼叫前要先確認每個人都能進場。沒有空場地時回傳 false。 */
@@ -415,7 +464,7 @@ function startRun(players: Player[], anywhere = false): boolean {
 	const run: Run = {
 		id: HttpService.GenerateGUID(false), arena, centre: arenaCentre(arena), model: buildArena(arena), size: players.size(),
 		members: new Map(), moving: players.size(), started: false, over: false, endsAt: 0, wave: 0, nextWaveAt: undefined,
-		pending: 0, living: new Set(),
+		pending: 0, living: new Set(), startedAt: 0, deaths: new Map(), deathWatch: new Map(),
 	};
 	runs.set(arena, run);
 	for (const player of players) {
@@ -430,6 +479,7 @@ function startRun(players: Player[], anywhere = false): boolean {
 		if (entering > 0 || run.over) return;
 		run.size = math.max(1, run.members.size());
 		const now = Workspace.GetServerTimeNow();
+		run.startedAt = now;
 		run.endsAt = now + TIME_LIMIT;
 		run.nextWaveAt = now + WAVE_PAUSE;
 		run.started = true;
@@ -550,6 +600,7 @@ Players.PlayerRemoving.Connect((player) => {
 	leaveLobby(player);
 	const run = runOf.get(player);
 	if (run !== undefined) {
+		unwatchDeaths(run, player);
 		run.members.delete(player);
 		runOf.delete(player);
 	}

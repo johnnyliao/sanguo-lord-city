@@ -1,4 +1,5 @@
 // 黃巾試煉的遠端事件與訊息型別。伺服器決定一切，客戶端只送意圖、收畫面資料。
+import type { DungeonGrade } from "./dungeonConfig";
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
 const RunService = game.GetService("RunService");
 
@@ -23,8 +24,11 @@ export type DungeonStateMsg =
 	| { kind: "lobby"; lobby?: LobbyView }
 	/** 戰鬥中。wave 0 是剛進場。 */
 	| { kind: "run"; wave: number; waves: number; boss: boolean; remaining: number; endsAt: number }
-	/** 結算。gold 和 shards 是實際發出的數量。 */
-	| { kind: "result"; won: boolean; gold: number; shards: number; limited: boolean }
+	/** 結算。gold 和 shards 是實際發出的數量。grade、deaths、clearSeconds 是這位玩家本場的評級、死亡次數與通關秒數。 */
+	| {
+			kind: "result"; won: boolean; gold: number; shards: number; limited: boolean;
+			grade: DungeonGrade; deaths: number; clearSeconds: number;
+	  }
 	/** 已離開副本。 */
 	| { kind: "idle" }
 	| { kind: "notice"; message: string };

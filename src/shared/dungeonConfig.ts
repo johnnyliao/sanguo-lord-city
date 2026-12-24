@@ -40,7 +40,16 @@ export const RESPAWN_SECONDS = 3;
 export const RESULT_SECONDS = 4;
 
 // ---------- 獎勵 ----------
+/** A 級（死亡 1～2 次）的基準獎勵；各評級的獎勵在 GRADE_REWARDS。 */
 export const REWARD_GOLD = 80;
 export const REWARD_SHARDS = 3;
+export type DungeonGrade = "S" | "A" | "B" | "C";
+/** 依本場死亡次數評級：S 0 次、A 1～2 次、B 3～5 次、C 6 次以上。 */
+export const GRADE_REWARDS: Record<DungeonGrade, { gold: number; shards: number }> = {
+	S: { gold: 100, shards: 4 },
+	A: { gold: REWARD_GOLD, shards: REWARD_SHARDS },
+	B: { gold: 60, shards: 2 },
+	C: { gold: 40, shards: 1 },
+};
 /** 每人每日領獎上限（只記在這台伺服器的記憶體）。 */
 export const REWARDS_PER_DAY = 3;

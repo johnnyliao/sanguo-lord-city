@@ -1,7 +1,10 @@
 // 黃巾試煉的純規則：不碰 Workspace，也不記狀態。
 import {
-	ARENA_COUNT, ARENA_RADIUS, arenaCentre, BOSS_HP_MULT, ENTRANCE_RANGE, HP_MULT, MAX_PLAYERS, REWARDS_PER_DAY, WAVES,
+	ARENA_COUNT, ARENA_RADIUS, arenaCentre, BOSS_HP_MULT, ENTRANCE_RANGE, GRADE_REWARDS, HP_MULT, MAX_PLAYERS, REWARDS_PER_DAY,
+	WAVES, type DungeonGrade,
 } from "./dungeonConfig";
+
+export type { DungeonGrade };
 
 export interface WavePlan {
 	normal: number;
@@ -59,6 +62,19 @@ export function canReward(runId: string, userId: number, timesToday: number, pai
 	return timesToday < REWARDS_PER_DAY && !paid.has(rewardKey(runId, userId));
 }
 
+/** 本場死亡次數 -> 評級。 */
+export function computeDungeonGrade(deaths: number): DungeonGrade {
+	const n = deaths === deaths ? math.max(0, math.floor(deaths)) : 0;
+	if (n === 0) return "S";
+	if (n <= 2) return "A";
+	if (n <= 5) return "B";
+	return "C";
+}
+
+export function getDungeonRewardForGrade(grade: DungeonGrade): { gold: number; shards: number } {
+	return GRADE_REWARDS[grade];
+}
+
 /** 回傳錯誤清單，空的就是通過。 */
 export function selfTestDungeonRules(): string[] {
 	const fails: string[] = [];
@@ -102,6 +118,15 @@ export function selfTestDungeonRules(): string[] {
 	paid.add(rewardKey("a", 1));
 	expect(!canReward("a", 1, 1, paid), "paid once per run");
 	expect(canReward("a", 2, 0, paid) && canReward("b", 1, 1, paid), "other player and other run still pay");
+
+	const grades: [number, DungeonGrade, number, number][] = [
+		[0, "S", 100, 4], [1, "A", 80, 3], [2, "A", 80, 3], [3, "B", 60, 2], [5, "B", 60, 2], [6, "C", 40, 1], [10, "C", 40, 1],
+	];
+	for (const [deaths, grade, gold, shards] of grades) {
+		const got = computeDungeonGrade(deaths);
+		const reward = getDungeonRewardForGrade(got);
+		expect(got === grade && reward.gold === gold && reward.shards === shards, "grade for " + deaths + " deaths");
+	}
 
 	// 八角形場地最遠的角落。
 	expect(ARENA_RADIUS / math.cos(math.pi / 8) < 45, "every corner inside the bandit leash");
