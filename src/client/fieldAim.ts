@@ -7,6 +7,22 @@ import type { LordWeapon } from "shared/net";
 const world = game.GetService("Workspace");
 const player = game.GetService("Players").LocalPlayer;
 const run = game.GetService("RunService");
+const input = game.GetService("UserInputService");
+
+// ---------- Lock-on tuning ----------
+/** Studs past the attack's reach (flat distance) at which a held lock lets go. */
+const LOCK_RANGE_BUFFER = 12;
+/** Exponential turn rate (1/s) of the body toward the locked enemy between swings: about 95% of the way in 0.25 s. */
+const LOCK_TURN_SPEED = 12;
+/** A single camera drag (touch or right mouse) longer than this, in pixels, releases the lock. */
+const SWIPE_PIXELS = 70;
+/** ...or one that swings the camera this far off the enemy, and at least SWIPE_MIN_TURN further off than when it began. */
+const SWIPE_ANGLE = math.rad(40);
+const SWIPE_MIN_TURN = math.rad(10);
+/** Seconds after a swipe release during which attacks neither auto-aim nor lock again. */
+const RELOCK_COOLDOWN = 0.5;
+/** How long a target stays preferred by pick() after it was last held. */
+const STICKY = 1.05;
 
 interface Focus {
 	model: Model;
@@ -17,9 +33,15 @@ interface Focus {
 	expires: number;
 }
 let focus: Focus | undefined;
+/** The attack or beam that owns the facing right now. While it runs the held lock only waits. */
 let turn: RBXScriptConnection | undefined;
 let draw: RBXScriptConnection | undefined;
-/** The lord whose own turning is off while an attack holds his facing: he walks one way and faces the enemy. */
+/** The held lock: keeps the body on `focus` between swings until it is released. */
+let lock: RBXScriptConnection | undefined;
+let lockRange = 0;
+let marked: BasePart | undefined;
+let relockAt = 0;
+/** The lord whose own turning is off while an attack or the lock holds his facing: he walks one way and faces the enemy. */
 let steered: Humanoid | undefined;
 
 function steer(lord: Humanoid | undefined) {
@@ -58,12 +80,20 @@ for (const side of [0, 1]) {
 	}
 }
 
-export function clearAim() {
+function endTurn() {
 	turn?.Disconnect();
 	turn = undefined;
+}
+
+/** Releases everything: the attack facing, the held lock and the pointers. The lord turns on his own again. */
+export function clearAim() {
+	endTurn();
+	lock?.Disconnect();
+	lock = undefined;
 	steer(undefined);
 	draw?.Disconnect();
 	draw = undefined;
+	marked = undefined;
 	focus = undefined;
 	marker.Enabled = false;
 }
@@ -93,6 +123,19 @@ export function markTarget(part: BasePart, seconds: number) {
 		reticle.Position = UDim2.fromOffset(pixel.X, pixel.Y);
 		reticle.Size = UDim2.fromOffset(math.clamp(scale * 3.5 + 18, 44, 165) + 20 * settle * settle, 18);
 	});
+}
+
+/** Keeps the pointers on `part` while it is held; they restart only when the target changes. */
+function showMark(part: BasePart | undefined) {
+	if (part === marked) return;
+	marked = part;
+	if (part) {
+		markTarget(part, math.huge);
+		return;
+	}
+	draw?.Disconnect();
+	draw = undefined;
+	marker.Enabled = false;
 }
 
 /** The enemy an attack should face. The move direction, or the look when standing, is the player's say; the last target is sticky. */
@@ -125,7 +168,7 @@ function pick(weapon: LordWeapon, lord: Humanoid, root: BasePart, range: number,
 		if (score <= high) continue;
 		if (!clearSight(root, model, part.Position)) continue;
 		high = score;
-		best = { model, part, health, lord, weapon, expires: now + 1.05 };
+		best = { model, part, health, lord, weapon, expires: now + STICKY };
 	}
 	return best;
 }
@@ -134,20 +177,63 @@ function face(root: BasePart, aim: Vector3) {
 	root.CFrame = CFrame.lookAt(root.Position, root.Position.add(aim));
 }
 
+/** The body's flat look and the signed yaw (radians) from it to `aim`. */
+function yawTo(root: BasePart, aim: Vector3): LuaTuple<[Vector3 | undefined, number]> {
+	const look = flatDir(root.CFrame.LookVector);
+	return $tuple(look, look ? math.atan2(look.Z * aim.X - look.X * aim.Z, look.Dot(aim)) : 0);
+}
+
 /** Turns toward `aim` by at most `rate` radians a second. */
 function turnTo(root: BasePart, aim: Vector3, rate: number, dt: number) {
-	const look = flatDir(root.CFrame.LookVector);
-	if (!look) return;
-	const angle = math.atan2(look.Z * aim.X - look.X * aim.Z, look.Dot(aim));
-	if (math.abs(angle) < 0.005) return;
+	const [look, angle] = yawTo(root, aim);
+	if (!look || math.abs(angle) < 0.005) return;
 	face(root, CFrame.Angles(0, math.clamp(angle, -rate * dt, rate * dt), 0).VectorToWorldSpace(look));
 }
 
-/** The facing is held this long past the cooldown, so chained swings never let go of the enemy. */
+/** Eases toward `aim`. Only the rotation changes; position and velocity stay with physics (jumps, gravity, knockback). */
+function easeTo(root: BasePart, aim: Vector3, dt: number) {
+	const [look, angle] = yawTo(root, aim);
+	if (!look || math.abs(angle) < 0.002) return;
+	face(root, CFrame.Angles(0, angle * (1 - math.exp(-LOCK_TURN_SPEED * dt)), 0).VectorToWorldSpace(look));
+}
+
+/** The swing's facing is held this long past the cooldown, then the held lock takes the body over. */
 const LINGER = 0.15;
 /** Turn rates (radians a second) of the body between swings and of the beam, which sweeps with weight. */
 const TRACK_RATE = 14;
 const BEAM_RATE = 7;
+
+/** Whether the held target may still be locked. */
+function holds(lord: Humanoid, root: BasePart, enemies: Set<Model>): boolean {
+	const f = focus;
+	if (!f || f.lord !== lord || !enemies.has(f.model) || f.health.Health <= 0 || !f.part.IsDescendantOf(world)) return false;
+	if (player.Character !== root.Parent || !canTurn(lord, root) || player.GetAttribute("Capturing")) return false;
+	const delta = f.part.Position.sub(root.Position);
+	return new Vector3(delta.X, 0, delta.Z).Magnitude <= lockRange;
+}
+
+/** Locks onto `focus`: AutoRotate off, pointers on, and the body eased toward it on every frame no swing or beam owns. */
+function hold(lord: Humanoid, root: BasePart, enemies: Set<Model>, reach: number) {
+	if (!focus) {
+		clearAim();
+		return;
+	}
+	lockRange = reach + LOCK_RANGE_BUFFER;
+	steer(lord);
+	showMark(focus.part);
+	lock?.Disconnect();
+	lock = run.PreSimulation.Connect((dt) => {
+		if (turn) return;
+		if (!holds(lord, root, enemies)) {
+			clearAim();
+			return;
+		}
+		const f = focus as Focus;
+		f.expires = os.clock() + STICKY;
+		const aim = flatDir(f.part.Position.sub(root.Position));
+		if (aim) easeTo(root, aim, dt);
+	});
+}
 
 /** Called once per accepted local swing, never on idle camera movement. */
 export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3, enemies: Set<Model>, stroke?: number): { dir: Vector3; target?: Model } {
@@ -156,36 +242,43 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 	const previous = focus;
 	const lord = player.Character?.FindFirstChildOfClass("Humanoid");
 	const able = lord !== undefined && canTurn(lord, root);
-	clearAim();
-	if (!lord || !able) return { dir: facing };
+	endTurn();
+	// Just swiped off: the swing still goes out, straight ahead.
+	if (!lord || !able || os.clock() < relockAt) {
+		clearAim();
+		return { dir: facing };
+	}
 	const now = os.clock();
 	const range = ATTACKS[weapon].range + BODY_RADIUS + (weapon === "fan" ? FAN_OFFSET : 0);
 	const target = pick(weapon, lord, root, range, enemies, previous);
-	if (!target) return { dir: facing };
+	if (!target) {
+		// Out of reach but still locked: keep holding him.
+		if (!lock || !holds(lord, root, enemies)) clearAim();
+		return { dir: facing };
+	}
 	const delta = target.part.Position.sub(root.Position);
 	// Allow for interpolation of server-owned NPCs and the trip back to the server.
 	const delay = weapon === "fan" ? math.clamp(0.09 + player.GetNetworkPing(), 0.09, 0.2) : 0;
 	const dir = (weapon === "fan" ? fanAim(delta, target.part.AssemblyLinearVelocity, delay) : flatDir(delta)) ?? facing;
 	focus = target;
-	markTarget(target.part, cooldown + 0.08);
-	const hold = spear !== undefined ? spear.contacts[spear.contacts.size() - 1] + 0.09 : 0.115;
+	hold(lord, root, enemies, range);
+	const fixed = spear !== undefined ? spear.contacts[spear.contacts.size() - 1] + 0.09 : 0.115;
 	const release = cooldown + LINGER;
-	steer(lord);
 	face(root, dir);
 	turn = run.PreSimulation.Connect((dt) => {
 		const age = os.clock() - now;
-		if (age >= 1.05 || !enemies.has(target.model) || target.health.Health <= 0 || !target.part.Parent ||
+		if (!enemies.has(target.model) || target.health.Health <= 0 || !target.part.Parent ||
 			player.Character !== root.Parent || !canTurn(lord, root) || player.GetAttribute("Capturing")) {
 			clearAim();
 			return;
 		}
 		if (age >= release) {
-			// The target is remembered a little longer; the body is the player's again.
-			steer(undefined);
+			// The swing is over; the held lock keeps him facing the enemy.
+			endTurn();
 			return;
 		}
 		// Only the spear samples live facing at its contacts. Never redirect a released fan.
-		if (age < hold) face(root, weapon === "spear" ? spearFacing(dir, target.part.Position.sub(root.Position)) : dir);
+		if (age < fixed) face(root, weapon === "spear" ? spearFacing(dir, target.part.Position.sub(root.Position)) : dir);
 		else turnTo(root, flatDir(target.part.Position.sub(root.Position)) ?? dir, TRACK_RATE, dt);
 	});
 	return { dir, target: weapon === "spear" ? target.model : undefined };
@@ -194,26 +287,96 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 /** The fan ultimate: keeps the lord, and so the beam, on an enemy while he walks. With nobody to aim at he faces where he walks. */
 export function assistBeam(root: BasePart, enemies: Set<Model>) {
 	let target = focus;
-	clearAim();
+	endTurn();
 	const lord = player.Character?.FindFirstChildOfClass("Humanoid");
-	if (!lord || !canTurn(lord, root)) return;
+	if (!lord || !canTurn(lord, root)) {
+		clearAim();
+		return;
+	}
 	const began = os.clock();
+	const reach = BEAM_START + BEAM_LENGTH;
 	let nextPick = 0;
 	turn = run.PreSimulation.Connect((dt) => {
 		const age = os.clock() - began;
-		if (age >= BEAM_LOCK || player.Character !== root.Parent || !canTurn(lord, root)
+		if (player.Character !== root.Parent || !canTurn(lord, root)
 			|| player.GetAttribute("Capturing") || player.GetAttribute("FieldStunned")) {
 			clearAim();
 			return;
 		}
+		if (age >= BEAM_LOCK) {
+			// A beam that ends on an enemy leaves him locked.
+			endTurn();
+			hold(lord, root, enemies, reach);
+			return;
+		}
 		if (age >= nextPick || !target || target.health.Health <= 0 || !target.part.Parent) {
 			nextPick = age + 0.12;
-			const found = pick("fan", lord, root, BEAM_START + BEAM_LENGTH, enemies, target);
-			if (found && found.model !== focus?.model) markTarget(found.part, BEAM_LOCK - age);
+			const found = os.clock() < relockAt ? undefined : pick("fan", lord, root, reach, enemies, target);
 			target = focus = found;
+			showMark(found?.part);
 			steer(found ? lord : undefined);
 		}
 		const aim = target && flatDir(target.part.Position.sub(root.Position));
 		if (aim) turnTo(root, aim, BEAM_RATE, dt);
 	});
 }
+
+// ---------- Swiping the camera away releases the lock ----------
+
+interface Drag {
+	last: Vector3;
+	moved: number;
+	start: number;
+	target?: Model;
+}
+const drags = new Map<InputObject | "mouse", Drag>();
+
+/** Horizontal angle between the camera's look and the locked enemy. */
+function aimOff(): number {
+	const f = focus;
+	const root = f?.lord.RootPart;
+	const camera = world.CurrentCamera;
+	const view = camera && flatDir(camera.CFrame.LookVector);
+	const aim = f && root && flatDir(f.part.Position.sub(root.Position));
+	return view && aim ? math.acos(math.clamp(view.Dot(aim), -1, 1)) : 0;
+}
+
+// Each new drag (a touch off the UI and thumbstick, or the right mouse button) counts from zero.
+input.InputBegan.Connect((io, processed) => {
+	if (processed) return;
+	if (io.UserInputType === Enum.UserInputType.Touch) drags.set(io, { last: io.Position, moved: 0, start: 0 });
+	else if (io.UserInputType === Enum.UserInputType.MouseButton2) drags.set("mouse", { last: io.Position, moved: 0, start: 0 });
+});
+input.InputEnded.Connect((io) => {
+	if (io.UserInputType === Enum.UserInputType.Touch) drags.delete(io);
+	else if (io.UserInputType === Enum.UserInputType.MouseButton2) drags.delete("mouse");
+});
+input.InputChanged.Connect((io, processed) => {
+	if (processed) return;
+	const touch = io.UserInputType === Enum.UserInputType.Touch;
+	if (!touch && (io.UserInputType !== Enum.UserInputType.MouseMovement || !input.IsMouseButtonPressed(Enum.UserInputType.MouseButton2))) return;
+	const drag = drags.get(touch ? io : "mouse");
+	if (!drag) return;
+	// A right-drag pins the mouse in place, so only its delta moves.
+	const step = touch ? io.Position.sub(drag.last).Magnitude : io.Delta.Magnitude;
+	drag.last = io.Position;
+	const f = focus;
+	if (!f) return;
+	if (drag.target !== f.model) {
+		// Count only what is dragged while this enemy is held.
+		drag.target = f.model;
+		drag.moved = 0;
+		drag.start = aimOff();
+		return;
+	}
+	drag.moved += step;
+	const off = aimOff();
+	if (drag.moved < SWIPE_PIXELS && !(off > SWIPE_ANGLE && off - drag.start >= SWIPE_MIN_TURN)) return;
+	drag.target = undefined;
+	clearAim();
+	relockAt = os.clock() + RELOCK_COOLDOWN;
+});
+
+// A new body never inherits the old lock.
+player.CharacterAdded.Connect(() => clearAim());
+player.CharacterRemoving.Connect(() => clearAim());
