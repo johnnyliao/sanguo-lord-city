@@ -1,0 +1,704 @@
+// 黃巾試煉（副本）：自己啟動的腳本。入口傳送門、組隊倒數、獨立場地、3 波黃巾賊＋關主、結算發獎、傳回原位。
+// 規則在 shared/dungeonRules.ts，數值在 shared/dungeonConfig.ts。獎勵次數只記在記憶體，不動存檔格式。
+import { BANTER_TAG } from "shared/banter";
+import { dailyUnlocked } from "shared/daily";
+import {
+	ARENA_COUNT, ARENA_RADIUS, ARENA_WALL_HEIGHT, arenaCentre, ARRIVE_OFFSET, ARRIVE_SPACING, BOSS_CHAR, DUNGEON_NAME, ENTRANCE,
+	LOBBY_SECONDS, MAX_PLAYERS, RESPAWN_SECONDS, RESULT_SECONDS, REWARDS_PER_DAY, SPAWN_RING, TIME_LIMIT,
+	WAVE_PAUSE,
+} from "shared/dungeonConfig";
+import { getDungeonRemotes, IN_DUNGEON, type DungeonStateMsg, type LobbyView } from "shared/dungeonNet";
+import {
+	canEnter, canReward, computeDungeonGrade, getDungeonRewardForGrade, rewardKey, selfTestDungeonRules, TOTAL_WAVES, waveFor,
+	type WavePlan,
+} from "shared/dungeonRules";
+import { finishFight } from "./contribution";
+import { pushRoster } from "./displayService";
+import { EnemyDefeated, spawnBandit, spawnWildGeneral, withdrawGuard, type EnemyKind } from "./enemies";
+import { getProfile, isHolding, updateProfile } from "./profile";
+
+const Players = game.GetService("Players");
+const RunService = game.GetService("RunService");
+const Workspace = game.GetService("Workspace");
+const HttpService = game.GetService("HttpService");
+const remotes = getDungeonRemotes();
+
+const TICK = 0.25;
+const REQUEST_GAP = 0.3;
+const STREAM_TIMEOUT = 4;
+const DAY = 86400;
+/** 角色樞紐離地高度。 */
+const LIFT = 4.5;
+/** 地板厚度：加厚後怪被打進地板也不會從底部穿出掉進虛空。 */
+const FLOOR_THICKNESS = 20;
+/** 回主地圖時多抬高的高度，腳不會插進地面。 */
+const RETURN_LIFT = 2;
+/** 傳送後保持固定的時間，讓手機端串流與碰撞穩定。 */
+const SETTLE_SECONDS = 0.35;
+const ENTER_SETTLE_SECONDS = 0.2;
+
+const testFails = selfTestDungeonRules();
+print(`[dungeon] self-test ${testFails.size() === 0 ? "passed" : "FAILED: " + testFails.join(", ")}`);
+
+interface Run {
+	id: string;
+	arena: number;
+	centre: Vector3;
+	model: Model;
+	/** 開場人數，決定血量倍率；中途有人離開也不變。 */
+	size: number;
+	/** 成員 -> 回程位置；undefined 表示還在傳送進來。 */
+	members: Map<Player, CFrame | false>;
+	/** 還在傳送（進場或離場）的人數。歸零前不能拆場地。 */
+	moving: number;
+	started: boolean;
+	over: boolean;
+	endsAt: number;
+	wave: number;
+	/** 下一波的時間；undefined 表示這一波還在打。 */
+	nextWaveAt: number | undefined;
+	pending: number;
+	living: Set<Model>;
+	/** 開始戰鬥的伺服器時間，用來算通關秒數。 */
+	startedAt: number;
+	/** 每位成員本場的死亡次數。 */
+	deaths: Map<Player, number>;
+	/** 每位成員的死亡監聽（角色重生、Humanoid.Died）。 */
+	deathWatch: Map<Player, RBXScriptConnection[]>;
+}
+
+interface Lobby {
+	members: Player[];
+	startsAt: number;
+}
+
+const runs = new Map<number, Run>();
+const runOf = new Map<Player, Run>();
+const enemyRun = new Map<Model, Run>();
+let lobby: Lobby | undefined;
+/** 離場時倒地的人：復活後才送回原位。 */
+const homeAfterSpawn = new Map<Player, CFrame>();
+const lastRequest = new Map<Player, number>();
+const paid = new Set<string>();
+/** 以 UserId 記錄，重新加入同一台伺服器也不會重算。 */
+const rewardsToday = new Map<number, { day: number; count: number }>();
+
+function send(player: Player, msg: DungeonStateMsg): void {
+	if (player.Parent === Players) remotes.DungeonState.FireClient(player, msg);
+}
+function tell(player: Player, message: string): void {
+	send(player, { kind: "notice", message });
+}
+function flat(v: Vector3): Vector3 {
+	return new Vector3(v.X, 0, v.Z);
+}
+function liveRoot(player: Player): BasePart | undefined {
+	const character = player.Character;
+	const hum = character?.FindFirstChildOfClass("Humanoid");
+	const root = character?.FindFirstChild("HumanoidRootPart");
+	if (hum === undefined || hum.Health <= 0 || root === undefined || !root.IsA("BasePart")) return undefined;
+	return root;
+}
+
+// ---------- 建造 ----------
+
+function block(parent: Instance, name: string, size: Vector3, cf: CFrame, color: Color3, material: Enum.Material, solid = true): Part {
+	const part = new Instance("Part");
+	part.Name = name;
+	part.Anchored = true;
+	part.CanCollide = solid;
+	part.CanQuery = solid;
+	part.CanTouch = false;
+	part.Size = size;
+	part.CFrame = cf;
+	part.Color = color;
+	part.Material = material;
+	part.TopSurface = Enum.SurfaceType.Smooth;
+	part.BottomSurface = Enum.SurfaceType.Smooth;
+	part.Parent = parent;
+	return part;
+}
+
+const WOOD = Color3.fromRGB(112, 74, 44);
+const STONE = Color3.fromRGB(128, 116, 100);
+const EARTH = Color3.fromRGB(176, 142, 92);
+const TURBAN = Color3.fromRGB(240, 186, 50);
+
+/** 入口：不擋路的木門框，中間一片黃光。 */
+function buildEntrance(): ProximityPrompt {
+	const model = new Instance("Model");
+	model.Name = "DungeonEntrance";
+	const cf = CFrame.lookAt(ENTRANCE, new Vector3(0, ENTRANCE.Y, 0));
+	for (const side of [-1, 1]) {
+		block(model, "Post", new Vector3(1.4, 12, 1.4), cf.mul(new CFrame(side * 5, 6, 0)), WOOD, Enum.Material.Wood, false);
+		block(model, "Foot", new Vector3(2.4, 1.4, 2.4), cf.mul(new CFrame(side * 5, 0.9, 0)), STONE, Enum.Material.Slate, false);
+		block(model, "Banner", new Vector3(1.8, 6, 0.2), cf.mul(new CFrame(side * 7, 8, 0)), TURBAN, Enum.Material.Fabric, false);
+	}
+	block(model, "Lintel", new Vector3(16, 1.4, 1.8), cf.mul(new CFrame(0, 12, 0)), WOOD, Enum.Material.Wood, false);
+	const glow = block(model, "Glow", new Vector3(8.6, 10.6, 0.3), cf.mul(new CFrame(0, 6, 0)), TURBAN, Enum.Material.Neon, false);
+	glow.Transparency = 0.55;
+	glow.CastShadow = false;
+	const light = new Instance("PointLight");
+	light.Color = TURBAN;
+	light.Range = 14;
+	light.Shadows = false;
+	light.Parent = glow;
+
+	const tag = new Instance("BillboardGui");
+	tag.AddTag("PlaceLabel");
+	tag.Name = "EntranceLabel";
+	tag.Size = UDim2.fromOffset(170, 36);
+	tag.StudsOffsetWorldSpace = new Vector3(0, 9, 0);
+	tag.MaxDistance = 155;
+	tag.Adornee = glow;
+	tag.Parent = glow;
+	const label = new Instance("TextLabel");
+	label.Size = UDim2.fromScale(1, 1);
+	label.BackgroundTransparency = 1;
+	label.Text = DUNGEON_NAME;
+	label.TextScaled = true;
+	label.Font = Enum.Font.GothamBold;
+	label.TextColor3 = Color3.fromRGB(255, 226, 150);
+	label.TextStrokeTransparency = 0.3;
+	label.Parent = tag;
+
+	// 提示掛在人站得到的高度，不掛在門框正中間。
+	const spot = new Instance("Attachment");
+	spot.Position = new Vector3(0, -3, 0);
+	spot.Parent = glow;
+	const prompt = new Instance("ProximityPrompt");
+	prompt.Name = "DungeonPrompt";
+	prompt.ActionText = "挑戰";
+	prompt.ObjectText = DUNGEON_NAME;
+	prompt.KeyboardKeyCode = Enum.KeyCode.E;
+	prompt.RequiresLineOfSight = false;
+	prompt.MaxActivationDistance = 10;
+	prompt.Parent = spot;
+	model.Parent = Workspace;
+	return prompt;
+}
+
+/** 地板＋四面牆，四個角再斜切一面牆，避免有人躲在黃巾賊追不到的角落。 */
+function buildArena(index: number): Model {
+	const model = new Instance("Model");
+	model.Name = `DungeonArena${index + 1}`;
+	model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent;
+	const at = new CFrame(arenaCentre(index));
+	const full = ARENA_RADIUS * 2;
+	block(model, "Floor", new Vector3(full + 4, FLOOR_THICKNESS, full + 4), at.mul(new CFrame(0, -FLOOR_THICKNESS / 2, 0)), EARTH, Enum.Material.Sandstone);
+	const corner = 2 * ARENA_RADIUS * math.tan(math.pi / 8) + 2;
+	for (let i = 0; i < 8; i++) {
+		const straight = i % 2 === 0;
+		const face = at.mul(CFrame.Angles(0, (i * math.pi) / 4, 0));
+		const wide = straight ? full + 4 : corner;
+		const out = ARENA_RADIUS + 1;
+		block(model, straight ? "Wall" : "Corner", new Vector3(wide, ARENA_WALL_HEIGHT, 2), face.mul(new CFrame(0, ARENA_WALL_HEIGHT / 2, -out)), WOOD, Enum.Material.WoodPlanks);
+		block(model, "Rail", new Vector3(corner, 1.6, 0.6), face.mul(new CFrame(0, 1, -out + 1.2)), STONE, Enum.Material.Slate, false);
+		block(model, "Banner", new Vector3(5, 11, 0.2), face.mul(new CFrame(0, 13, -out + 1.2)), TURBAN, Enum.Material.Fabric, false);
+	}
+	model.Parent = Workspace;
+	return model;
+}
+
+// ---------- 移動 ----------
+
+function stream(player: Player, at: Vector3): void {
+	const [ok, err] = pcall(() => player.RequestStreamAroundAsync(at, STREAM_TIMEOUT));
+	if (!ok) warn(`[dungeon] stream request failed: ${err}`);
+}
+function stopMotion(root: BasePart): void {
+	const hum = root.Parent?.FindFirstChildOfClass("Humanoid");
+	if (hum !== undefined) hum.Sit = false;
+	root.AssemblyLinearVelocity = Vector3.zero;
+	root.AssemblyAngularVelocity = Vector3.zero;
+}
+/**
+ * 先固定角色，等目的地串流載入後再移動（高度加 liftY），停一下讓手機端碰撞穩定，最後一定解除固定。
+ * 只解除自己固定的角色，不會把別人固定住的角色放開。角色不在、死亡或中途換了角色時回傳 false。
+ */
+function safeTeleport(player: Player, cf: CFrame, liftY = 0, settle = SETTLE_SECONDS): boolean {
+	const character = player.Character;
+	const root = liveRoot(player);
+	if (character === undefined || root === undefined) return false;
+	const held = !root.Anchored;
+	if (held) root.Anchored = true;
+	let placed = false;
+	const [ok, err] = pcall(() => {
+		stopMotion(root);
+		stream(player, cf.Position);
+		if (player.Parent !== Players || player.Character !== character || root.Parent === undefined) return;
+		stopMotion(root);
+		character.PivotTo(cf.add(new Vector3(0, liftY, 0)));
+		stopMotion(root);
+		placed = true;
+		task.wait(settle);
+	});
+	if (!ok) warn(`[dungeon] safe teleport failed: ${err}`);
+	if (held && root.Parent !== undefined) {
+		stopMotion(root);
+		root.Anchored = false;
+	}
+	return placed && player.Parent === Players && player.Character === character;
+}
+function place(player: Player, cf: CFrame): boolean {
+	const root = liveRoot(player);
+	const character = player.Character;
+	if (root === undefined || character === undefined) return false;
+	const hum = character.FindFirstChildOfClass("Humanoid");
+	if (hum !== undefined) hum.Sit = false;
+	root.AssemblyLinearVelocity = Vector3.zero;
+	root.AssemblyAngularVelocity = Vector3.zero;
+	character.PivotTo(cf);
+	return true;
+}
+function arrival(run: Run, slot: number): CFrame {
+	const x = (slot - (run.size - 1) / 2) * ARRIVE_SPACING;
+	const at = run.centre.add(new Vector3(x, LIFT, ARRIVE_OFFSET));
+	return CFrame.lookAt(at, new Vector3(at.X, at.Y, run.centre.Z));
+}
+/** 這位成員在 members 裡的順序，當作進場位置；找不到時用 0。 */
+function slotOf(run: Run, player: Player): number {
+	let slot = 0;
+	for (const [member] of run.members) {
+		if (member === player) return slot;
+		slot++;
+	}
+	return 0;
+}
+
+function refusal(player: Player, anywhere = false): string | undefined {
+	const p = getProfile(player);
+	const root = liveRoot(player);
+	return canEnter({
+		alive: root !== undefined,
+		distance: anywhere ? 0 : root !== undefined ? flat(root.Position.sub(ENTRANCE)).Magnitude : math.huge,
+		tutorialDone: p !== undefined && dailyUnlocked(p) && p.generals.size() > 0,
+		inTutorial: player.GetAttribute("InTutorial") === true,
+		holding: isHolding(player.UserId),
+		capturing: player.GetAttribute("Capturing") === true,
+		inDungeon: runOf.has(player),
+	});
+}
+
+// ---------- 一場試煉 ----------
+
+function runState(run: Run): DungeonStateMsg {
+	return {
+		kind: "run", wave: run.wave, waves: TOTAL_WAVES, boss: run.wave === TOTAL_WAVES,
+		remaining: run.living.size() + run.pending, endsAt: run.endsAt,
+	};
+}
+function sendRun(run: Run): void {
+	for (const [player] of run.members) send(player, runState(run));
+}
+
+// ---------- 死亡次數（評級用） ----------
+
+function unwatchDeaths(run: Run, player: Player): void {
+	const conns = run.deathWatch.get(player);
+	if (conns === undefined) return;
+	run.deathWatch.delete(player);
+	for (const conn of conns) conn.Disconnect();
+}
+function watchCharacterDeath(run: Run, player: Player, character: Model): void {
+	const conns = run.deathWatch.get(player);
+	if (conns === undefined) return;
+	task.spawn(() => {
+		const hum = character.WaitForChild("Humanoid", 10);
+		if (hum === undefined || !hum.IsA("Humanoid")) return;
+		if (run.deathWatch.get(player) !== conns || run.over) return;
+		conns.push(hum.Died.Connect(() => {
+			if (run.over || runOf.get(player) !== run || !run.members.has(player)) return;
+			run.deaths.set(player, (run.deaths.get(player) ?? 0) + 1);
+		}));
+	});
+}
+/** 進場後開始記錄這位成員的死亡；重生的新角色也接著聽。 */
+function watchDeaths(run: Run, player: Player): void {
+	unwatchDeaths(run, player);
+	run.deathWatch.set(player, []);
+	if (!run.deaths.has(player)) run.deaths.set(player, 0);
+	run.deathWatch.get(player)!.push(player.CharacterAdded.Connect((character) => watchCharacterDeath(run, player, character)));
+	if (player.Character !== undefined) watchCharacterDeath(run, player, player.Character);
+}
+
+/** 離開這一場並回到原位。離線的人只清資料。 */
+function depart(run: Run, player: Player): void {
+	const back = run.members.get(player);
+	if (back === undefined) return;
+	unwatchDeaths(run, player);
+	run.members.delete(player);
+	runOf.delete(player);
+	if (player.Parent !== Players) return;
+	player.SetAttribute(IN_DUNGEON, undefined);
+	send(player, { kind: "idle" });
+	// 還沒傳進來的人本來就在原位。
+	if (back === false) return;
+	run.moving++;
+	task.spawn(() => {
+		const moved = safeTeleport(player, back, RETURN_LIFT);
+		if (player.Parent === Players && !moved) homeAfterSpawn.set(player, back);
+		run.moving--;
+	});
+}
+
+function withdrawAll(run: Run): void {
+	for (const model of run.living) {
+		enemyRun.delete(model);
+		withdrawGuard(model);
+	}
+	run.living.clear();
+}
+
+/** 送走所有人，等大家都離開地板才拆場地、空出位置。 */
+function closeRun(run: Run): void {
+	const players: Player[] = [];
+	for (const [player] of run.members) players.push(player);
+	for (const player of players) depart(run, player);
+	withdrawAll(run);
+	while (run.moving > 0) task.wait(0.1);
+	run.model.Destroy();
+	runs.delete(run.arena);
+}
+
+function usedToday(userId: number): number {
+	const seen = rewardsToday.get(userId);
+	return seen !== undefined && seen.day === math.floor(os.time() / DAY) ? seen.count : 0;
+}
+
+/** 先記「已發」再加獎勵，所以重複呼叫也不會多發。回傳是否真的發了。 */
+function reward(run: Run, player: Player, gold: number, shards: number): boolean {
+	const used = usedToday(player.UserId);
+	if (player.Parent !== Players || getProfile(player) === undefined || !canReward(run.id, player.UserId, used, paid)) return false;
+	paid.add(rewardKey(run.id, player.UserId));
+	rewardsToday.set(player.UserId, { day: math.floor(os.time() / DAY), count: used + 1 });
+	updateProfile(player, (p) => {
+		p.coins += gold;
+		p.shards.common += shards;
+	});
+	pushRoster(player);
+	return true;
+}
+
+function finishRun(run: Run, won: boolean): void {
+	if (run.over) return;
+	run.over = true;
+	withdrawAll(run);
+	const clearSeconds = run.startedAt > 0 ? math.max(0, math.floor(Workspace.GetServerTimeNow() - run.startedAt)) : 0;
+	for (const [player] of run.members) {
+		unwatchDeaths(run, player);
+		const deaths = run.deaths.get(player) ?? 0;
+		const grade = computeDungeonGrade(deaths);
+		const tier = getDungeonRewardForGrade(grade);
+		const got = won && reward(run, player, tier.gold, tier.shards);
+		send(player, {
+			kind: "result", won, gold: got ? tier.gold : 0, shards: got ? tier.shards : 0, limited: won && !got,
+			grade, deaths, clearSeconds,
+		});
+	}
+	print(`[dungeon] ${run.id} ${won ? "won" : "ended"} at wave ${run.wave}, ${run.members.size()} left`);
+	task.delay(run.members.size() > 0 ? RESULT_SECONDS : 0, () => closeRun(run));
+}
+
+function track(run: Run, model: Model): void {
+	if (run.over) {
+		withdrawGuard(model);
+		return;
+	}
+	run.living.add(model);
+	enemyRun.set(model, run);
+}
+
+function spawnBoss(run: Run, plan: WavePlan): Model {
+	const boss = spawnWildGeneral(run.centre.add(new Vector3(0, LIFT, 0)), run.centre, BOSS_CHAR, { hpMult: plan.hpMult, title: "關主" });
+	// 關主不能收服：撤掉貢獻紀錄（客戶端就不會提示「快能捕捉了」）、野外台詞和「野生」字樣。
+	finishFight(boss);
+	boss.SetAttribute("BattleId", undefined);
+	boss.RemoveTag(BANTER_TAG);
+	const chip = boss.FindFirstChild("Chip", true);
+	if (chip?.IsA("TextLabel")) chip.Text = "試煉";
+	return boss;
+}
+
+function launch(run: Run, plan: WavePlan): void {
+	const count = plan.boss ? 1 : plan.normal + plan.elite;
+	run.pending = count;
+	for (let i = 0; i < count; i++) {
+		task.spawn(() => {
+			const [ok, err] = pcall(() => {
+				if (plan.boss) return track(run, spawnBoss(run, plan));
+				const angle = ((i + run.wave * 0.5) * 2 * math.pi) / count;
+				const at = run.centre.add(new Vector3(math.cos(angle) * SPAWN_RING, LIFT, math.sin(angle) * SPAWN_RING));
+				const kind: EnemyKind = i < plan.normal ? "normal" : "elite";
+				const bandit = spawnBandit(at, run.centre, undefined, kind);
+				const hum = bandit.FindFirstChildOfClass("Humanoid");
+				if (hum !== undefined) {
+					hum.MaxHealth *= plan.hpMult;
+					hum.Health = hum.MaxHealth;
+				}
+				track(run, bandit);
+			});
+			run.pending--;
+			if (!ok) {
+				// 少一隻敵人就不算公平的通關，直接結束。
+				warn(`[dungeon] spawn failed: ${err}`);
+				finishRun(run, false);
+			}
+		});
+	}
+	sendRun(run);
+}
+
+function updateRun(run: Run, now: number): void {
+	if (!run.over && run.members.size() === 0) finishRun(run, false);
+	// 掉出場外或剛在城裡復活的人，拉回場內。
+	let slot = 0;
+	for (const [player, back] of run.members) {
+		const root = back !== false ? liveRoot(player) : undefined;
+		if (root !== undefined) {
+			const off = root.Position.sub(run.centre);
+			if (off.Y < -6 || off.Y > ARENA_WALL_HEIGHT + 20 || flat(off).Magnitude > ARENA_RADIUS + 12) place(player, arrival(run, slot));
+		}
+		slot++;
+	}
+	if (run.over || !run.started) return;
+	for (const model of run.living) {
+		// 掉出場外被引擎刪掉的敵人不會觸發 EnemyDefeated。
+		const root = model.FindFirstChild("HumanoidRootPart");
+		if (model.Parent !== undefined && root?.IsA("BasePart") && root.Position.Y > run.centre.Y - 20) continue;
+		run.living.delete(model);
+		enemyRun.delete(model);
+		withdrawGuard(model);
+		sendRun(run);
+	}
+	if (run.pending === 0 && run.living.size() === 0) {
+		if (run.wave >= TOTAL_WAVES) return finishRun(run, true);
+		if (run.nextWaveAt === undefined) run.nextWaveAt = now + WAVE_PAUSE;
+	}
+	if (now >= run.endsAt) return finishRun(run, false);
+	if (run.nextWaveAt !== undefined && now >= run.nextWaveAt) {
+		run.nextWaveAt = undefined;
+		run.wave++;
+		launch(run, waveFor(run.wave, run.size)!);
+	}
+}
+
+function freeArena(): number | undefined {
+	for (let i = 0; i < ARENA_COUNT; i++) if (!runs.has(i)) return i;
+	return undefined;
+}
+
+/** 傳一個人進場。載入場地會等待，所以等完要重新檢查。 */
+function enter(run: Run, player: Player, slot: number, anywhere: boolean): void {
+	// 進場期間固定角色，手機端場地還沒載入時也不會穿過地板。結束後一定解除。
+	const heldRoot = liveRoot(player);
+	const held = heldRoot !== undefined && !heldRoot.Anchored;
+	if (held && heldRoot !== undefined) {
+		heldRoot.Anchored = true;
+		stopMotion(heldRoot);
+	}
+	const [ok, err] = pcall(() => {
+		stream(player, run.centre);
+		if (run.members.get(player) !== false) return;
+		runOf.delete(player);
+		const reason = player.Parent === Players ? refusal(player, anywhere) : "";
+		const character = player.Character;
+		if (reason !== undefined || character === undefined) {
+			run.members.delete(player);
+			if (reason !== undefined) tell(player, reason);
+			return;
+		}
+		runOf.set(player, run);
+		run.members.set(player, character.GetPivot());
+		player.SetAttribute(IN_DUNGEON, true);
+		place(player, arrival(run, slot));
+		watchDeaths(run, player);
+		task.wait(ENTER_SETTLE_SECONDS);
+	});
+	if (!ok) warn(`[dungeon] enter failed: ${err}`);
+	if (held && heldRoot !== undefined && heldRoot.Parent !== undefined) {
+		stopMotion(heldRoot);
+		heldRoot.Anchored = false;
+	}
+}
+
+/** 呼叫前要先確認每個人都能進場。沒有空場地時回傳 false。 */
+function startRun(players: Player[], anywhere = false): boolean {
+	const arena = freeArena();
+	if (arena === undefined) return false;
+	const run: Run = {
+		id: HttpService.GenerateGUID(false), arena, centre: arenaCentre(arena), model: buildArena(arena), size: players.size(),
+		members: new Map(), moving: players.size(), started: false, over: false, endsAt: 0, wave: 0, nextWaveAt: undefined,
+		pending: 0, living: new Set(), startedAt: 0, deaths: new Map(), deathWatch: new Map(),
+	};
+	runs.set(arena, run);
+	for (const player of players) {
+		run.members.set(player, false);
+		runOf.set(player, run);
+	}
+	let entering = players.size();
+	players.forEach((player, slot) => task.spawn(() => {
+		enter(run, player, slot, anywhere);
+		run.moving--;
+		entering--;
+		if (entering > 0 || run.over) return;
+		run.size = math.max(1, run.members.size());
+		const now = Workspace.GetServerTimeNow();
+		run.startedAt = now;
+		run.endsAt = now + TIME_LIMIT;
+		run.nextWaveAt = now + WAVE_PAUSE;
+		run.started = true;
+		sendRun(run);
+	}));
+	return true;
+}
+
+// ---------- 組隊 ----------
+
+function lobbyView(): LobbyView | undefined {
+	return lobby && { members: lobby.members.map((p) => p.UserId), startsAt: lobby.startsAt };
+}
+function sendLobby(): void {
+	const view = lobbyView();
+	for (const player of Players.GetPlayers()) send(player, { kind: "lobby", lobby: view });
+}
+function leaveLobby(player: Player): boolean {
+	if (lobby === undefined || !lobby.members.includes(player)) return false;
+	lobby.members = lobby.members.filter((p) => p !== player);
+	if (lobby.members.size() === 0) lobby = undefined;
+	sendLobby();
+	return true;
+}
+function launchLobby(): void {
+	const group = lobby;
+	if (group === undefined) return;
+	lobby = undefined;
+	sendLobby();
+	if (!startRun(group.members)) for (const player of group.members) tell(player, "試煉場都滿了，請稍後再試");
+}
+function joinLobby(player: Player, create: boolean): void {
+	if (lobby === undefined) {
+		if (!create) return tell(player, "隊伍已經出發了");
+		if (freeArena() === undefined) return tell(player, "試煉場都滿了，請稍後再試");
+		lobby = { members: [], startsAt: Workspace.GetServerTimeNow() + LOBBY_SECONDS };
+	}
+	if (lobby.members.includes(player)) return;
+	lobby.members.push(player);
+	if (lobby.members.size() >= MAX_PLAYERS) launchLobby();
+	else sendLobby();
+}
+function updateLobby(now: number): void {
+	if (lobby === undefined) return;
+	// 等待中走遠、倒地、開始搬運的人先退出，不要拖累隊友。
+	for (const player of [...lobby.members]) {
+		const reason = refusal(player);
+		if (reason === undefined) continue;
+		leaveLobby(player);
+		tell(player, `已離開隊伍：${reason}`);
+	}
+	if (lobby !== undefined && now >= lobby.startsAt) launchLobby();
+}
+
+// ---------- 請求 ----------
+
+remotes.DungeonRequest.OnServerEvent.Connect((player, op) => {
+	const now = os.clock();
+	if (now - (lastRequest.get(player) ?? -1) < REQUEST_GAP) return;
+	lastRequest.set(player, now);
+	if (op === "leave") {
+		if (leaveLobby(player)) return;
+		const run = runOf.get(player);
+		if (run !== undefined) depart(run, player);
+		return;
+	}
+	if (op !== "open" && op !== "solo" && op !== "join") return;
+	const reason = refusal(player);
+	if (reason !== undefined) return tell(player, reason);
+	if (op !== "solo") return joinLobby(player, op === "open");
+	leaveLobby(player);
+	if (!startRun([player])) tell(player, "試煉場都滿了，請稍後再試");
+});
+
+buildEntrance().Triggered.Connect((player) => {
+	const reason = refusal(player);
+	if (reason !== undefined) return tell(player, reason);
+	send(player, { kind: "menu", lobby: lobbyView(), rewardsLeft: math.max(0, REWARDS_PER_DAY - usedToday(player.UserId)) });
+});
+
+EnemyDefeated.Event.Connect((model: Model) => {
+	const run = enemyRun.get(model);
+	if (run === undefined) return;
+	enemyRun.delete(model);
+	run.living.delete(model);
+	if (!run.over) sendRun(run);
+});
+
+// ---------- 玩家 ----------
+
+/** 復活後送回場內；如果試煉在倒地時就結束了，送回原位。 */
+function onCharacter(player: Player, character: Model): void {
+	task.spawn(() => {
+		if (!runOf.has(player) && !homeAfterSpawn.has(player)) return;
+		const root = character.WaitForChild("HumanoidRootPart", 10);
+		while (root !== undefined && character.Parent !== undefined && !character.IsDescendantOf(Workspace)) task.wait();
+		// 等引擎把角色放到重生點之後再移動，否則會被蓋掉。
+		task.wait(0.1);
+		if (player.Character !== character) return;
+		const run = runOf.get(player);
+		if (run !== undefined) {
+			safeTeleport(player, arrival(run, slotOf(run, player)), 0, ENTER_SETTLE_SECONDS);
+			return;
+		}
+		const back = homeAfterSpawn.get(player);
+		homeAfterSpawn.delete(player);
+		if (back === undefined || player.Character !== character) return;
+		safeTeleport(player, back, RETURN_LIFT);
+	});
+}
+function watch(player: Player): void {
+	player.CharacterAdded.Connect((character) => onCharacter(player, character));
+}
+Players.PlayerAdded.Connect(watch);
+for (const player of Players.GetPlayers()) watch(player);
+Players.PlayerRemoving.Connect((player) => {
+	leaveLobby(player);
+	const run = runOf.get(player);
+	if (run !== undefined) {
+		unwatchDeaths(run, player);
+		run.members.delete(player);
+		runOf.delete(player);
+	}
+	homeAfterSpawn.delete(player);
+	lastRequest.delete(player);
+});
+if (math.abs(Players.RespawnTime - RESPAWN_SECONDS) > 0.01) warn(`[dungeon] Players.RespawnTime is ${Players.RespawnTime}, expected ${RESPAWN_SECONDS}`);
+
+// ---------- 除錯（只在 Studio） ----------
+
+if (RunService.IsStudio()) {
+	Workspace.GetAttributeChangedSignal("DebugDungeonStart").Connect(() => {
+		if (Workspace.GetAttribute("DebugDungeonStart") !== "solo") return;
+		Workspace.SetAttribute("DebugDungeonStart", undefined);
+		const player = Players.GetPlayers()[0];
+		if (player === undefined) return;
+		// 只免除「站在入口旁」，其他條件照樣檢查。
+		const reason = refusal(player, true);
+		if (reason !== undefined) print(`[dungeon] debug start refused: ${reason}`);
+		else startRun([player], true);
+	});
+	// 等同時間到。
+	Workspace.GetAttributeChangedSignal("DebugDungeonEnd").Connect(() => {
+		if (Workspace.GetAttribute("DebugDungeonEnd") !== true) return;
+		Workspace.SetAttribute("DebugDungeonEnd", undefined);
+		for (const [, run] of runs) if (run.started) run.endsAt = 0;
+	});
+}
+
+while (true) {
+	task.wait(TICK);
+	const now = Workspace.GetServerTimeNow();
+	updateLobby(now);
+	const active: Run[] = [];
+	for (const [, run] of runs) active.push(run);
+	for (const run of active) updateRun(run, now);
+}
