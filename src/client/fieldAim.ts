@@ -270,8 +270,8 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 	face(root, dir);
 	turn = run.PreSimulation.Connect((dt) => {
 		const age = os.clock() - now;
-		if (!enemies.has(target.model) || target.health.Health <= 0 || !target.part.Parent ||
-			player.Character !== root.Parent || !canTurn(lord, root) || player.GetAttribute("Capturing")) {
+		// Same validity as the held lock (holds): target gone, dead, or the lord can no longer turn.
+		if (focus !== target || !holds(lord, root, enemies)) {
 			clearAim();
 			return;
 		}

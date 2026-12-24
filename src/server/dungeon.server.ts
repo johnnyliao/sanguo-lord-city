@@ -65,7 +65,12 @@ interface Run {
 	deaths: Map<Player, number>;
 	/** 每位成員的死亡監聽（角色重生、Humanoid.Died）。 */
 	deathWatch: Map<Player, RBXScriptConnection[]>;
+	/** 每位成員目前角色的 Humanoid.Died；重生時換掉舊的，不會越積越多。 */
+	diedConn: Map<Player, RBXScriptConnection>;
 }
+
+/** 結束原因：打完了、時間到、生怪失敗、所有人都離開了。 */
+type EndReason = "cleared" | "timeout" | "spawnFailed" | "empty";
 
 interface Lobby {
 	members: Player[];
@@ -216,16 +221,21 @@ function stopMotion(root: BasePart): void {
  * 先固定角色，等目的地串流載入後再移動（高度加 liftY），停一下讓手機端碰撞穩定，最後一定解除固定。
  * 只解除自己固定的角色，不會把別人固定住的角色放開。角色不在、死亡或中途換了角色時回傳 false。
  */
-function safeTeleport(player: Player, cf: CFrame, liftY = 0, settle = SETTLE_SECONDS): boolean {
+function safeTeleport(player: Player, cf: CFrame, liftY = 0, settle = SETTLE_SECONDS, beforeMove?: () => boolean): boolean {
 	const character = player.Character;
 	const root = liveRoot(player);
-	if (character === undefined || root === undefined) return false;
+	if (character === undefined || root === undefined) {
+		// 不能移動也要讓呼叫端做完串流後的檢查（例如把進不了場的人移出名單）。
+		beforeMove?.();
+		return false;
+	}
 	const held = !root.Anchored;
 	if (held) root.Anchored = true;
 	let placed = false;
 	const [ok, err] = pcall(() => {
 		stopMotion(root);
 		stream(player, cf.Position);
+		if (beforeMove !== undefined && !beforeMove()) return;
 		if (player.Parent !== Players || player.Character !== character || root.Parent === undefined) return;
 		stopMotion(root);
 		character.PivotTo(cf.add(new Vector3(0, liftY, 0)));
@@ -299,6 +309,8 @@ function unwatchDeaths(run: Run, player: Player): void {
 	if (conns === undefined) return;
 	run.deathWatch.delete(player);
 	for (const conn of conns) conn.Disconnect();
+	run.diedConn.get(player)?.Disconnect();
+	run.diedConn.delete(player);
 }
 function watchCharacterDeath(run: Run, player: Player, character: Model): void {
 	const conns = run.deathWatch.get(player);
@@ -307,7 +319,11 @@ function watchCharacterDeath(run: Run, player: Player, character: Model): void {
 		const hum = character.WaitForChild("Humanoid", 10);
 		if (hum === undefined || !hum.IsA("Humanoid")) return;
 		if (run.deathWatch.get(player) !== conns || run.over) return;
-		conns.push(hum.Died.Connect(() => {
+		// 等待期間又重生了：這個舊角色不用再聽。
+		if (player.Character !== character) return;
+		// 舊角色的 Died 不會再觸發，直接換掉。
+		run.diedConn.get(player)?.Disconnect();
+		run.diedConn.set(player, hum.Died.Connect(() => {
 			if (run.over || runOf.get(player) !== run || !run.members.has(player)) return;
 			run.deaths.set(player, (run.deaths.get(player) ?? 0) + 1);
 		}));
@@ -356,14 +372,24 @@ function closeRun(run: Run): void {
 	for (const [player] of run.members) players.push(player);
 	for (const player of players) depart(run, player);
 	withdrawAll(run);
+	// 這一場的「已發獎」紀錄用不到了，清掉免得 paid 一直長大。
+	const prefix = run.id + ":";
+	for (const key of [...paid]) if (key.sub(1, prefix.size()) === prefix) paid.delete(key);
 	while (run.moving > 0) task.wait(0.1);
 	run.model.Destroy();
 	runs.delete(run.arena);
 }
 
+/** 今天的日序；順便清掉前幾天的領獎次數。 */
+function today(): number {
+	const day = math.floor(os.time() / DAY);
+	for (const [userId, seen] of rewardsToday) if (seen.day !== day) rewardsToday.delete(userId);
+	return day;
+}
 function usedToday(userId: number): number {
+	const day = today();
 	const seen = rewardsToday.get(userId);
-	return seen !== undefined && seen.day === math.floor(os.time() / DAY) ? seen.count : 0;
+	return seen !== undefined && seen.day === day ? seen.count : 0;
 }
 
 /** 先記「已發」再加獎勵，所以重複呼叫也不會多發。回傳是否真的發了。 */
@@ -371,7 +397,7 @@ function reward(run: Run, player: Player, gold: number, shards: number): boolean
 	const used = usedToday(player.UserId);
 	if (player.Parent !== Players || getProfile(player) === undefined || !canReward(run.id, player.UserId, used, paid)) return false;
 	paid.add(rewardKey(run.id, player.UserId));
-	rewardsToday.set(player.UserId, { day: math.floor(os.time() / DAY), count: used + 1 });
+	rewardsToday.set(player.UserId, { day: today(), count: used + 1 });
 	updateProfile(player, (p) => {
 		p.coins += gold;
 		p.shards.common += shards;
@@ -380,7 +406,7 @@ function reward(run: Run, player: Player, gold: number, shards: number): boolean
 	return true;
 }
 
-function finishRun(run: Run, won: boolean): void {
+function finishRun(run: Run, won: boolean, reason: EndReason = won ? "cleared" : "timeout"): void {
 	if (run.over) return;
 	run.over = true;
 	withdrawAll(run);
@@ -392,7 +418,7 @@ function finishRun(run: Run, won: boolean): void {
 		const tier = getDungeonRewardForGrade(grade);
 		const got = won && reward(run, player, tier.gold, tier.shards);
 		send(player, {
-			kind: "result", won, gold: got ? tier.gold : 0, shards: got ? tier.shards : 0, limited: won && !got,
+			kind: "result", won, reason: won ? "cleared" : reason, gold: got ? tier.gold : 0, shards: got ? tier.shards : 0, limited: won && !got,
 			grade, deaths, clearSeconds,
 		});
 	}
@@ -405,6 +431,8 @@ function track(run: Run, model: Model): void {
 		withdrawGuard(model);
 		return;
 	}
+	// 副本敵人照野外規則不給金幣和經驗：獎勵只看通關評級與每日上限。
+	model.SetAttribute("DungeonRun", run.id);
 	run.living.add(model);
 	enemyRun.set(model, run);
 }
@@ -442,7 +470,7 @@ function launch(run: Run, plan: WavePlan): void {
 			if (!ok) {
 				// 少一隻敵人就不算公平的通關，直接結束。
 				warn(`[dungeon] spawn failed: ${err}`);
-				finishRun(run, false);
+				finishRun(run, false, "spawnFailed");
 			}
 		});
 	}
@@ -450,7 +478,7 @@ function launch(run: Run, plan: WavePlan): void {
 }
 
 function updateRun(run: Run, now: number): void {
-	if (!run.over && run.members.size() === 0) finishRun(run, false);
+	if (!run.over && run.members.size() === 0) finishRun(run, false, "empty");
 	// 掉出場外或剛在城裡復活的人，拉回場內。
 	let slot = 0;
 	for (const [player, back] of run.members) {
@@ -475,7 +503,7 @@ function updateRun(run: Run, now: number): void {
 		if (run.wave >= TOTAL_WAVES) return finishRun(run, true);
 		if (run.nextWaveAt === undefined) run.nextWaveAt = now + WAVE_PAUSE;
 	}
-	if (now >= run.endsAt) return finishRun(run, false);
+	if (now >= run.endsAt) return finishRun(run, false, "timeout");
 	if (run.nextWaveAt !== undefined && now >= run.nextWaveAt) {
 		run.nextWaveAt = undefined;
 		run.wave++;
@@ -488,38 +516,26 @@ function freeArena(): number | undefined {
 	return undefined;
 }
 
-/** 傳一個人進場。載入場地會等待，所以等完要重新檢查。 */
+/** 傳一個人進場。固定、串流、移動都交給 safeTeleport；串流後、移動前重新檢查能不能進場。 */
 function enter(run: Run, player: Player, slot: number, anywhere: boolean): void {
-	// 進場期間固定角色，手機端場地還沒載入時也不會穿過地板。結束後一定解除。
-	const heldRoot = liveRoot(player);
-	const held = heldRoot !== undefined && !heldRoot.Anchored;
-	if (held && heldRoot !== undefined) {
-		heldRoot.Anchored = true;
-		stopMotion(heldRoot);
-	}
-	const [ok, err] = pcall(() => {
-		stream(player, run.centre);
-		if (run.members.get(player) !== false) return;
+	let joined = false;
+	safeTeleport(player, arrival(run, slot), 0, ENTER_SETTLE_SECONDS, () => {
+		if (run.members.get(player) !== false) return false;
 		runOf.delete(player);
 		const reason = player.Parent === Players ? refusal(player, anywhere) : "";
 		const character = player.Character;
 		if (reason !== undefined || character === undefined) {
 			run.members.delete(player);
 			if (reason !== undefined) tell(player, reason);
-			return;
+			return false;
 		}
 		runOf.set(player, run);
 		run.members.set(player, character.GetPivot());
 		player.SetAttribute(IN_DUNGEON, true);
-		place(player, arrival(run, slot));
-		watchDeaths(run, player);
-		task.wait(ENTER_SETTLE_SECONDS);
+		joined = true;
+		return true;
 	});
-	if (!ok) warn(`[dungeon] enter failed: ${err}`);
-	if (held && heldRoot !== undefined && heldRoot.Parent !== undefined) {
-		stopMotion(heldRoot);
-		heldRoot.Anchored = false;
-	}
+	if (joined && runOf.get(player) === run && run.members.has(player)) watchDeaths(run, player);
 }
 
 /** 呼叫前要先確認每個人都能進場。沒有空場地時回傳 false。 */
@@ -529,7 +545,7 @@ function startRun(players: Player[], anywhere = false): boolean {
 	const run: Run = {
 		id: HttpService.GenerateGUID(false), arena, centre: arenaCentre(arena), model: buildArena(arena), size: players.size(),
 		members: new Map(), moving: players.size(), started: false, over: false, endsAt: 0, wave: 0, nextWaveAt: undefined,
-		pending: 0, living: new Set(), startedAt: 0, deaths: new Map(), deathWatch: new Map(),
+		pending: 0, living: new Set(), startedAt: 0, deaths: new Map(), deathWatch: new Map(), diedConn: new Map(),
 	};
 	runs.set(arena, run);
 	for (const player of players) {

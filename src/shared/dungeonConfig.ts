@@ -45,6 +45,7 @@ export const REWARD_GOLD = 80;
 export const REWARD_SHARDS = 3;
 export type DungeonGrade = "S" | "A" | "B" | "C";
 /** 依本場死亡次數評級：S 0 次、A 1～2 次、B 3～5 次、C 6 次以上。 */
+export const GRADE_MAX_DEATHS = { S: 0, A: 2, B: 5 } as const;
 export const GRADE_REWARDS: Record<DungeonGrade, { gold: number; shards: number }> = {
 	S: { gold: 100, shards: 4 },
 	A: { gold: REWARD_GOLD, shards: REWARD_SHARDS },
