@@ -6,6 +6,7 @@ import { getDungeonRemotes, type DungeonOp, type DungeonScoreRow, type DungeonSt
 import { EDGE, lordSize, TOP } from "./hudLayout";
 import { getDungeonRewardForGrade, type DungeonGrade } from "shared/dungeonRules";
 import { commas, GREEN, outlined, RED, slimBar, toy, TOY, WHITE, YELLOW } from "./hudArt";
+import { addLobbyButtons, showRecruit } from "./dungeonRecruitUi";
 import { notify } from "./notice";
 import { play as cue } from "./sfx";
 
@@ -18,6 +19,8 @@ const remotes = getDungeonRemotes();
 
 const WIDTH = 420;
 const HEIGHT = 292;
+/** 面板底部多加一排「召集路人」「邀請好友」的高度（含間距）。 */
+const EXTRA_ROW = 54;
 const BAR_WIDTH = 230;
 const LEAVE_WIDTH = 116;
 /** 頂列裡波數條和離開鈕的高度上限；頂列比較矮時跟著縮小。 */
@@ -82,7 +85,7 @@ panel.Name = "Panel";
 panel.Active = true;
 panel.AnchorPoint = new Vector2(0.5, 0.5);
 panel.Position = UDim2.fromScale(0.5, 0.5);
-panel.Size = UDim2.fromOffset(WIDTH, HEIGHT);
+panel.Size = UDim2.fromOffset(WIDTH, HEIGHT + EXTRA_ROW);
 toy(panel, TOY.violet, new UDim(0, 20), 4);
 panel.Parent = menu;
 const scale = new Instance("UIScale", panel);
@@ -108,6 +111,8 @@ const team = toyButton(panel, "Team", "組隊挑戰", TOY.green, UDim2.fromOffse
 // 隊長專用：不等倒數直接出發。
 const start = toyButton(panel, "Start", "立即出發", TOY.green, UDim2.fromOffset(184, 66), UDim2.fromOffset(WIDTH - 202, 204), 22);
 start.button.Visible = false;
+// 最下面一排：在隊伍裡顯示「召集路人」＋「邀請好友」，否則只有置中的「邀請好友」。
+const lobbyButtons = addLobbyButtons(panel, HEIGHT + EXTRA_ROW, HEIGHT - 14, WIDTH);
 
 /** 隊員名字；不在這台伺服器上（剛離線）就不列。 */
 function memberName(userId: number): string | undefined {
@@ -150,10 +155,12 @@ function drawMenu(): void {
 		info.Text = rewardsLeft > 0 ? string.format("今天還能領獎 %d 次", rewardsLeft) : "今天的獎勵領完了，還是可以挑戰";
 		info.TextColor3 = WHITE;
 	}
+	lobbyButtons.refresh(lobby, menu.Enabled, run !== undefined || result !== undefined);
 }
 function showMenu(open: boolean): void {
 	menu.Enabled = open;
 	if (open) drawMenu();
+	else lobbyButtons.refresh(lobby, false, run !== undefined || result !== undefined);
 }
 function nearEntrance(): boolean {
 	const at = player.Character?.GetPivot().Position;
@@ -260,7 +267,7 @@ const resultReward = outlined(banner, "", 20, UDim2.fromOffset(320, 32), UDim2.f
 function layout(): void {
 	const size = hud.AbsoluteSize;
 	if (size.X < 1) return;
-	scale.Scale = math.min(1.15, (size.X - 20) / WIDTH, (size.Y - 16) / HEIGHT);
+	scale.Scale = math.min(1.15, (size.X - 20) / WIDTH, (size.Y - 16) / (HEIGHT + EXTRA_ROW));
 	dialogScale.Scale = math.min(1, (size.X - 20) / 380, (size.Y - 16) / 200);
 	bannerScale.Scale = math.min(1.1, (size.X - 20) / banner.Size.X.Offset, (size.Y - 16) / banner.Size.Y.Offset);
 }
@@ -848,6 +855,9 @@ function receive(msg: DungeonStateMsg): void {
 	} else if (msg.kind === "lobby") {
 		lobby = msg.lobby;
 		if (menu.Enabled) drawMenu();
+		else lobbyButtons.refresh(lobby, false, run !== undefined || result !== undefined);
+	} else if (msg.kind === "recruit") {
+		showRecruit(msg, lobby, menu.Enabled, run !== undefined || result !== undefined);
 	} else if (msg.kind === "run") {
 		if (run === undefined) confirmOpenedAt = undefined;
 		run = msg;
@@ -876,4 +886,5 @@ while (true) {
 		else showMenu(false);
 	}
 	if (run !== undefined || result !== undefined) syncHud();
+	lobbyButtons.refresh(lobby, menu.Enabled, run !== undefined || result !== undefined);
 }

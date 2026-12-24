@@ -2,7 +2,7 @@ import { placeControls } from "./mobileControls";
 import { play as cue } from "./sfx";
 import { rechargeTime } from "shared/companionRules";
 import { levelBurst } from "./levelBurst";
-import { assistAttack, assistBeam, clearAim } from "./fieldAim";
+import { assistAttack, assistBeam, clearAim, clearSoftAim } from "./fieldAim";
 import { impact, predictImpact } from "./fieldImpact";
 import { nextSpearStroke, syncCombo, syncSpearCombo } from "./comboStrokes";
 import { SPEAR_STROKES } from "shared/spearCombo";
@@ -230,7 +230,7 @@ function doUltimate(): void {
 	const now = os.clock();
 	const aim = aimDir();
 	if (aim === undefined || now < ultReady) return;
-	if (weapon !== "fan") clearAim();
+	if (weapon !== "fan") clearSoftAim();
 	ultTotal = rechargeTime(player, ULTIMATES[weapon].cooldown);
 	ultReady = now + ultTotal;
 	// A held attack key must not break the storm.
