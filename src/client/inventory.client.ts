@@ -10,6 +10,7 @@ import {
 	ARMS, ARMORY_RANGE, ITEMS, ITEM_IDS, QUICK_SLOTS, cleanQuick, itemCount, itemId, type Arm, type ArmorySave, type ItemId,
 } from "shared/armory";
 import { getProfileRemotes, type Profile } from "shared/profileTypes";
+import { IN_DUNGEON } from "shared/dungeonNet";
 
 const player = game.GetService("Players").LocalPlayer;
 const input = game.GetService("UserInputService");
@@ -382,6 +383,7 @@ action.Activated.Connect(() => {
 	if (shop) {
 		if (id) remote.FireServer("buy", id);
 	} else if (id) {
+		if (scrollBlockedHere(id)) return;
 		remote.FireServer("use", id);
 		if (id !== "potion") show(false);
 	} else if (selected !== "" && selected !== inventory.equipped) remote.FireServer("equip", selected);
@@ -437,8 +439,15 @@ packRow.Activated.Connect(() => {
 	show(false);
 	player.SetAttribute("StarterPackOpen", true);
 });
+/** 副本中不能用回城卷軸（伺服器也會擋）；在本機先提示，不必等伺服器回覆。 */
+function scrollBlockedHere(id: string | undefined): boolean {
+	if (id !== "scroll" || player.GetAttribute(IN_DUNGEON) !== true) return false;
+	notify("reply", "副本中不能傳送");
+	return true;
+}
 function useSlot(i: number) {
 	const id = slots[i].id;
+	if (scrollBlockedHere(id)) return;
 	if (itemId(id)) remote.FireServer("use", id);
 }
 slots.forEach((slot, i) => slot.button.Activated.Connect(() => useSlot(i)));

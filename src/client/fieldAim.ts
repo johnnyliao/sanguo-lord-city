@@ -3,11 +3,15 @@ import { SPEAR_STROKES } from "shared/spearCombo";
 import { BEAM_LENGTH, BEAM_LOCK, BEAM_START } from "shared/chargedBeam";
 import { clearSight, ownerAllows } from "shared/fieldSight";
 import type { LordWeapon } from "shared/net";
+import { IN_DUNGEON } from "shared/dungeonNet";
 
 const world = game.GetService("Workspace");
 const player = game.GetService("Players").LocalPlayer;
 const run = game.GetService("RunService");
 const input = game.GetService("UserInputService");
+const tags = game.GetService("CollectionService");
+/** enemies.ts ENEMY_TAG: removed the moment an enemy dies or is withdrawn, before its body falls and fades. */
+const ENEMY_TAG = "FieldEnemy";
 
 // ---------- Lock-on tuning ----------
 /** Flat distance at which a sword or spear swing can lock on: farther than either one hits (7 and 11.5 studs). The fan keeps its shot's reach. */
@@ -46,6 +50,14 @@ let marked: BasePart | undefined;
 let relockAt = 0;
 /** The lord whose own turning is off while an attack or the lock holds his facing: he walks one way and faces the enemy. */
 let steered: Humanoid | undefined;
+
+/**
+ * Whether the lock (not the dodge roll) currently holds this lord's facing. The roll turns AutoRotate off and back on
+ * afterwards; when it ends it asks this, so it never turns AutoRotate back off after a lock was released mid-roll.
+ */
+export function aimSteers(lord: Humanoid): boolean {
+	return steered === lord;
+}
 
 function steer(lord: Humanoid | undefined) {
 	if (steered === lord) return;
@@ -160,7 +172,7 @@ function pick(weapon: LordWeapon, lord: Humanoid, root: BasePart, range: number,
 		if (dist < 0.1 || dist > range || math.abs(delta.Y) > MELEE_HEIGHT) continue;
 		if (!ownerAllows(model, player.UserId)) continue;
 		const health = model.FindFirstChildOfClass("Humanoid");
-		if (!health || health.Health <= 0) continue;
+		if (!health || !targetLive(model, part, health)) continue;
 		const forward = move.Dot(flat.Unit);
 		const ahead = math.max(forward, look.Dot(flat.Unit));
 		const screen = view?.Dot(flat.Unit) ?? ahead;
@@ -207,13 +219,44 @@ const SWING_TURN_RATE = 24;
 const TRACK_RATE = 14;
 const BEAM_RATE = 7;
 
+/** A living, still-tagged enemy whose body is in the world. Dead enemies lose the tag at once but stay a while to fall and fade. */
+function targetLive(model: Model, part: BasePart, health: Humanoid): boolean {
+	return (
+		model.IsDescendantOf(world) &&
+		part.IsDescendantOf(model) &&
+		health.Parent === model &&
+		health.Health > 0 &&
+		tags.HasTag(model, ENEMY_TAG) &&
+		ownerAllows(model, player.UserId)
+	);
+}
+
+/** Whether the lord himself can still be turned by the lock. */
+function lordFree(lord: Humanoid, root: BasePart): boolean {
+	return player.Character === root.Parent && canTurn(lord, root) && !player.GetAttribute("Capturing");
+}
+
 /** Whether the held target may still be locked. */
 function holds(lord: Humanoid, root: BasePart, enemies: Set<Model>): boolean {
 	const f = focus;
-	if (!f || f.lord !== lord || !enemies.has(f.model) || f.health.Health <= 0 || !f.part.IsDescendantOf(world)) return false;
-	if (player.Character !== root.Parent || !canTurn(lord, root) || player.GetAttribute("Capturing")) return false;
+	if (!f || f.lord !== lord || !enemies.has(f.model) || !targetLive(f.model, f.part, f.health)) return false;
+	if (!lordFree(lord, root)) return false;
 	const delta = f.part.Position.sub(root.Position);
 	return new Vector3(delta.X, 0, delta.Z).Magnitude <= lockRange;
+}
+
+/**
+ * The held target is gone (died, withdrawn, left range): lock the best live enemy still within the lock range instead,
+ * or release. Returns whether a new target is held.
+ */
+function retarget(lord: Humanoid, root: BasePart, enemies: Set<Model>): boolean {
+	const f = focus;
+	if (!f || !lordFree(lord, root) || os.clock() < relockAt) return false;
+	const found = pick(f.weapon, lord, root, lockRange, enemies, undefined);
+	if (!found || !targetLive(found.model, found.part, found.health)) return false;
+	focus = found;
+	showMark(found.part);
+	return true;
 }
 
 /** Locks onto `focus`: AutoRotate off, pointers on, and the body eased toward it on every frame no swing or beam owns. */
@@ -228,7 +271,7 @@ function hold(lord: Humanoid, root: BasePart, enemies: Set<Model>, reach: number
 	lock?.Disconnect();
 	lock = run.PreSimulation.Connect((dt) => {
 		if (turn) return;
-		if (!holds(lord, root, enemies)) {
+		if (!holds(lord, root, enemies) && !retarget(lord, root, enemies)) {
 			clearAim();
 			return;
 		}
@@ -307,12 +350,15 @@ export function assistBeam(root: BasePart, enemies: Set<Model>) {
 			return;
 		}
 		if (age >= BEAM_LOCK) {
-			// A beam that ends on an enemy leaves him locked.
+			// A beam that ends on a live enemy leaves him locked; otherwise the lock moves on or lets go.
 			endTurn();
-			hold(lord, root, enemies, reach);
+			lockRange = reach + LOCK_RANGE_BUFFER;
+			if (focus && holds(lord, root, enemies)) hold(lord, root, enemies, reach);
+			else if (focus && retarget(lord, root, enemies)) hold(lord, root, enemies, reach);
+			else clearAim();
 			return;
 		}
-		if (age >= nextPick || !target || target.health.Health <= 0 || !target.part.Parent) {
+		if (age >= nextPick || !target || !targetLive(target.model, target.part, target.health)) {
 			nextPick = age + 0.12;
 			const found = os.clock() < relockAt ? undefined : pick("fan", lord, root, reach, enemies, target);
 			target = focus = found;
@@ -383,3 +429,5 @@ input.InputChanged.Connect((io, processed) => {
 // A new body never inherits the old lock.
 player.CharacterAdded.Connect(() => clearAim());
 player.CharacterRemoving.Connect(() => clearAim());
+// Nor does entering or leaving the dungeon: the old field's enemies are far away or gone.
+player.GetAttributeChangedSignal(IN_DUNGEON).Connect(() => clearAim());

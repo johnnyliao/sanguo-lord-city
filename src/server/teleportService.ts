@@ -35,6 +35,7 @@ import { getTeleportRemotes, PAD_MENU_SLACK, PAD_STAND_SLACK, type TeleportEntry
 import { CITY_PROPS_GROUP } from "./collisionGroups";
 import { getPlotOf } from "./plotService";
 import { isHolding } from "./profile";
+import { IN_DUNGEON } from "shared/dungeonNet";
 import { banditCampCounts } from "./worldMap";
 import { wildCampStatus } from "./wildGenerals";
 
@@ -281,6 +282,8 @@ function menuFor(player: Player, pad: PadDef): TeleportEntry[] {
 function refusalOf(player: Player, pad: PadDef | undefined, dest: DestDef): string | undefined {
 	const root = rootOf(player);
 	if (root === undefined) return "現在不能傳送";
+	// 試煉場地（x ≈ 3000）和教學場地一樣在地圖外，所以先看副本屬性，副本中不能用傳送陣或回城卷軸離開。
+	if (player.GetAttribute(IN_DUNGEON) === true) return "副本中不能傳送";
 	if (offMap(root)) return "新手教學中不能傳送";
 	if (player.GetAttribute("Capturing")) return "捕捉中不能傳送";
 	if (isHolding(player.UserId)) return "搬運中不能傳送";

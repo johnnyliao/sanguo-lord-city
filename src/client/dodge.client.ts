@@ -6,6 +6,7 @@ import { play as cue } from "./sfx";
 import { styleSkill } from "./battleHud";
 import { TOY } from "./hudArt";
 import { controlSizes } from "./hudLayout";
+import { aimSteers } from "./fieldAim";
 import {
 	DODGE_COOLDOWN,
 	DODGE_SECONDS,
@@ -341,16 +342,18 @@ Workspace.GetAttributeChangedSignal("LookPreviewActive").Connect(refreshVisible)
 // ---------- 閃避 ----------
 
 /** 本機角色水平轉到閃避方向（位置不動），翻滾期間關閉 AutoRotate，結束／死亡／角色移除時還原。 */
+// 鎖定中 AutoRotate 本來就是關的（由 fieldAim 接管面向）。若翻滾前記下「關」，而鎖定在翻滾途中解除（例如鎖定的敵人死了），
+// 結束時還原成「關」會讓角色一直不能自己轉向，之後攻擊也鎖不到敵人、只朝空處揮，直到死亡重生才恢復。
+// 所以結束時只看鎖定現在是否接管面向：接管就保持關，否則打開。
 function faceRoll(character: Model, hum: Humanoid, root: BasePart, dir: Vector3): void {
 	const pos = root.Position;
 	root.CFrame = new CFrame(pos, pos.add(dir));
-	const previous = hum.AutoRotate;
 	hum.AutoRotate = false;
 	let restored = false;
 	const restore = (): void => {
 		if (restored) return;
 		restored = true;
-		if (hum.Parent !== undefined) hum.AutoRotate = previous;
+		if (hum.Parent !== undefined) hum.AutoRotate = !aimSteers(hum);
 	};
 	task.delay(DODGE_SECONDS, restore);
 	hum.Died.Once(restore);
