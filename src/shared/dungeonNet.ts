@@ -1,0 +1,63 @@
+// 黃巾試煉的遠端事件與訊息型別。伺服器決定一切，客戶端只送意圖、收畫面資料。
+const ReplicatedStorage = game.GetService("ReplicatedStorage");
+const RunService = game.GetService("RunService");
+
+export const DUNGEON_FOLDER = "DungeonNet";
+/** 玩家屬性（伺服器設定）：正在試煉中。 */
+export const IN_DUNGEON = "InDungeon";
+
+/** open 開隊伍（已經有隊伍就加入）、solo 單人、join 加入隊伍、leave 離開隊伍或副本。 */
+export type DungeonOp = "open" | "solo" | "join" | "leave";
+
+export interface LobbyView {
+	members: number[];
+	/** 出發時間（Workspace.GetServerTimeNow）。 */
+	startsAt: number;
+}
+
+/** 時間都是伺服器時間，客戶端自己倒數，不必每秒傳訊息。 */
+export type DungeonStateMsg =
+	/** 站在入口按了互動鍵：打開面板。 */
+	| { kind: "menu"; lobby?: LobbyView; rewardsLeft: number }
+	/** 等待中／倒數；沒有 lobby 表示目前沒有隊伍。 */
+	| { kind: "lobby"; lobby?: LobbyView }
+	/** 戰鬥中。wave 0 是剛進場。 */
+	| { kind: "run"; wave: number; waves: number; boss: boolean; remaining: number; endsAt: number }
+	/** 結算。gold 和 shards 是實際發出的數量。 */
+	| { kind: "result"; won: boolean; gold: number; shards: number; limited: boolean }
+	/** 已離開副本。 */
+	| { kind: "idle" }
+	| { kind: "notice"; message: string };
+
+export interface DungeonRemotes {
+	DungeonRequest: RemoteEvent; // client -> server: (op: DungeonOp)
+	DungeonState: RemoteEvent; // server -> client: (msg: DungeonStateMsg)
+}
+
+/** Server creates the folder + remotes; clients wait for them. */
+export function getDungeonRemotes(): DungeonRemotes {
+	if (RunService.IsServer()) {
+		let folder = ReplicatedStorage.FindFirstChild(DUNGEON_FOLDER) as Folder | undefined;
+		if (!folder) {
+			folder = new Instance("Folder");
+			folder.Name = DUNGEON_FOLDER;
+			folder.Parent = ReplicatedStorage;
+		}
+		for (const name of ["DungeonRequest", "DungeonState"]) {
+			if (!folder.FindFirstChild(name)) {
+				const e = new Instance("RemoteEvent");
+				e.Name = name;
+				e.Parent = folder;
+			}
+		}
+		return {
+			DungeonRequest: folder.FindFirstChild("DungeonRequest") as RemoteEvent,
+			DungeonState: folder.FindFirstChild("DungeonState") as RemoteEvent,
+		};
+	}
+	const folder = ReplicatedStorage.WaitForChild(DUNGEON_FOLDER) as Folder;
+	return {
+		DungeonRequest: folder.WaitForChild("DungeonRequest") as RemoteEvent,
+		DungeonState: folder.WaitForChild("DungeonState") as RemoteEvent,
+	};
+}
