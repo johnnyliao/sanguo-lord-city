@@ -368,6 +368,34 @@ function updateSwing(e: Enemy, now: number): void {
 	}
 }
 
+/**
+ * Stands a knocked-down enemy upright at a safe height. Only the root collides, so a fallen enemy lies with its root about a
+ * stud above the floor; turning it upright there would push its legs into the floor. The root is raised to at least the
+ * standing height above the floor found by a downward raycast (or by HipHeight when nothing is below).
+ */
+function standUp(e: Enemy): void {
+	const pos = e.root.Position;
+	const params = new RaycastParams();
+	params.RespectCanCollide = true;
+	params.FilterDescendantsInstances = [e.model];
+	params.FilterType = Enum.RaycastFilterType.Exclude;
+	const hit = Workspace.Raycast(pos.add(new Vector3(0, 4, 0)), new Vector3(0, -10, 0), params);
+	const safeY =
+		hit !== undefined
+			? math.max(pos.Y, hit.Position.Y + e.humanoid.HipHeight + e.root.Size.Y * 0.5 + 0.15)
+			: pos.Y + e.humanoid.HipHeight;
+	const at = new Vector3(pos.X, safeY, pos.Z);
+	// Keep the horizontal facing; a root lying on its side may look straight up or down, then its UpVector gives the facing.
+	const look = e.root.CFrame.LookVector;
+	let flat = new Vector3(look.X, 0, look.Z);
+	if (flat.Magnitude < 0.05) {
+		const up = e.root.CFrame.UpVector;
+		flat = new Vector3(-up.X, 0, -up.Z).mul(look.Y >= 0 ? 1 : -1);
+	}
+	e.root.CFrame = flat.Magnitude > 0.05 ? CFrame.lookAt(at, at.add(flat.Unit)) : new CFrame(at);
+	e.root.AssemblyLinearVelocity = Vector3.zero;
+}
+
 function step(): void {
 	const now = os.clock();
 	for (const [, e] of enemies) {
@@ -397,7 +425,7 @@ function step(): void {
 		if (e.humanoid.PlatformStand || e.root.CFrame.UpVector.Y < 0.65) {
 			e.humanoid.PlatformStand = false;
 			e.root.AssemblyAngularVelocity = Vector3.zero;
-			e.root.CFrame = new CFrame(e.root.Position);
+			standUp(e);
 			e.humanoid.ChangeState(Enum.HumanoidStateType.GettingUp);
 		}
 		// Counter movement overshoot without teleporting through walls or imparting vertical force.

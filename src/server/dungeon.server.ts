@@ -28,7 +28,14 @@ const REQUEST_GAP = 0.3;
 const STREAM_TIMEOUT = 4;
 const DAY = 86400;
 /** 角色樞紐離地高度。 */
-const LIFT = 3.5;
+const LIFT = 4.5;
+/** 地板厚度：加厚後怪被打進地板也不會從底部穿出掉進虛空。 */
+const FLOOR_THICKNESS = 20;
+/** 回主地圖時多抬高的高度，腳不會插進地面。 */
+const RETURN_LIFT = 2;
+/** 傳送後保持固定的時間，讓手機端串流與碰撞穩定。 */
+const SETTLE_SECONDS = 0.35;
+const ENTER_SETTLE_SECONDS = 0.2;
 
 const testFails = selfTestDungeonRules();
 print(`[dungeon] self-test ${testFails.size() === 0 ? "passed" : "FAILED: " + testFails.join(", ")}`);
@@ -178,7 +185,7 @@ function buildArena(index: number): Model {
 	model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent;
 	const at = new CFrame(arenaCentre(index));
 	const full = ARENA_RADIUS * 2;
-	block(model, "Floor", new Vector3(full + 4, 4, full + 4), at.mul(new CFrame(0, -2, 0)), EARTH, Enum.Material.Sandstone);
+	block(model, "Floor", new Vector3(full + 4, FLOOR_THICKNESS, full + 4), at.mul(new CFrame(0, -FLOOR_THICKNESS / 2, 0)), EARTH, Enum.Material.Sandstone);
 	const corner = 2 * ARENA_RADIUS * math.tan(math.pi / 8) + 2;
 	for (let i = 0; i < 8; i++) {
 		const straight = i % 2 === 0;
@@ -199,6 +206,40 @@ function stream(player: Player, at: Vector3): void {
 	const [ok, err] = pcall(() => player.RequestStreamAroundAsync(at, STREAM_TIMEOUT));
 	if (!ok) warn(`[dungeon] stream request failed: ${err}`);
 }
+function stopMotion(root: BasePart): void {
+	const hum = root.Parent?.FindFirstChildOfClass("Humanoid");
+	if (hum !== undefined) hum.Sit = false;
+	root.AssemblyLinearVelocity = Vector3.zero;
+	root.AssemblyAngularVelocity = Vector3.zero;
+}
+/**
+ * 先固定角色，等目的地串流載入後再移動（高度加 liftY），停一下讓手機端碰撞穩定，最後一定解除固定。
+ * 只解除自己固定的角色，不會把別人固定住的角色放開。角色不在、死亡或中途換了角色時回傳 false。
+ */
+function safeTeleport(player: Player, cf: CFrame, liftY = 0, settle = SETTLE_SECONDS): boolean {
+	const character = player.Character;
+	const root = liveRoot(player);
+	if (character === undefined || root === undefined) return false;
+	const held = !root.Anchored;
+	if (held) root.Anchored = true;
+	let placed = false;
+	const [ok, err] = pcall(() => {
+		stopMotion(root);
+		stream(player, cf.Position);
+		if (player.Parent !== Players || player.Character !== character || root.Parent === undefined) return;
+		stopMotion(root);
+		character.PivotTo(cf.add(new Vector3(0, liftY, 0)));
+		stopMotion(root);
+		placed = true;
+		task.wait(settle);
+	});
+	if (!ok) warn(`[dungeon] safe teleport failed: ${err}`);
+	if (held && root.Parent !== undefined) {
+		stopMotion(root);
+		root.Anchored = false;
+	}
+	return placed && player.Parent === Players && player.Character === character;
+}
 function place(player: Player, cf: CFrame): boolean {
 	const root = liveRoot(player);
 	const character = player.Character;
@@ -214,6 +255,15 @@ function arrival(run: Run, slot: number): CFrame {
 	const x = (slot - (run.size - 1) / 2) * ARRIVE_SPACING;
 	const at = run.centre.add(new Vector3(x, LIFT, ARRIVE_OFFSET));
 	return CFrame.lookAt(at, new Vector3(at.X, at.Y, run.centre.Z));
+}
+/** 這位成員在 members 裡的順序，當作進場位置；找不到時用 0。 */
+function slotOf(run: Run, player: Player): number {
+	let slot = 0;
+	for (const [member] of run.members) {
+		if (member === player) return slot;
+		slot++;
+	}
+	return 0;
 }
 
 function refusal(player: Player, anywhere = false): string | undefined {
@@ -286,8 +336,8 @@ function depart(run: Run, player: Player): void {
 	if (back === false) return;
 	run.moving++;
 	task.spawn(() => {
-		stream(player, back.Position);
-		if (player.Parent === Players && !place(player, back)) homeAfterSpawn.set(player, back);
+		const moved = safeTeleport(player, back, RETURN_LIFT);
+		if (player.Parent === Players && !moved) homeAfterSpawn.set(player, back);
 		run.moving--;
 	});
 }
@@ -440,21 +490,36 @@ function freeArena(): number | undefined {
 
 /** 傳一個人進場。載入場地會等待，所以等完要重新檢查。 */
 function enter(run: Run, player: Player, slot: number, anywhere: boolean): void {
-	stream(player, run.centre);
-	if (run.members.get(player) !== false) return;
-	runOf.delete(player);
-	const reason = player.Parent === Players ? refusal(player, anywhere) : "";
-	const character = player.Character;
-	if (reason !== undefined || character === undefined) {
-		run.members.delete(player);
-		if (reason !== undefined) tell(player, reason);
-		return;
+	// 進場期間固定角色，手機端場地還沒載入時也不會穿過地板。結束後一定解除。
+	const heldRoot = liveRoot(player);
+	const held = heldRoot !== undefined && !heldRoot.Anchored;
+	if (held && heldRoot !== undefined) {
+		heldRoot.Anchored = true;
+		stopMotion(heldRoot);
 	}
-	runOf.set(player, run);
-	run.members.set(player, character.GetPivot());
-	player.SetAttribute(IN_DUNGEON, true);
-	place(player, arrival(run, slot));
-	watchDeaths(run, player);
+	const [ok, err] = pcall(() => {
+		stream(player, run.centre);
+		if (run.members.get(player) !== false) return;
+		runOf.delete(player);
+		const reason = player.Parent === Players ? refusal(player, anywhere) : "";
+		const character = player.Character;
+		if (reason !== undefined || character === undefined) {
+			run.members.delete(player);
+			if (reason !== undefined) tell(player, reason);
+			return;
+		}
+		runOf.set(player, run);
+		run.members.set(player, character.GetPivot());
+		player.SetAttribute(IN_DUNGEON, true);
+		place(player, arrival(run, slot));
+		watchDeaths(run, player);
+		task.wait(ENTER_SETTLE_SECONDS);
+	});
+	if (!ok) warn(`[dungeon] enter failed: ${err}`);
+	if (held && heldRoot !== undefined && heldRoot.Parent !== undefined) {
+		stopMotion(heldRoot);
+		heldRoot.Anchored = false;
+	}
 }
 
 /** 呼叫前要先確認每個人都能進場。沒有空場地時回傳 false。 */
@@ -581,14 +646,13 @@ function onCharacter(player: Player, character: Model): void {
 		if (player.Character !== character) return;
 		const run = runOf.get(player);
 		if (run !== undefined) {
-			place(player, arrival(run, 0));
+			safeTeleport(player, arrival(run, slotOf(run, player)), 0, ENTER_SETTLE_SECONDS);
 			return;
 		}
 		const back = homeAfterSpawn.get(player);
 		homeAfterSpawn.delete(player);
-		if (back === undefined) return;
-		stream(player, back.Position);
-		if (player.Character === character) place(player, back);
+		if (back === undefined || player.Character !== character) return;
+		safeTeleport(player, back, RETURN_LIFT);
 	});
 }
 function watch(player: Player): void {

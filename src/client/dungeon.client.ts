@@ -72,7 +72,7 @@ function clock(seconds: number): string {
 
 // ---------- 入口面板 ----------
 
-const menu = screen("DungeonMenu", 28);
+const menu = screen("DungeonMenu", 105);
 const panel = new Instance("Frame");
 panel.Name = "Panel";
 panel.Active = true;
@@ -137,7 +137,7 @@ close.button.Activated.Connect(() => {
 
 // ---------- 進度條與離開 ----------
 
-const hud = screen("DungeonHud", 22);
+const hud = screen("DungeonHud", 105);
 // 波數條和「離開副本」放在 Roblox 頂列那一排（TopbarSafeInsets：左邊 Roblox 按鈕到右邊安全區之間），
 // 靠右排在 GM 左邊。確認視窗和結算仍留在 CoreUISafeInsets 的 DungeonHud，置中在整個畫面。
 const topbar = new Instance("ScreenGui");
