@@ -356,10 +356,11 @@ function strike(e: Enemy, target: BasePart): void {
 		}
 		const before = hum.Health;
 		applyBlow(e.model, player, hum, damage, absorbed);
-		npcHit(player, e.model, hum, before);
-		if (hum.Health > 0 && hum.Health < before && dist > 0.01 && !target.Anchored && target.AssemblyMass < math.huge && !hum.PlatformStand) {
-			target.ApplyImpulse(to.Unit.mul(target.AssemblyMass * 7));
-		}
+		const knock =
+			hum.Health > 0 && hum.Health < before && dist > 0.01 && !target.Anchored && !hum.PlatformStand
+				? to.Unit.mul(14)
+				: undefined;
+		npcHit(player, e.model, hum, before, knock);
 	} else hum.TakeDamage(damage);
 }
 
@@ -466,21 +467,29 @@ function step(dt: number): void {
 			e.standingUp = { from: e.root.CFrame, to: standUpTarget(e), startedAt: now };
 			continue;
 		}
-		// Counter movement overshoot without teleporting through walls or imparting vertical force.
+		// Server-led smooth braking near meleeGap: stop MoveTo cleanly and apply only gentle damped pushback when overlapping.
 		const foe = e.target;
 		if (foe?.Parent) {
 			const delta = e.root.Position.sub(foe.Position);
 			const away = new Vector3(delta.X, 0, delta.Z);
 			const short = meleeGap(e.kind) - away.Magnitude;
-			if (short > -4 && math.abs(delta.Y) <= MELEE_HEIGHT) {
+			if (short > -2.5 && math.abs(delta.Y) <= MELEE_HEIGHT) {
 				const axis = away.Magnitude > 0.01 ? away.Unit : Vector3.xAxis;
 				const v = e.root.AssemblyLinearVelocity;
-				const approach = math.clamp(foe.AssemblyLinearVelocity.Dot(axis), 0, 20);
-				const room = -short - approach * 0.12;
-				// Brake before contact when both sides are closing. Retain sideways and upward velocity.
-				const correction = (short > 0 ? math.min(12, short * 16) : -math.max(0, room) * 10) - v.Dot(axis);
-				if (correction > 0) e.root.AssemblyLinearVelocity = v.add(axis.mul(correction));
-				if (short > 0.1 || (approach > 1 && room <= 0)) e.humanoid.Move(Vector3.zero);
+				const approach = math.clamp(foe.AssemblyLinearVelocity.Dot(axis), 0, 16);
+				const room = -short - approach * 0.08;
+				if (short > 0.05 || (approach > 2 && room <= 0)) {
+					e.humanoid.MoveTo(e.root.Position);
+					e.humanoid.Move(Vector3.zero);
+				}
+				if (short > 0.25) {
+					const desiredOut = math.min(6, (short - 0.25) * 8);
+					const curOut = v.Dot(axis);
+					if (desiredOut > curOut) {
+						const damp = math.min(1, dt * 10);
+						e.root.AssemblyLinearVelocity = v.add(axis.mul((desiredOut - curOut) * damp));
+					}
+				}
 			}
 		}
 		if (e.swing !== undefined) {

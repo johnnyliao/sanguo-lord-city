@@ -114,7 +114,7 @@ function tie(captive: Walker, guard: Walker, player: Player): void {
 function follow(captive: Walker, guard: Walker): void {
 	const gap = guard.root.Position.sub(captive.root.Position);
 	const flat = new Vector3(gap.X, 0, gap.Z);
-	if (gap.Magnitude > 20) {
+	if (gap.Magnitude > 55) {
 		captive.model.PivotTo(guard.root.CFrame.mul(new CFrame(0, 0, FOLLOW_GAP)));
 		return;
 	}
@@ -131,7 +131,7 @@ function follow(captive: Walker, guard: Walker): void {
 		captive.hum.MoveTo(captive.root.Position);
 		return;
 	}
-	captive.hum.WalkSpeed = math.min(speed, 18);
+	captive.hum.WalkSpeed = math.min(speed, 30);
 	captive.hum.MoveTo(guard.root.Position);
 }
 
@@ -179,7 +179,7 @@ export function beginRaid(player: Player, npc: NpcCity, general: OwnedGeneral, s
 		while (raids.get(player) === raid && os.clock() - entry < 5) {
 			if (cities.get(npc.id) !== npc || (!alreadyLocked && plot?.GetAttribute("GateKind") === "locked")) break;
 			if (!fight(false)) guard.hum.MoveTo(start);
-			task.wait(0.1);
+			task.wait(0.05);
 		}
 		if (raids.get(player) !== raid) return;
 		if (cities.get(npc.id) !== npc || (!alreadyLocked && plot?.GetAttribute("GateKind") === "locked")) {
@@ -223,7 +223,7 @@ export function beginRaid(player: Player, npc: NpcCity, general: OwnedGeneral, s
 					remotes.StealAlert.FireClient(player, "bad", "打倒太守，或靠近按復仇，救回武將！", "npc");
 				}
 			}
-			task.wait(0.1);
+			task.wait(0.05);
 		}
 	});
 }

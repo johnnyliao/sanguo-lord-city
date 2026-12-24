@@ -195,6 +195,43 @@ function chestOf(root: BasePart): Vector3 {
 	return torso?.IsA("BasePart") ? torso.Position : root.Position.add(new Vector3(0, 0.5, 0));
 }
 
+const PREDICT_WINDOW = 0.35;
+const predictedHits = new Map<Model, number>();
+
+/** Immediate client-side predicted feedback (flash, flinch, sparks, SFX) before server Hit arrives. Server remains 100% authoritative for HP/damage/kills. */
+export function predictImpact(target: Model, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number): void {
+	if (!target.Parent) return;
+	const now = os.clock();
+	if (!predictedHits.has(target)) {
+		target.Destroying.Once(() => predictedHits.delete(target));
+	}
+	predictedHits.set(target, now);
+	const tint = palette[weapon];
+	const heavy = isFinisher(weapon, count);
+	if (now - last > 0.1 || (heavy && amplitude < 0.029)) {
+		last = now;
+		direction = count % 2 === 1 ? 1 : -1;
+		amplitude = heavy ? 0.024 : weapon === "spear" ? 0.015 : 0.01;
+		armImpact(id, point);
+		blowSound(weapon, id, count);
+	}
+	flinch(target, heavy, direction, me.Character, 0.9);
+	flashes.get(target)?.Destroy();
+	const flash = new Instance("Highlight");
+	flash.DepthMode = Enum.HighlightDepthMode.Occluded;
+	flash.FillColor = Color3.fromRGB(255, 255, 255);
+	flash.FillTransparency = heavy ? 0.08 : 0.18;
+	flash.OutlineColor = tint;
+	flash.Parent = target;
+	flashes.set(target, flash);
+	flash.Destroying.Once(() => {
+		if (flashes.get(target) === flash) flashes.delete(target);
+	});
+	tween.Create(flash, new TweenInfo(0.15), { FillTransparency: 1, OutlineTransparency: 1 }).Play();
+	debris.AddItem(flash, 0.17);
+	sparks(point, tint, heavy);
+}
+
 /** `count`: 0 ultimate, 1..4 combo (spear: stroke 1..5), -10..-29 tick -count-10 of the sword ultimate, -30..-49 tick -count-30 of the fan beam, <= -50 tick -count-50 of the spear array (each gives its own full hit). */
 export function impact(target: Model | undefined, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number, kill: boolean, source?: Model) {
 	const root = count <= -10 && source === undefined ? target?.FindFirstChild("HumanoidRootPart") : undefined;
@@ -207,6 +244,9 @@ let stormAt = 0;
 
 function contact(target: Model | undefined, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number, kill: boolean, source: Model | undefined) {
 	const now = os.clock();
+	const predAt = target !== undefined && source === undefined && count > 0 ? predictedHits.get(target) : undefined;
+	const wasPredicted = predAt !== undefined && now - predAt <= PREDICT_WINDOW;
+	if (wasPredicted && target !== undefined) predictedHits.delete(target);
 	const attacker = source ?? me.Character;
 	const lance = count <= -50 ? -count - 50 : undefined;
 	const beam = count <= -30 && lance === undefined ? -count - 30 : undefined;
@@ -250,7 +290,7 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 			amplitude = finisher ? 0.05 : kill ? 0.029 : 0.01;
 		}
 		armImpact(id, point);
-	} else if (now - last > 0.1 || (heavy && amplitude < 0.029)) {
+	} else if (!wasPredicted && (now - last > 0.1 || (heavy && amplitude < 0.029))) {
 		last = now;
 		direction = count%2 === 1 ? 1 : -1;
 		amplitude = heavy ? 0.029 : weapon === "spear" ? 0.018 : 0.012;
@@ -263,25 +303,27 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 	}
 	if (target && target.Parent) {
 		freeze(target, resumeAt);
-		flinch(target,heavy,direction,attacker,wave !== undefined && !finisher ? 0.75 + wave * 0.04 : lance !== undefined && !finisher ? 0.8 : 1);
-		// One highlight per model at a time, or a fading one hides the flash of the following hit.
-		flashes.get(target)?.Destroy();
-		const flash = new Instance("Highlight");
-		flash.DepthMode = Enum.HighlightDepthMode.Occluded;
-		flash.FillColor = beam !== undefined || lance !== undefined ? Color3.fromRGB(255,240,195) : Color3.fromRGB(255,255,255);
-		flash.FillTransparency = finisher ? (wave === undefined ? 0 : 0.3) : wave !== undefined ? 0.82 : beam !== undefined || lance !== undefined ? 0.15 : 0.14;
-		flash.OutlineColor = tint;
-		flash.Parent = target;
-		flashes.set(target, flash);
-		flash.Destroying.Once(() => {
-			if (flashes.get(target) === flash) flashes.delete(target);
-		});
-		tween.Create(flash,new TweenInfo(wave !== undefined ? 0.1 : 0.16),{ FillTransparency: 1, OutlineTransparency: 1 }).Play();
-		debris.AddItem(flash,0.18);
+		if (!wasPredicted || kill) {
+			flinch(target,heavy,direction,attacker,wave !== undefined && !finisher ? 0.75 + wave * 0.04 : lance !== undefined && !finisher ? 0.8 : 1);
+			// One highlight per model at a time, or a fading one hides the flash of the following hit.
+			flashes.get(target)?.Destroy();
+			const flash = new Instance("Highlight");
+			flash.DepthMode = Enum.HighlightDepthMode.Occluded;
+			flash.FillColor = beam !== undefined || lance !== undefined ? Color3.fromRGB(255,240,195) : Color3.fromRGB(255,255,255);
+			flash.FillTransparency = finisher ? (wave === undefined ? 0 : 0.3) : wave !== undefined ? 0.82 : beam !== undefined || lance !== undefined ? 0.15 : 0.14;
+			flash.OutlineColor = tint;
+			flash.Parent = target;
+			flashes.set(target, flash);
+			flash.Destroying.Once(() => {
+				if (flashes.get(target) === flash) flashes.delete(target);
+			});
+			tween.Create(flash,new TweenInfo(wave !== undefined ? 0.1 : 0.16),{ FillTransparency: 1, OutlineTransparency: 1 }).Play();
+			debris.AddItem(flash,0.18);
+		}
 	}
 	// The beam draws its own bursts and rings.
 	if (beam !== undefined) return;
-	if (wave === undefined) sparks(point, tint, heavy);
+	if (wave === undefined) { if (!wasPredicted || kill) sparks(point, tint, heavy); }
 	else streaks(point, finisher);
 	// Ultimate hits (count 0) already sit inside the ultimate's own large bursts.
 	if (count > 0) burstFx(weapon, point, heavy ? 8.5 : 4.5, heavy ? 0.4 : 0.3);

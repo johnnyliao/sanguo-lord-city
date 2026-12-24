@@ -192,7 +192,8 @@ function step(player: Player, now: number, dt: number) {
 	const victim = enemy?.RootPart;
 	let goal = origin.CFrame.PointToWorldSpace(new Vector3(3, 0, 2));
 	const pos = b.root.Position;
-	if (pos.sub(origin.Position).Magnitude > 28) {
+	const distToLord = pos.sub(origin.Position).Magnitude;
+	if (distToLord > 55) {
 		b.model.PivotTo(origin.CFrame.mul(new CFrame(3, 1, 2)));
 		b.root.AssemblyLinearVelocity = Vector3.zero;
 		b.target = undefined;
@@ -223,7 +224,8 @@ function step(player: Player, now: number, dt: number) {
 	} else b.target = undefined;
 	const gap = goal.sub(pos).mul(new Vector3(1, 0, 1)).Magnitude;
 	if (gap > (b.target ? 0.8 : 1.4)) {
-		const speed = math.max(18, lord.WalkSpeed + math.min(14, gap));
+		const catchup = gap > 16 ? math.min(28, gap * 1.4) : math.min(14, gap);
+		const speed = math.max(18, lord.WalkSpeed + catchup);
 		b.hum.WalkSpeed = b.target ? math.min(speed, math.max(7, gap * 4)) : speed;
 		b.hum.MoveTo(goal);
 		if (!b.anim.run?.IsPlaying) b.anim.run?.Play();
@@ -244,7 +246,7 @@ let last = os.clock();
 game.GetService("RunService").Heartbeat.Connect(() => {
 	const now = os.clock();
 	const dt = now - last;
-	if (dt < 0.1) return;
+	if (dt < 0.05) return;
 	last = now;
 	for (const player of Players.GetPlayers()) step(player, now, dt);
 });
