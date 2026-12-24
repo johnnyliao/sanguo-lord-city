@@ -3,6 +3,7 @@ import { play as cue } from "./sfx";
 import { rechargeTime } from "shared/companionRules";
 import { levelBurst } from "./levelBurst";
 import { assistAttack, assistBeam, clearAim, clearSoftAim } from "./fieldAim";
+import { holdUltimateFacing, mountUltimateAim } from "./ultimateAim";
 import { impact, predictImpact } from "./fieldImpact";
 import { nextSpearStroke, syncCombo, syncSpearCombo } from "./comboStrokes";
 import { SPEAR_STROKES } from "shared/spearCombo";
@@ -225,19 +226,24 @@ remotes.Ultimate.OnClientEvent.Connect((level?: number) => {
 	if (level !== undefined) levelBurst(player, level);
 });
 
-function doUltimate(): void {
+/** aimed：按住瞄準後放開時的預覽方向；undefined＝短按，沿用原本面向。 */
+function doUltimate(aimed?: Vector3): void {
 	if (player.GetAttribute("Capturing") || player.GetAttribute("FieldStunned")) return;
 	const now = os.clock();
-	const aim = aimDir();
+	const aim = aimed ?? aimDir();
 	if (aim === undefined || now < ultReady) return;
-	if (weapon !== "fan") clearSoftAim();
+	if (weapon !== "fan" || aimed !== undefined) clearSoftAim();
 	ultTotal = rechargeTime(player, ULTIMATES[weapon].cooldown);
 	ultReady = now + ultTotal;
 	// A held attack key must not break the storm.
 	if (weapon === "sword") attackReady = now + STORM_TIME;
 	if (weapon === "fan") attackReady = now + BEAM_LOCK;
 	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
-	if (weapon === "fan") assistBeam(root, enemies);
+	if (aimed !== undefined) {
+		// 照預覽方向：扇的光束跟著身體面向，所以讓身體面向預覽方向並維持到光束結束；劍、槍只轉一下面向。
+		if (weapon === "fan") holdUltimateFacing(root, aimed, BEAM_LOCK);
+		else if (weapon === "spear") root.CFrame = CFrame.lookAt(root.Position, root.Position.add(aimed));
+	} else if (weapon === "fan") assistBeam(root, enemies);
 	fieldFx.play(player.UserId, "ultimate", weapon, root.Position, aim);
 	remotes.Ultimate.FireServer(aim);
 }
@@ -427,7 +433,18 @@ attackAction.Pressed.Connect(() => {
 attackAction.Released.Connect(() => {
 	attackHeld = false;
 });
-ultAction.Pressed.Connect(doUltimate);
+// 短按＝原本的直接施放；按住＝地上顯示範圍預覽並瞄準，放開才施放（見 ultimateAim.ts）。
+mountUltimateAim({
+	gui,
+	button: ultButton,
+	action: ultAction,
+	weapon: () => weapon,
+	ready: () => {
+		const hum = player.Character?.FindFirstChildOfClass("Humanoid");
+		return hum !== undefined && hum.Health > 0 && os.clock() >= ultReady;
+	},
+	cast: (aimed) => doUltimate(aimed),
+});
 
 // The fitting room owns the mouse while it is open.
 const syncContext = (): void => {

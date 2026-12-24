@@ -318,6 +318,13 @@ export function hardLockOn(): boolean {
 	return hard;
 }
 
+/** 必殺按住瞄準用：硬鎖中且目標仍有效時，回傳從 root 指向該敵人的水平單位向量。 */
+export function hardLockDirection(root: BasePart): Vector3 | undefined {
+	const f = focus;
+	if (!hard || !f || !f.part.IsDescendantOf(world) || f.health.Health <= 0) return undefined;
+	return flatDir(f.part.Position.sub(root.Position));
+}
+
 export function onHardLockChanged(fn: () => void): void {
 	hardChanged.Event.Connect(fn);
 }
