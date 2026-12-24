@@ -5,7 +5,7 @@
 import { play as cue } from "./sfx";
 import { styleSkill } from "./battleHud";
 import { TOY } from "./hudArt";
-import { controlSizes } from "./mobileControls";
+import { controlSizes } from "./hudLayout";
 import {
 	DODGE_COOLDOWN,
 	DODGE_SECONDS,
@@ -315,15 +315,13 @@ cdText.ZIndex = 6;
 cdText.Text = "";
 cdText.Parent = button;
 
-// 位置：在「必殺」左邊、和它同一排。跳躍鍵在攻擊鍵左邊（攻擊那一排），搖桿在左下，快捷列避開整個右下控制區，所以不會重疊。
+// 位置：傳說對決式弧線的 10:30 方向（攻擊鍵左上斜角），在跳躍（9 點鐘）與必殺（12 點鐘）中間，三顆一樣大。幾何統一由 hudLayout.controlSizes 計算。
 function layout(): void {
 	const size = gui.AbsoluteSize;
 	if (size.X < 1 || size.Y < 1) return;
-	const { attack: d, side, margin, gap } = controlSizes(size);
-	const x = margin + d / 2;
-	const dodgeSize = math.floor(side * 0.9);
-	button.Size = UDim2.fromOffset(dodgeSize, dodgeSize);
-	button.Position = new UDim2(1, -(x + side / 2 + gap + dodgeSize / 2), 1, -(margin + d + gap + side / 2));
+	const arc = controlSizes(size);
+	button.Size = UDim2.fromOffset(arc.side, arc.side);
+	button.Position = new UDim2(1, -arc.dodgeAt.X, 1, -arc.dodgeAt.Y);
 }
 gui.GetPropertyChangedSignal("AbsoluteSize").Connect(layout);
 layout();

@@ -1,25 +1,22 @@
 // All measurements use the safe ScreenGui rectangle. TouchGui may have different insets.
-export function controlSizes(size: Vector2) {
-	const attack = math.clamp(math.floor(math.min(size.Y * 0.29, size.X * 0.156)), 64, 106);
-	const side = math.floor(attack * 0.72);
-	const margin = 14;
-	const gap = 12;
-	return { attack, side, margin, gap, width: margin + attack + gap + side };
-}
+// The button geometry itself lives in hudLayout.controlSizes (MOBA quarter-circle arc).
+import { controlSizes } from "./hudLayout";
+
+export { controlSizes };
 
 export function placeControls(gui: ScreenGui, attack: TextButton, ultimate: TextButton, jump?: GuiObject) {
-	const { attack: d, side, margin, gap, width } = controlSizes(gui.AbsoluteSize);
-	const x = margin + d / 2;
-	attack.Size = UDim2.fromOffset(d, d);
-	ultimate.Size = UDim2.fromOffset(side, side);
-	attack.Position = new UDim2(1, -x, 1, -x);
-	ultimate.Position = new UDim2(1, -x, 1, -margin - d - gap - side / 2);
+	const arc = controlSizes(gui.AbsoluteSize);
+	attack.Size = UDim2.fromOffset(arc.attack, arc.attack);
+	attack.Position = new UDim2(1, -arc.attackAt.X, 1, -arc.attackAt.Y);
+	ultimate.Size = UDim2.fromOffset(arc.side, arc.side);
+	ultimate.Position = new UDim2(1, -arc.ultAt.X, 1, -arc.ultAt.Y);
 	const parent = jump?.Parent;
 	if (!jump || !parent?.IsA("GuiObject")) return;
+	// 跳躍鍵在 TouchGui 裡：把弧線上的中心點從 FieldCombatHud 座標換到跳躍鍵父物件的座標。
 	const corner = gui.AbsolutePosition.add(gui.AbsoluteSize).sub(parent.AbsolutePosition);
-	jump.AnchorPoint = Vector2.zero;
-	jump.Size = UDim2.fromOffset(side, side);
-	jump.Position = UDim2.fromOffset(corner.X - width, corner.Y - x - side / 2);
+	jump.AnchorPoint = new Vector2(0.5, 0.5);
+	jump.Size = UDim2.fromOffset(arc.side, arc.side);
+	jump.Position = UDim2.fromOffset(corner.X - arc.jumpAt.X, corner.Y - arc.jumpAt.Y);
 }
 
 /** Room for five slots, 66 apart. */
