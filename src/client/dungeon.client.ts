@@ -2,10 +2,10 @@
 // 離開確認視窗（倒數 3 秒才能確認）、通關結算（S／A／B／C 評級）。副本中暫時隱藏主城導引和左側主城按鈕。
 // 伺服器（dungeon.server.ts）決定能不能進場和發不發獎。
 import { DUNGEON_NAME, ENTRANCE, ENTRANCE_RANGE, MAX_PLAYERS, REWARDS_PER_DAY, TIME_LIMIT } from "shared/dungeonConfig";
-import { getDungeonRemotes, type DungeonOp, type DungeonStateMsg, type LobbyView } from "shared/dungeonNet";
+import { getDungeonRemotes, type DungeonOp, type DungeonScoreRow, type DungeonStateMsg, type LobbyView } from "shared/dungeonNet";
 import { EDGE, lordSize, TOP } from "./hudLayout";
 import { getDungeonRewardForGrade, type DungeonGrade } from "shared/dungeonRules";
-import { GREEN, outlined, RED, slimBar, toy, TOY, WHITE, YELLOW } from "./hudArt";
+import { commas, GREEN, outlined, RED, slimBar, toy, TOY, WHITE, YELLOW } from "./hudArt";
 import { notify } from "./notice";
 import { play as cue } from "./sfx";
 
@@ -13,6 +13,7 @@ const Players = game.GetService("Players");
 const player = Players.LocalPlayer;
 const TweenService = game.GetService("TweenService");
 const Workspace = game.GetService("Workspace");
+const RunService = game.GetService("RunService");
 const remotes = getDungeonRemotes();
 
 const WIDTH = 420;
@@ -261,7 +262,7 @@ function layout(): void {
 	if (size.X < 1) return;
 	scale.Scale = math.min(1.15, (size.X - 20) / WIDTH, (size.Y - 16) / HEIGHT);
 	dialogScale.Scale = math.min(1, (size.X - 20) / 380, (size.Y - 16) / 200);
-	bannerScale.Scale = math.min(1.1, (size.X - 20) / 360, (size.Y - 16) / 210);
+	bannerScale.Scale = math.min(1.1, (size.X - 20) / banner.Size.X.Offset, (size.Y - 16) / banner.Size.Y.Offset);
 }
 
 /** 頂列：〔波數條〕〔離開副本〕並排，靠右停在 GM 左邊，垂直置中在頂列那一排。 */
@@ -335,6 +336,7 @@ function drawResult(): void {
 	const r = result;
 	banner.Visible = r !== undefined;
 	if (r === undefined) return;
+	drawScoreboard(r.scoreboard);
 	if (!r.won) {
 		resultTitle.Text = "挑戰失敗";
 		gradeWord.Text = "";
@@ -383,6 +385,7 @@ function syncHud(): void {
 	drawConfirm();
 	if (run !== undefined) layoutTopbar();
 	syncParty();
+	syncPointers();
 }
 
 leave.button.Activated.Connect(() => {
@@ -587,6 +590,248 @@ function syncParty(): void {
 Players.PlayerRemoving.Connect((leaving) => {
 	for (const row of partyRows) if (row.userId === leaving.UserId) drawRow(row);
 });
+
+// ---------- 結算排行（組隊副本） ----------
+// 結算卡下方加一張小表：主公／傷害／擊殺／倒地，依傷害排序；兩人以上時傷害最高的標金色 MVP。
+
+const SCORE = { width: 400, top: 200, head: 22, row: 24, pad: 12, baseWidth: 360, baseHeight: 210 };
+const MVP_GOLD = Color3.fromRGB(255, 205, 64);
+
+interface ScoreRowUi {
+	box: Frame;
+	rank: TextLabel;
+	name: TextLabel;
+	damage: TextLabel;
+	kills: TextLabel;
+	deaths: TextLabel;
+	mvp: TextLabel;
+}
+
+const score = (() => {
+	const box = new Instance("Frame");
+	box.Name = "Scoreboard";
+	box.BackgroundColor3 = Color3.fromRGB(19, 24, 38);
+	box.BackgroundTransparency = 0.35;
+	box.BorderSizePixel = 0;
+	box.Position = UDim2.fromOffset(12, SCORE.top);
+	box.Size = new UDim2(1, -24, 0, SCORE.head);
+	box.Visible = false;
+	new Instance("UICorner", box).CornerRadius = new UDim(0, 10);
+	box.Parent = banner;
+	const cell = (parent: Instance, text: string, x: number, w: number, y: number, h: number, align: Enum.TextXAlignment, color = WHITE) => {
+		const label = outlined(parent, text, 15, new UDim2(w, -4, 0, h), new UDim2(x, 2, 0, y), color);
+		label.TextXAlignment = align;
+		label.TextTruncate = Enum.TextTruncate.AtEnd;
+		return label;
+	};
+	// 欄位比例：名次 0.08、主公 0.40、傷害 0.22、擊殺 0.15、倒地 0.15。
+	const cols: Array<[string, number, number, Enum.TextXAlignment]> = [
+		["", 0, 0.08, Enum.TextXAlignment.Center],
+		["主公", 0.08, 0.4, Enum.TextXAlignment.Left],
+		["傷害", 0.48, 0.22, Enum.TextXAlignment.Right],
+		["擊殺", 0.7, 0.15, Enum.TextXAlignment.Right],
+		["倒地", 0.85, 0.15, Enum.TextXAlignment.Right],
+	];
+	for (const [text, x, w, align] of cols) cell(box, text, x, w, 1, SCORE.head - 2, align, YELLOW);
+	const rows: ScoreRowUi[] = [];
+	for (let i = 0; i < MAX_PLAYERS; i++) {
+		const row = new Instance("Frame");
+		row.Name = "Row" + (i + 1);
+		row.BackgroundColor3 = WHITE;
+		row.BackgroundTransparency = 1;
+		row.BorderSizePixel = 0;
+		row.Position = UDim2.fromOffset(4, SCORE.head + i * SCORE.row);
+		row.Size = new UDim2(1, -8, 0, SCORE.row - 2);
+		row.Visible = false;
+		new Instance("UICorner", row).CornerRadius = new UDim(0, 6);
+		row.Parent = box;
+		const y = 1;
+		const h = SCORE.row - 4;
+		rows.push({
+			box: row,
+			rank: cell(row, "", 0, 0.08, y, h, Enum.TextXAlignment.Center),
+			name: cell(row, "", 0.08, 0.4, y, h, Enum.TextXAlignment.Left),
+			damage: cell(row, "", 0.48, 0.22, y, h, Enum.TextXAlignment.Right, YELLOW),
+			kills: cell(row, "", 0.7, 0.15, y, h, Enum.TextXAlignment.Right),
+			deaths: cell(row, "", 0.85, 0.15, y, h, Enum.TextXAlignment.Right),
+			mvp: cell(row, "MVP", 0, 0.08, y, h, Enum.TextXAlignment.Center, MVP_GOLD),
+		});
+	}
+	return { box, rows };
+})();
+
+/** 依 scoreboard 畫排行並調整結算卡大小；沒有（舊伺服器）或只有一位成員時維持原本的結算卡。 */
+function drawScoreboard(rows: DungeonScoreRow[] | undefined): void {
+	const list = rows !== undefined ? rows.filter((_, i) => i < MAX_PLAYERS) : [];
+	const show = list.size() >= 2;
+	score.box.Visible = show;
+	if (!show) {
+		banner.Size = UDim2.fromOffset(SCORE.baseWidth, SCORE.baseHeight);
+		banner.Position = UDim2.fromScale(0.5, 0.42);
+		layout();
+		return;
+	}
+	const tableH = SCORE.head + list.size() * SCORE.row + 6;
+	score.box.Size = new UDim2(1, -24, 0, tableH);
+	banner.Size = UDim2.fromOffset(SCORE.width, SCORE.top + tableH + SCORE.pad);
+	banner.Position = UDim2.fromScale(0.5, 0.5);
+	// 第一名有傷害或擊殺才算 MVP。
+	const top = list[0];
+	const hasMvp = top !== undefined && (top.damage > 0 || top.kills > 0);
+	score.rows.forEach((ui, i) => {
+		const entry = list[i];
+		ui.box.Visible = entry !== undefined;
+		if (entry === undefined) return;
+		const mine = entry.userId === player.UserId;
+		const mvp = hasMvp && i === 0;
+		ui.box.BackgroundTransparency = mine ? 0.82 : 1;
+		ui.box.BackgroundColor3 = mine ? YELLOW : WHITE;
+		ui.mvp.Visible = mvp;
+		ui.rank.Visible = !mvp;
+		ui.rank.Text = tostring(i + 1);
+		ui.name.Text = (mine ? "▶ " : "") + entry.name;
+		ui.name.TextColor3 = mvp ? MVP_GOLD : WHITE;
+		ui.damage.Text = commas(entry.damage);
+		ui.kills.Text = tostring(entry.kills);
+		ui.deaths.Text = tostring(entry.deaths);
+		ui.deaths.TextColor3 = entry.deaths > 0 ? RED : WHITE;
+	});
+	layout();
+}
+
+// ---------- 隊友方向指示（組隊副本） ----------
+// 隊友在畫面外時，在螢幕邊緣顯示指向他的箭頭與「名字 距離」；血少變橘色，倒地時紅色閃爍並標「倒地」。
+// 放在獨立的 ScreenGui（不受頂列內縮影響），座標才和 WorldToViewportPoint 一致。
+
+const POINTER = {
+	max: MAX_PLAYERS - 1,
+	/** 離隊友這麼近就不顯示。 */
+	nearDist: 12,
+	/** 箭頭離左右與下緣的距離。 */
+	margin: 44,
+	/** 上緣多留空間給 Roblox 頂列與副本波數條。 */
+	topMargin: 96,
+	size: 34,
+};
+const POINTER_COLORS = {
+	ok: Color3.fromRGB(72, 214, 196),
+	low: Color3.fromRGB(255, 150, 48),
+	down: Color3.fromRGB(255, 64, 56),
+};
+
+interface PointerUi {
+	box: Frame;
+	arrow: TextLabel;
+	label: TextLabel;
+}
+
+const pointers = (() => {
+	const gui = new Instance("ScreenGui");
+	gui.Name = "DungeonPointers";
+	gui.ResetOnSpawn = false;
+	gui.ScreenInsets = Enum.ScreenInsets.None;
+	gui.DisplayOrder = 21;
+	gui.Enabled = false;
+	gui.Parent = player.WaitForChild("PlayerGui");
+	const items: PointerUi[] = [];
+	for (let i = 0; i < POINTER.max; i++) {
+		const box = new Instance("Frame");
+		box.Name = "Pointer" + (i + 1);
+		box.AnchorPoint = new Vector2(0.5, 0.5);
+		box.Size = UDim2.fromOffset(POINTER.size, POINTER.size);
+		box.BackgroundTransparency = 1;
+		box.Visible = false;
+		box.Parent = gui;
+		const arrow = outlined(box, "▲", 30, UDim2.fromScale(1, 1), UDim2.fromScale(0, 0), POINTER_COLORS.ok);
+		const label = outlined(box, "", 14, UDim2.fromOffset(140, 18), new UDim2(0.5, -70, 1, 0));
+		label.TextTruncate = Enum.TextTruncate.AtEnd;
+		items.push({ box, arrow, label });
+	}
+	return { gui, items, conn: undefined as RBXScriptConnection | undefined };
+})();
+
+function hidePointers(): void {
+	for (const item of pointers.items) item.box.Visible = false;
+}
+
+function updatePointers(): void {
+	const camera = Workspace.CurrentCamera;
+	const mates = partyMates();
+	const me = player.Character?.FindFirstChild("HumanoidRootPart");
+	if (camera === undefined || mates.size() === 0) return hidePointers();
+	const vp = camera.ViewportSize;
+	const cx = vp.X / 2;
+	const cy = vp.Y / 2;
+	const halfW = math.max(20, cx - POINTER.margin);
+	const halfH = math.max(20, cy - POINTER.margin);
+	const topLimit = math.min(vp.Y - POINTER.margin, POINTER.topMargin);
+	const pulse = 0.3 * (1 + math.sin(os.clock() * 7));
+	mates.forEach((id, i) => {
+		const item = pointers.items[i];
+		if (item === undefined) return;
+		const other = Players.GetPlayerByUserId(id);
+		const character = other?.Character;
+		const root = character?.FindFirstChild("HumanoidRootPart");
+		if (other === undefined || character === undefined || root === undefined || !root.IsA("BasePart")) {
+			item.box.Visible = false;
+			return;
+		}
+		const dist = me?.IsA("BasePart") ? me.Position.sub(root.Position).Magnitude : math.huge;
+		const [point, onScreen] = camera.WorldToViewportPoint(root.Position);
+		if ((onScreen && point.Z > 0) || dist <= POINTER.nearDist) {
+			item.box.Visible = false;
+			return;
+		}
+		// 在鏡頭後方時投影會左右顛倒，翻回來才會指向正確方向。
+		let dx = point.X - cx;
+		let dy = point.Y - cy;
+		if (point.Z <= 0) {
+			dx = -dx;
+			dy = -dy;
+		}
+		if (math.abs(dx) < 0.01 && math.abs(dy) < 0.01) dy = 1;
+		// 從畫面中心往隊友方向射出，碰到安全邊框就停。
+		const sx = math.abs(dx) > 0.001 ? halfW / math.abs(dx) : math.huge;
+		const up = dy < 0 ? cy - topLimit : halfH;
+		const sy = math.abs(dy) > 0.001 ? up / math.abs(dy) : math.huge;
+		const k = math.min(sx, sy);
+		const x = cx + dx * k;
+		const y = cy + dy * k;
+		item.box.Position = UDim2.fromOffset(math.floor(x), math.floor(y));
+		// ▲ 預設朝上；Roblox 的 Rotation 是順時針。
+		item.arrow.Rotation = math.deg(math.atan2(dx, -dy));
+
+		const hum = character.FindFirstChildOfClass("Humanoid");
+		const down = hum === undefined || hum.Health <= 0;
+		const low = !down && hum !== undefined && hum.Health / math.max(1, hum.MaxHealth) < 0.35;
+		item.arrow.TextColor3 = down ? POINTER_COLORS.down : low ? POINTER_COLORS.low : POINTER_COLORS.ok;
+		item.arrow.TextTransparency = down ? pulse : 0;
+		item.label.TextColor3 = down ? POINTER_COLORS.down : low ? POINTER_COLORS.low : WHITE;
+		const name = other.DisplayName !== "" ? other.DisplayName : other.Name;
+		const metres = dist < math.huge ? ` ${math.floor(dist + 0.5)}m` : "";
+		item.label.Text = `${name}${metres}${down ? " 倒地" : ""}`;
+		// 標籤放在箭頭朝畫面內的一側，不會被螢幕邊緣切掉。
+		item.label.Position = y < cy ? new UDim2(0.5, -70, 1, 2) : new UDim2(0.5, -70, 0, -20);
+		// 靠左右邊緣時把標籤往畫面內推，不被切掉。
+		const labelX = math.clamp(x, 74, math.max(74, vp.X - 74));
+		item.label.Position = new UDim2(0.5, math.floor(labelX - x) - 70, item.label.Position.Y.Scale, item.label.Position.Y.Offset);
+		item.box.Visible = true;
+	});
+	for (let i = mates.size(); i < pointers.items.size(); i++) pointers.items[i].box.Visible = false;
+}
+
+/** 組隊副本進行中才開方向指示；單人、結算、離開或選單蓋住時關掉並斷開 RenderStepped。 */
+function syncPointers(): void {
+	const active = run !== undefined && hud.Enabled && partyMates().size() > 0;
+	pointers.gui.Enabled = active;
+	if (active && pointers.conn === undefined) {
+		pointers.conn = RunService.RenderStepped.Connect(updatePointers);
+	} else if (!active && pointers.conn !== undefined) {
+		pointers.conn.Disconnect();
+		pointers.conn = undefined;
+		hidePointers();
+	}
+}
 
 // ---------- 伺服器訊息 ----------
 

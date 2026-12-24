@@ -10,6 +10,15 @@ export const IN_DUNGEON = "InDungeon";
 /** open 開隊伍（已經有隊伍就加入）、solo 單人、join 加入隊伍、leave 離開隊伍或副本、start 隊長提前出發。 */
 export type DungeonOp = "open" | "solo" | "join" | "leave" | "start";
 
+/** 結算排行的一列：這位成員本場對副本敵人造成的傷害、擊殺數與倒地次數。 */
+export interface DungeonScoreRow {
+	userId: number;
+	name: string;
+	damage: number;
+	kills: number;
+	deaths: number;
+}
+
 export interface LobbyView {
 	members: number[];
 	/** 出發時間（Workspace.GetServerTimeNow）。 */
@@ -32,6 +41,8 @@ export type DungeonStateMsg =
 			reason?: "cleared" | "timeout" | "spawnFailed" | "empty";
 			gold: number; shards: number; limited: boolean;
 			grade: DungeonGrade; deaths: number; clearSeconds: number;
+			/** 本場所有成員的戰績（選填，舊版沒有）：依傷害、再依擊殺由高到低排。 */
+			scoreboard?: DungeonScoreRow[];
 	  }
 	/** 已離開副本。 */
 	| { kind: "idle" }
