@@ -22,7 +22,7 @@ export const ENTRANCE_RANGE = 12;
 
 // ---------- 隊伍 ----------
 export const MAX_PLAYERS = 4;
-export const LOBBY_SECONDS = 15;
+export const LOBBY_SECONDS = 60;
 
 // ---------- 戰鬥 ----------
 /** 敵人血量倍率，依開場人數 1～4 人。 */

@@ -296,7 +296,13 @@ function runState(run: Run): DungeonStateMsg {
 	return {
 		kind: "run", wave: run.wave, waves: TOTAL_WAVES, boss: run.wave === TOTAL_WAVES,
 		remaining: run.living.size() + run.pending, endsAt: run.endsAt,
+		members: runMemberIds(run),
 	};
+}
+function runMemberIds(run: Run): number[] {
+	const ids: number[] = [];
+	for (const [player] of run.members) ids.push(player.UserId);
+	return ids;
 }
 function sendRun(run: Run): void {
 	for (const [player] of run.members) send(player, runState(run));
@@ -345,6 +351,8 @@ function depart(run: Run, player: Player): void {
 	unwatchDeaths(run, player);
 	run.members.delete(player);
 	runOf.delete(player);
+	// 有人中途離開：更新剩下隊友的成員名單（隊友血量欄）。
+	if (!run.over && run.started) sendRun(run);
 	if (player.Parent !== Players) return;
 	player.SetAttribute(IN_DUNGEON, undefined);
 	send(player, { kind: "idle" });
@@ -621,6 +629,12 @@ remotes.DungeonRequest.OnServerEvent.Connect((player, op) => {
 	const now = os.clock();
 	if (now - (lastRequest.get(player) ?? -1) < REQUEST_GAP) return;
 	lastRequest.set(player, now);
+	if (op === "start") {
+		// 只有隊長（開隊伍的人；隊長離開後由下一位接任）能提前出發。
+		if (lobby === undefined || lobby.members[0] !== player) return;
+		launchLobby();
+		return;
+	}
 	if (op === "leave") {
 		if (leaveLobby(player)) return;
 		const run = runOf.get(player);
@@ -683,6 +697,7 @@ Players.PlayerRemoving.Connect((player) => {
 		unwatchDeaths(run, player);
 		run.members.delete(player);
 		runOf.delete(player);
+		if (!run.over && run.started) sendRun(run);
 	}
 	homeAfterSpawn.delete(player);
 	lastRequest.delete(player);

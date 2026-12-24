@@ -3,12 +3,15 @@
 // 伺服器（dungeon.server.ts）決定能不能進場和發不發獎。
 import { DUNGEON_NAME, ENTRANCE, ENTRANCE_RANGE, MAX_PLAYERS, REWARDS_PER_DAY, TIME_LIMIT } from "shared/dungeonConfig";
 import { getDungeonRemotes, type DungeonOp, type DungeonStateMsg, type LobbyView } from "shared/dungeonNet";
+import { EDGE, lordSize, TOP } from "./hudLayout";
 import { getDungeonRewardForGrade, type DungeonGrade } from "shared/dungeonRules";
 import { GREEN, outlined, RED, slimBar, toy, TOY, WHITE, YELLOW } from "./hudArt";
 import { notify } from "./notice";
 import { play as cue } from "./sfx";
 
-const player = game.GetService("Players").LocalPlayer;
+const Players = game.GetService("Players");
+const player = Players.LocalPlayer;
+const TweenService = game.GetService("TweenService");
 const Workspace = game.GetService("Workspace");
 const remotes = getDungeonRemotes();
 
@@ -95,22 +98,52 @@ rewardLine.Text = "通關獎勵依評分：" + (["S", "A", "B", "C"] as DungeonG
 	.join("　");
 outlined(panel, "建議先在主城升級裝備再挑戰，死亡越少評分越高", 16, UDim2.fromOffset(WIDTH - 36, 24), UDim2.fromOffset(18, 112), WHITE);
 const info = outlined(panel, "", 17, UDim2.fromOffset(WIDTH - 36, 26), UDim2.fromOffset(18, 140));
+// 隊員名單：在隊伍裡（或看到有隊伍）時顯示，隊長標成黃色。
+const roster = outlined(panel, "", 16, UDim2.fromOffset(WIDTH - 36, 24), UDim2.fromOffset(18, 168), WHITE);
+roster.TextTruncate = Enum.TextTruncate.AtEnd;
+roster.Visible = false;
 const solo = toyButton(panel, "Solo", "單人挑戰", TOY.orange, UDim2.fromOffset(184, 66), UDim2.fromOffset(18, 204), 22);
 const team = toyButton(panel, "Team", "組隊挑戰", TOY.green, UDim2.fromOffset(184, 66), UDim2.fromOffset(WIDTH - 202, 204), 22);
+// 隊長專用：不等倒數直接出發。
+const start = toyButton(panel, "Start", "立即出發", TOY.green, UDim2.fromOffset(184, 66), UDim2.fromOffset(WIDTH - 202, 204), 22);
+start.button.Visible = false;
+
+/** 隊員名字；不在這台伺服器上（剛離線）就不列。 */
+function memberName(userId: number): string | undefined {
+	const other = Players.GetPlayerByUserId(userId);
+	if (other === undefined) return undefined;
+	return other.DisplayName !== "" ? other.DisplayName : other.Name;
+}
 
 function inLobby(): boolean {
 	return lobby !== undefined && lobby.members.includes(player.UserId);
 }
 function drawMenu(): void {
 	const mine = inLobby();
+	// 隊長是開隊伍的人（members[0]）；隊長離開後下一位自動接任。
+	const leader = mine && lobby !== undefined && lobby.members[0] === player.UserId;
 	solo.button.Visible = !mine;
+	start.button.Visible = leader;
 	team.button.BackgroundColor3 = mine ? TOY.grey : TOY.green;
-	team.button.Position = UDim2.fromOffset(mine ? (WIDTH - 184) / 2 : WIDTH - 202, 204);
+	// 隊長：左邊「離開隊伍」、右邊「立即出發」並排；其他人維持原本的位置。
+	team.button.Position = UDim2.fromOffset(leader ? 18 : mine ? (WIDTH - 184) / 2 : WIDTH - 202, 204);
 	const count = lobby !== undefined ? string.format("%d/%d", lobby.members.size(), MAX_PLAYERS) : "";
 	team.word.Text = mine ? "離開隊伍" : lobby !== undefined ? "加入隊伍 " + count : "組隊挑戰";
+	roster.Visible = lobby !== undefined;
+	if (lobby !== undefined) {
+		const names: string[] = [];
+		lobby.members.forEach((id, index) => {
+			const name = memberName(id);
+			if (name !== undefined) names.push(index === 0 ? string.format('<font color="#%s">隊長 %s</font>', YELLOW.ToHex(), name) : name);
+		});
+		roster.RichText = true;
+		roster.Text = "隊員：" + names.join("、");
+	}
 	if (lobby !== undefined) {
 		const left = math.max(0, math.ceil(lobby.startsAt - Workspace.GetServerTimeNow()));
-		info.Text = mine ? string.format("隊伍 %s，%d 秒後出發", count, left) : string.format("有隊伍 %d 秒後出發", left);
+		info.Text = !mine ? string.format("有隊伍 %d 秒後出發", left)
+			: leader ? string.format("隊伍 %s，%d 秒後出發，可按「立即出發」", count, left)
+			: string.format("隊伍 %s，%d 秒後出發 · 等待隊長出發…", count, left);
 		info.TextColor3 = GREEN;
 	} else {
 		info.Text = rewardsLeft > 0 ? string.format("今天還能領獎 %d 次", rewardsLeft) : "今天的獎勵領完了，還是可以挑戰";
@@ -127,6 +160,10 @@ function nearEntrance(): boolean {
 }
 
 solo.button.Activated.Connect(() => request("solo"));
+start.button.Activated.Connect(() => {
+	if (!inLobby() || lobby === undefined || lobby.members[0] !== player.UserId) return;
+	request("start");
+});
 team.button.Activated.Connect(() => request(inLobby() ? "leave" : lobby !== undefined ? "join" : "open"));
 close.button.Activated.Connect(() => {
 	// 關掉面板就看不到倒數，所以同時退出隊伍。
@@ -345,6 +382,7 @@ function syncHud(): void {
 	drawRun();
 	drawConfirm();
 	if (run !== undefined) layoutTopbar();
+	syncParty();
 }
 
 leave.button.Activated.Connect(() => {
@@ -362,12 +400,193 @@ confirm.button.Activated.Connect(() => {
 	closeConfirm();
 	request("leave");
 });
-hud.GetPropertyChangedSignal("AbsoluteSize").Connect(layout);
+hud.GetPropertyChangedSignal("AbsoluteSize").Connect(() => {
+	layout();
+	layoutParty();
+});
 topbar.GetPropertyChangedSignal("AbsoluteSize").Connect(layoutTopbar);
 topbar.GetPropertyChangedSignal("Enabled").Connect(layoutTopbar);
 for (const name of MENUS) player.GetAttributeChangedSignal(name).Connect(syncHud);
 layout();
 layoutTopbar();
+
+// ---------- 隊友狀態欄（組隊副本） ----------
+// 放在左上角主公血條下方：副本中左側主城按鈕已隱藏，這裡不會壓到主公、金幣、目標條、搖桿或技能鈕。
+
+const PARTY_WIDTH = 176;
+const PARTY_HEAD = 24;
+const PARTY_ROW = 36;
+const PARTY_PAD = 6;
+const PARTY_MAX = MAX_PLAYERS - 1;
+
+const party = new Instance("Frame");
+party.Name = "Party";
+party.Active = false;
+party.BackgroundColor3 = Color3.fromRGB(19, 24, 38);
+party.BackgroundTransparency = 0.35;
+party.BorderSizePixel = 0;
+party.Visible = false;
+new Instance("UICorner", party).CornerRadius = new UDim(0, 12);
+party.Parent = hud;
+const partyScale = new Instance("UIScale", party);
+const partyTitle = outlined(party, "隊友", 15, new UDim2(1, -16, 0, 20), UDim2.fromOffset(8, 3), YELLOW);
+partyTitle.TextXAlignment = Enum.TextXAlignment.Left;
+
+interface PartyRow {
+	box: Frame;
+	name: TextLabel;
+	hp: TextLabel;
+	fill: Frame;
+	userId: number | undefined;
+	conns: RBXScriptConnection[];
+	/** 上次畫的內容，沒變就不重寫屬性。 */
+	shown: string;
+	shownRatio: number;
+}
+
+function makeRow(index: number): PartyRow {
+	const box = new Instance("Frame");
+	box.Name = "Mate" + (index + 1);
+	box.BackgroundTransparency = 1;
+	box.Position = UDim2.fromOffset(8, PARTY_HEAD + index * PARTY_ROW);
+	box.Size = new UDim2(1, -16, 0, PARTY_ROW);
+	box.Visible = false;
+	box.Parent = party;
+	const name = outlined(box, "", 15, new UDim2(0.62, 0, 0, 20), UDim2.fromOffset(0, 0));
+	name.TextXAlignment = Enum.TextXAlignment.Left;
+	name.TextTruncate = Enum.TextTruncate.AtEnd;
+	const hp = outlined(box, "", 14, new UDim2(0.38, 0, 0, 20), UDim2.fromScale(0.62, 0));
+	hp.TextXAlignment = Enum.TextXAlignment.Right;
+	// 「倒地復活中」比數字長，縮放塞進右側，不會蓋到名字。
+	hp.TextScaled = true;
+	const hpLimit = new Instance("UITextSizeConstraint", hp);
+	hpLimit.MaxTextSize = 14;
+	const bar = slimBar(box, "Health", 8, GREEN);
+	bar.rail.Position = UDim2.fromOffset(0, 23);
+	bar.rail.Size = new UDim2(1, 0, 0, 8);
+	return { box, name, hp, fill: bar.fill, userId: undefined, conns: [], shown: "", shownRatio: -1 };
+}
+const partyRows: PartyRow[] = [];
+for (let i = 0; i < PARTY_MAX; i++) partyRows.push(makeRow(i));
+
+function hpColor(ratio: number): Color3 {
+	return ratio > 0.5 ? YELLOW.Lerp(GREEN, (ratio - 0.5) * 2) : RED.Lerp(YELLOW, ratio * 2);
+}
+
+function mateHumanoid(userId: number): Humanoid | undefined {
+	const other = Players.GetPlayerByUserId(userId);
+	return other?.Character?.FindFirstChildOfClass("Humanoid");
+}
+
+function drawRow(row: PartyRow): void {
+	if (row.userId === undefined) return;
+	const hum = mateHumanoid(row.userId);
+	const down = hum === undefined || hum.Health <= 0;
+	const key = down ? "down" : string.format("%d/%d", math.ceil(hum!.Health), math.ceil(hum!.MaxHealth));
+	if (key === row.shown) return;
+	const first = row.shown === "";
+	row.shown = key;
+	const ratio = down ? 0 : math.clamp(hum!.Health / math.max(1, hum!.MaxHealth), 0, 1);
+	if (down) {
+		row.hp.Text = "倒地復活中";
+		row.hp.TextColor3 = RED;
+		row.name.TextTransparency = 0.35;
+	} else {
+		row.hp.Text = key;
+		row.hp.TextColor3 = WHITE;
+		row.name.TextTransparency = 0;
+	}
+	if (math.abs(ratio - row.shownRatio) > 0.001 || first) {
+		row.shownRatio = ratio;
+		const goal = { Size: UDim2.fromScale(ratio, 1), BackgroundColor3: down ? RED : hpColor(ratio) };
+		if (first) {
+			row.fill.Size = goal.Size;
+			row.fill.BackgroundColor3 = goal.BackgroundColor3;
+		} else {
+			TweenService.Create(row.fill, new TweenInfo(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), goal).Play();
+		}
+	}
+}
+
+function unbindRow(row: PartyRow): void {
+	for (const conn of row.conns) conn.Disconnect();
+	row.conns = [];
+	row.userId = undefined;
+	row.shown = "";
+	row.shownRatio = -1;
+	row.box.Visible = false;
+}
+
+function bindRow(row: PartyRow, userId: number): void {
+	if (row.userId === userId) {
+		drawRow(row);
+		return;
+	}
+	unbindRow(row);
+	row.userId = userId;
+	const other = Players.GetPlayerByUserId(userId);
+	row.name.Text = other === undefined ? "隊友" : other.DisplayName !== "" ? other.DisplayName : other.Name;
+	row.box.Visible = true;
+	const refresh = () => drawRow(row);
+	if (other !== undefined) {
+		const watchHumanoid = (character: Model) => {
+			task.spawn(() => {
+				const hum = character.WaitForChild("Humanoid", 10);
+				if (row.userId !== userId || other.Character !== character || hum === undefined || !hum.IsA("Humanoid")) return;
+				row.conns.push(hum.HealthChanged.Connect(refresh), hum.GetPropertyChangedSignal("MaxHealth").Connect(refresh));
+				refresh();
+			});
+		};
+		row.conns.push(
+			other.CharacterAdded.Connect((character) => {
+				refresh();
+				watchHumanoid(character);
+			}),
+			other.CharacterRemoving.Connect(() => task.defer(refresh)),
+		);
+		if (other.Character !== undefined) watchHumanoid(other.Character);
+	}
+	drawRow(row);
+}
+
+/** 這一場除了自己以外的隊友；單人或舊伺服器（沒有 members）時是空的。 */
+function partyMates(): number[] {
+	const members = run?.members;
+	if (members === undefined || members.size() <= 1) return [];
+	return members.filter((id) => id !== player.UserId).filter((_, i) => i < PARTY_MAX);
+}
+
+function layoutParty(): void {
+	const size = hud.AbsoluteSize;
+	if (size.X < 1) return;
+	const compact = size.Y < 440 || size.X < 800;
+	partyScale.Scale = compact ? 0.9 : 1;
+	// 主公頭像下方留 10。
+	party.Position = UDim2.fromOffset(EDGE, TOP + lordSize(size).face + 10);
+}
+
+function syncParty(): void {
+	const mates = hud.Enabled ? partyMates() : [];
+	party.Visible = mates.size() > 0;
+	if (mates.size() === 0) {
+		for (const row of partyRows) if (row.userId !== undefined) unbindRow(row);
+		return;
+	}
+	party.Size = UDim2.fromOffset(PARTY_WIDTH, PARTY_HEAD + mates.size() * PARTY_ROW + PARTY_PAD);
+	partyTitle.Text = "隊友 " + mates.size();
+	layoutParty();
+	partyRows.forEach((row, i) => {
+		const id = mates[i];
+		if (id === undefined) {
+			if (row.userId !== undefined) unbindRow(row);
+		} else bindRow(row, id);
+	});
+}
+
+// 隊友離線：直接顯示倒地／離線，不必等伺服器訊息。
+Players.PlayerRemoving.Connect((leaving) => {
+	for (const row of partyRows) if (row.userId === leaving.UserId) drawRow(row);
+});
 
 // ---------- 伺服器訊息 ----------
 
