@@ -1,6 +1,6 @@
 // 閃避（Dodge）：client -> server 的 Dodge（可靠 RemoteEvent，沒有參數）。伺服器驗證後在角色上放一個看不見的 ForceField（名稱 DodgeInvuln），
 // 持續 DODGE_IFRAMES 秒：Humanoid:TakeDamage 會被 ForceField 擋下，所以敵人打中也不扣血；同時記 DodgeInvulnUntil（伺服器時間）給需要的地方查。
-// 另外廣播 DodgeFx(userId) 給其他玩家看閃避殘影（純視覺，用 UnreliableRemoteEvent，塞車時掉一包沒關係）。
+// 另外廣播 DodgeFx(userId, dir) 給其他玩家看前滾翻（純視覺，用 UnreliableRemoteEvent，塞車時掉一包沒關係）。
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
 const RunService = game.GetService("RunService");
 
@@ -9,9 +9,9 @@ export const DODGE_NET_FOLDER = "DodgeNet";
 export const DODGE_COOLDOWN = 2.0;
 /** 無敵幀長度（秒）。 */
 export const DODGE_IFRAMES = 0.32;
-/** 衝刺速度（studs/s）與持續時間（秒）：約 10 studs。 */
-export const DODGE_SPEED = 46;
-export const DODGE_SECONDS = 0.22;
+/** 前滾翻速度（studs/s）與持續時間（秒）：36 × 0.32 ≈ 11.5 studs，持續時間與無敵幀一致。 */
+export const DODGE_SPEED = 36;
+export const DODGE_SECONDS = 0.32;
 /** 角色屬性：無敵幀結束的伺服器時間（Workspace.GetServerTimeNow）。 */
 export const DODGE_INVULN_ATTR = "DodgeInvulnUntil";
 export const DODGE_FIELD_NAME = "DodgeInvuln";
