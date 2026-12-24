@@ -224,28 +224,35 @@ function drawQuick() {
 		});
 	}
 }
+/** Heartbeat runs updateCounts every frame; only write a GUI property when its value actually changes (fewer UI updates on phones). */
 function updateCounts() {
 	const shown = slots.filter((slot) => {
 		const id = itemId(slot.id);
 		// A slot whose last item was just used stays until its cooldown ends, so the bar does not jump under the thumb.
-		slot.button.Visible = id !== undefined && (itemCount(inventory, id) > 0 || secondsLeft(id) > 0);
-		return slot.button.Visible;
+		const visible = id !== undefined && (itemCount(inventory, id) > 0 || secondsLeft(id) > 0);
+		if (slot.button.Visible !== visible) slot.button.Visible = visible;
+		return visible;
 	});
 	shown.forEach((slot, k) => {
 		const id = itemId(slot.id)!;
 		const wait = secondsLeft(id);
-		slot.count.Text = wait > 0 ? wait + "秒" : "×" + itemCount(inventory, id);
-		slot.count.TextColor3 = WHITE;
-		slot.icon.ImageTransparency = wait > 0 ? 0.6 : 0;
-		slot.button.Position = UDim2.fromOffset((QUICK_WIDTH - (shown.size() * 66 - 12)) / 2 + k * 66, 2);
+		const text = wait > 0 ? wait + "秒" : "×" + itemCount(inventory, id);
+		if (slot.count.Text !== text) slot.count.Text = text;
+		if (slot.count.TextColor3 !== WHITE) slot.count.TextColor3 = WHITE;
+		const fade = wait > 0 ? 0.6 : 0;
+		if (slot.icon.ImageTransparency !== fade) slot.icon.ImageTransparency = fade;
+		const position = UDim2.fromOffset((QUICK_WIDTH - (shown.size() * 66 - 12)) / 2 + k * 66, 2);
+		if (slot.button.Position !== position) slot.button.Position = position;
 	});
 	for (const list of [rowSlots]) {
 		for (const slot of list) {
 			const id = itemId(slot.id);
 			const wait = id ? secondsLeft(id) : 0;
 			const n = id ? itemCount(inventory, id) : 0;
-			slot.count.Text = !id ? "" : wait > 0 ? wait + "秒" : "×" + n;
-			if (slot.icon) slot.icon.ImageTransparency = wait > 0 || n < 1 ? 0.6 : 0;
+			const text = !id ? "" : wait > 0 ? wait + "秒" : "×" + n;
+			if (slot.count.Text !== text) slot.count.Text = text;
+			const fade = wait > 0 || n < 1 ? 0.6 : 0;
+			if (slot.icon && slot.icon.ImageTransparency !== fade) slot.icon.ImageTransparency = fade;
 		}
 	}
 }
