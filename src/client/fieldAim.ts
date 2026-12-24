@@ -10,7 +10,10 @@ const run = game.GetService("RunService");
 const input = game.GetService("UserInputService");
 
 // ---------- Lock-on tuning ----------
-/** Studs past the attack's reach (flat distance) at which a held lock lets go. */
+/** Flat distance at which a sword or spear swing can lock on: farther than either one hits (7 and 11.5 studs). The fan keeps its shot's reach. */
+const SWORD_LOCK_RANGE = 20;
+const SPEAR_LOCK_RANGE = 30;
+/** Studs past the lock-on distance (flat) at which a held lock lets go. */
 const LOCK_RANGE_BUFFER = 12;
 /** Exponential turn rate (1/s) of the body toward the locked enemy between swings: about 95% of the way in 0.25 s. */
 const LOCK_TURN_SPEED = 12;
@@ -249,7 +252,7 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 		return { dir: facing };
 	}
 	const now = os.clock();
-	const range = ATTACKS[weapon].range + BODY_RADIUS + (weapon === "fan" ? FAN_OFFSET : 0);
+	const range = weapon === "sword" ? SWORD_LOCK_RANGE : weapon === "spear" ? SPEAR_LOCK_RANGE : ATTACKS.fan.range + BODY_RADIUS + FAN_OFFSET;
 	const target = pick(weapon, lord, root, range, enemies, previous);
 	if (!target) {
 		// Out of reach but still locked: keep holding him.
