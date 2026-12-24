@@ -7,7 +7,7 @@ import {
 	LOBBY_SECONDS, MAX_PLAYERS, RESPAWN_SECONDS, RESULT_SECONDS, REWARDS_PER_DAY, SPAWN_RING, TIME_LIMIT,
 	WAVE_PAUSE,
 } from "shared/dungeonConfig";
-import { getDungeonRemotes, IN_DUNGEON, type DungeonStateMsg, type LobbyView } from "shared/dungeonNet";
+import { getDungeonRemotes, IN_DUNGEON, type DungeonScoreRow, type DungeonStateMsg, type LobbyView } from "shared/dungeonNet";
 import {
 	canEnter, canReward, computeDungeonGrade, getDungeonRewardForGrade, rewardKey, selfTestDungeonRules, TOTAL_WAVES, waveFor,
 	type WavePlan,
@@ -67,6 +67,31 @@ interface Run {
 	deathWatch: Map<Player, RBXScriptConnection[]>;
 	/** 每位成員目前角色的 Humanoid.Died；重生時換掉舊的，不會越積越多。 */
 	diedConn: Map<Player, RBXScriptConnection>;
+	/** 本場每位參與者（含中途離開的人）的 UserId -> 名字、傷害與擊殺，結算排行用。 */
+	stats: Map<number, MemberStat>;
+	/** 副本敵人 -> 傷害紀錄用的血量監聽；敵人倒下或被撤走時斷開。 */
+	damageWatch: Map<Model, EnemyWatch>;
+}
+
+interface MemberStat {
+	name: string;
+	damage: number;
+	kills: number;
+}
+
+/**
+ * 一隻副本敵人的血量監聽。enemies.ts 只把最後攻擊者記在內部（EnemyDefeated 才會給擊殺者），沒有對外的屬性，
+ * 所以傷害只能從血量下降推算，非致命傷害的攻擊者在下降當下依位置推估。
+ */
+interface EnemyWatch {
+	conn: RBXScriptConnection | undefined;
+	/** 上次看到的血量。 */
+	health: number;
+	/** 致命一擊的傷害還沒記到人頭上：等 EnemyDefeated 給擊殺者。 */
+	pending: number;
+	/** 敵人已倒下，正在等可能延後觸發的血量變化；這段期間記下的擊殺者。 */
+	closing: boolean;
+	killer: Player | undefined;
 }
 
 /** 結束原因：打完了、時間到、生怪失敗、所有人都離開了。 */
@@ -344,6 +369,110 @@ function watchDeaths(run: Run, player: Player): void {
 	if (player.Character !== undefined) watchCharacterDeath(run, player, player.Character);
 }
 
+// ---------- 戰績（結算排行） ----------
+
+/** 推估攻擊者時，隊友或他的隨行武將離敵人多遠以內才算「正在打牠」。 */
+const CREDIT_MELEE = 14;
+/** 扇子飛刃最遠 40，推估時放寬到這裡。 */
+const CREDIT_RANGE = 46;
+
+function addDamage(run: Run, player: Player | undefined, amount: number): void {
+	if (player === undefined || amount <= 0) return;
+	const stat = run.stats.get(player.UserId);
+	if (stat !== undefined) stat.damage += amount;
+}
+
+function flatDistance(a: Instance | undefined, to: Vector3): number {
+	const root = a?.FindFirstChild("HumanoidRootPart");
+	return root?.IsA("BasePart") ? flat(root.Position.sub(to)).Magnitude : math.huge;
+}
+
+/**
+ * 推估剛剛打中這隻副本敵人的成員：只有一位成員時就是他；否則取「本人或隨行武將離敵人最近」的成員，
+ * 優先挑在近戰距離內的。known 是已知的擊殺者（致命一擊）。
+ */
+function guessAttacker(run: Run, model: Model, known?: Player): Player | undefined {
+	if (known !== undefined && run.stats.has(known.UserId)) return known;
+	const here: Player[] = [];
+	for (const [player] of run.members) if (player.Parent === Players) here.push(player);
+	if (here.size() === 1) return here[0];
+	const root = model.FindFirstChild("HumanoidRootPart");
+	if (root === undefined || !root.IsA("BasePart") || here.size() === 0) return known;
+	let best: Player | undefined;
+	let bestDist = math.huge;
+	let bestNear: Player | undefined;
+	let bestNearDist = math.huge;
+	for (const player of here) {
+		const dist = math.min(
+			flatDistance(player.Character, root.Position),
+			flatDistance(Workspace.FindFirstChild("Companion_" + player.UserId), root.Position),
+		);
+		if (dist < bestDist) {
+			bestDist = dist;
+			best = player;
+		}
+		if (dist <= CREDIT_MELEE && dist < bestNearDist) {
+			bestNearDist = dist;
+			bestNear = player;
+		}
+	}
+	if (bestNear !== undefined) return bestNear;
+	if (best !== undefined && bestDist <= CREDIT_RANGE) return best;
+	return best;
+}
+
+function onEnemyHealth(run: Run, model: Model, watch: EnemyWatch, health: number): void {
+	const dealt = watch.health - math.max(0, health);
+	watch.health = health;
+	if (dealt <= 0 || run.over) return;
+	if (health <= 0) {
+		// 致命一擊：擊殺者由 EnemyDefeated 提供（關主會延後），先存著。
+		watch.pending += dealt;
+		return;
+	}
+	addDamage(run, guessAttacker(run, model), dealt);
+}
+
+/** 開始記錄這隻副本敵人受到的傷害。 */
+function watchDamage(run: Run, model: Model): void {
+	const hum = model.FindFirstChildOfClass("Humanoid");
+	if (hum === undefined || run.damageWatch.has(model)) return;
+	const watch: EnemyWatch = { conn: undefined, health: hum.Health, pending: 0, closing: false, killer: undefined };
+	watch.conn = hum.HealthChanged.Connect((health) => onEnemyHealth(run, model, watch, health));
+	run.damageWatch.set(model, watch);
+}
+
+/** 停止記錄，並把還沒記到人頭上的致命一擊傷害補給擊殺者（不知道時用推估）。 */
+function unwatchDamage(run: Run, model: Model, killer?: Player, later = false): void {
+	const watch = run.damageWatch.get(model);
+	if (watch === undefined) return;
+	// 血量變化可能延後到下一輪才觸發：致命一擊還沒記到時，晚一步再收尾，免得漏掉。
+	if (!later && killer !== undefined && watch.pending === 0 && !watch.closing) {
+		watch.closing = true;
+		watch.killer = killer;
+		task.defer(() => unwatchDamage(run, model, watch.killer, true));
+		return;
+	}
+	run.damageWatch.delete(model);
+	watch.conn?.Disconnect();
+	if (watch.pending > 0) {
+		const pending = watch.pending;
+		watch.pending = 0;
+		addDamage(run, guessAttacker(run, model, killer), pending);
+	}
+}
+
+function scoreboard(run: Run): DungeonScoreRow[] {
+	const rows: DungeonScoreRow[] = [];
+	for (const [userId, stat] of run.stats) {
+		let deaths = 0;
+		for (const [player, count] of run.deaths) if (player.UserId === userId) deaths = count;
+		rows.push({ userId, name: stat.name, damage: math.floor(stat.damage + 0.5), kills: stat.kills, deaths });
+	}
+	rows.sort((a, b) => (a.damage !== b.damage ? a.damage > b.damage : a.kills !== b.kills ? a.kills > b.kills : a.userId < b.userId));
+	return rows;
+}
+
 /** 離開這一場並回到原位。離線的人只清資料。 */
 function depart(run: Run, player: Player): void {
 	const back = run.members.get(player);
@@ -369,9 +498,12 @@ function depart(run: Run, player: Player): void {
 function withdrawAll(run: Run): void {
 	for (const model of run.living) {
 		enemyRun.delete(model);
+		unwatchDamage(run, model);
 		withdrawGuard(model);
 	}
 	run.living.clear();
+	for (const [model] of run.damageWatch) unwatchDamage(run, model);
+	run.damageWatch.clear();
 }
 
 /** 送走所有人，等大家都離開地板才拆場地、空出位置。 */
@@ -427,7 +559,7 @@ function finishRun(run: Run, won: boolean, reason: EndReason = won ? "cleared" :
 		const got = won && reward(run, player, tier.gold, tier.shards);
 		send(player, {
 			kind: "result", won, reason: won ? "cleared" : reason, gold: got ? tier.gold : 0, shards: got ? tier.shards : 0, limited: won && !got,
-			grade, deaths, clearSeconds,
+			grade, deaths, clearSeconds, scoreboard: scoreboard(run),
 		});
 	}
 	print(`[dungeon] ${run.id} ${won ? "won" : "ended"} at wave ${run.wave}, ${run.members.size()} left`);
@@ -443,6 +575,7 @@ function track(run: Run, model: Model): void {
 	model.SetAttribute("DungeonRun", run.id);
 	run.living.add(model);
 	enemyRun.set(model, run);
+	watchDamage(run, model);
 }
 
 function spawnBoss(run: Run, plan: WavePlan): Model {
@@ -504,6 +637,7 @@ function updateRun(run: Run, now: number): void {
 		if (model.Parent !== undefined && root?.IsA("BasePart") && root.Position.Y > run.centre.Y - 20) continue;
 		run.living.delete(model);
 		enemyRun.delete(model);
+		unwatchDamage(run, model);
 		withdrawGuard(model);
 		sendRun(run);
 	}
@@ -540,6 +674,9 @@ function enter(run: Run, player: Player, slot: number, anywhere: boolean): void 
 		runOf.set(player, run);
 		run.members.set(player, character.GetPivot());
 		player.SetAttribute(IN_DUNGEON, true);
+		if (!run.stats.has(player.UserId)) {
+			run.stats.set(player.UserId, { name: player.DisplayName !== "" ? player.DisplayName : player.Name, damage: 0, kills: 0 });
+		}
 		joined = true;
 		return true;
 	});
@@ -554,6 +691,7 @@ function startRun(players: Player[], anywhere = false): boolean {
 		id: HttpService.GenerateGUID(false), arena, centre: arenaCentre(arena), model: buildArena(arena), size: players.size(),
 		members: new Map(), moving: players.size(), started: false, over: false, endsAt: 0, wave: 0, nextWaveAt: undefined,
 		pending: 0, living: new Set(), startedAt: 0, deaths: new Map(), deathWatch: new Map(), diedConn: new Map(),
+		stats: new Map(), damageWatch: new Map(),
 	};
 	runs.set(arena, run);
 	for (const player of players) {
@@ -655,11 +793,17 @@ buildEntrance().Triggered.Connect((player) => {
 	send(player, { kind: "menu", lobby: lobbyView(), rewardsLeft: math.max(0, REWARDS_PER_DAY - usedToday(player.UserId)) });
 });
 
-EnemyDefeated.Event.Connect((model: Model) => {
+EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
 	const run = enemyRun.get(model);
 	if (run === undefined) return;
 	enemyRun.delete(model);
 	run.living.delete(model);
+	// 擊殺算在最後出手的成員身上（隨行武將的攻擊也記在主人身上）。
+	if (killer !== undefined && !run.over) {
+		const stat = run.stats.get(killer.UserId);
+		if (stat !== undefined) stat.kills++;
+	}
+	unwatchDamage(run, model, killer);
 	if (!run.over) sendRun(run);
 });
 
