@@ -7,8 +7,8 @@ export const DUNGEON_FOLDER = "DungeonNet";
 /** 玩家屬性（伺服器設定）：正在試煉中。 */
 export const IN_DUNGEON = "InDungeon";
 
-/** open 開隊伍（已經有隊伍就加入）、solo 單人、join 加入隊伍、leave 離開隊伍或副本。 */
-export type DungeonOp = "open" | "solo" | "join" | "leave";
+/** open 開隊伍（已經有隊伍就加入）、solo 單人、join 加入隊伍、leave 離開隊伍或副本、start 隊長提前出發。 */
+export type DungeonOp = "open" | "solo" | "join" | "leave" | "start";
 
 export interface LobbyView {
 	members: number[];
@@ -23,7 +23,8 @@ export type DungeonStateMsg =
 	/** 等待中／倒數；沒有 lobby 表示目前沒有隊伍。 */
 	| { kind: "lobby"; lobby?: LobbyView }
 	/** 戰鬥中。wave 0 是剛進場。 */
-	| { kind: "run"; wave: number; waves: number; boss: boolean; remaining: number; endsAt: number }
+	/** members 是這一場目前的成員 UserId（選填，舊版沒有），用來顯示隊友血量。 */
+	| { kind: "run"; wave: number; waves: number; boss: boolean; remaining: number; endsAt: number; members?: number[] }
 	/** 結算。gold 和 shards 是實際發出的數量。grade、deaths、clearSeconds 是這位玩家本場的評級、死亡次數與通關秒數。 */
 	| {
 			kind: "result"; won: boolean;
