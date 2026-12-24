@@ -152,8 +152,14 @@ export interface ControlArc {
 	jumpAt: Vector2;
 	dodgeAt: Vector2;
 	ultAt: Vector2;
+	/** 「鎖定」鈕直徑（至少 48）。 */
+	lock: number;
+	/** 「鎖定」鈕中心：跳躍鍵左邊、底邊快捷列上方。 */
+	lockAt: Vector2;
 }
 
+/** 底部快捷列（高 60、離底 10）的上緣離底邊距離。 */
+const QUICK_TOP = 70;
 /** 相鄰弧線按鈕相差 45°，圓心距離 = 2·R·sin(22.5°)。 */
 const ARC_STEP = 2 * math.sin(math.rad(22.5));
 
@@ -167,6 +173,7 @@ export function controlSizes(size: Vector2): ControlArc {
 	// 不碰到攻擊鍵，且相鄰弧線按鈕之間至少留 gap。
 	const radius = math.max(attack / 2 + gap + side / 2, math.ceil((side + gap) / ARC_STEP));
 	const diag = radius * math.cos(math.rad(45));
+	const lock = math.max(48, math.floor(side * 0.68));
 	return {
 		attack,
 		side,
@@ -179,5 +186,7 @@ export function controlSizes(size: Vector2): ControlArc {
 		jumpAt: new Vector2(cx + radius, cx),
 		dodgeAt: new Vector2(cx + diag, cx + diag),
 		ultAt: new Vector2(cx, cx + radius),
+		lock,
+		lockAt: new Vector2(cx + radius + side / 2 + gap + lock / 2, QUICK_TOP + gap + lock / 2),
 	};
 }

@@ -50,6 +50,11 @@ let marked: BasePart | undefined;
 let relockAt = 0;
 /** The lord whose own turning is off while an attack or the lock holds his facing: he walks one way and faces the enemy. */
 let steered: Humanoid | undefined;
+/** 「鎖定」鈕開啟的硬鎖：一直盯著同一隻，攻擊不會換目標。 */
+let hard = false;
+/** 硬鎖可鎖定與維持的水平距離。 */
+const HARD_LOCK_RANGE = 48;
+const hardChanged = new Instance("BindableEvent");
 
 /**
  * Whether the lock (not the dodge roll) currently holds this lord's facing. The roll turns AutoRotate off and back on
@@ -64,6 +69,14 @@ function steer(lord: Humanoid | undefined) {
 	if (steered) steered.AutoRotate = true;
 	steered = lord;
 	if (lord) lord.AutoRotate = false;
+}
+
+/**
+ * 前滾翻閃避期間（dodge.client 在 Root 上放 DodgeDash）：鎖定仍維持，但這一小段不轉身體，
+ * 角色保持朝翻滾方向，不會被鎖定拉回敵人。
+ */
+function rolling(root: BasePart): boolean {
+	return root.FindFirstChild("DodgeDash") !== undefined;
 }
 
 // A single pair of gold pointers follows the selected torso, clear of nameplates.
@@ -100,6 +113,11 @@ function endTurn() {
 	turn = undefined;
 }
 
+/** 刀／槍必殺會放掉軟鎖；硬鎖是玩家自己按的，必殺後繼續盯著原本那隻。 */
+export function clearSoftAim() {
+	if (!hard) clearAim();
+}
+
 /** Releases everything: the attack facing, the held lock and the pointers. The lord turns on his own again. */
 export function clearAim() {
 	endTurn();
@@ -111,6 +129,60 @@ export function clearAim() {
 	marked = undefined;
 	focus = undefined;
 	marker.Enabled = false;
+	hideRing();
+	if (hard) {
+		hard = false;
+		hardChanged.Fire();
+	}
+}
+
+/** 硬鎖是否開啟（按鈕顯示用）。 */
+export function hardLockOn(): boolean {
+	return hard;
+}
+
+export function onHardLockChanged(fn: () => void): void {
+	hardChanged.Event.Connect(fn);
+}
+
+function liveLord(): LuaTuple<[Humanoid | undefined, BasePart | undefined]> {
+	const lord = player.Character?.FindFirstChildOfClass("Humanoid");
+	const root = lord?.RootPart;
+	if (!lord || !root || lord.Health <= 0) return $tuple(undefined, undefined);
+	return $tuple(lord, root);
+}
+
+function currentWeapon(): LordWeapon {
+	return focus?.weapon ?? "sword";
+}
+
+function taggedEnemies(): Set<Model> {
+	const set = new Set<Model>();
+	for (const m of tags.GetTagged(ENEMY_TAG)) if (m.IsA("Model")) set.add(m);
+	return set;
+}
+
+/**
+ * 「鎖定」鈕：關→開時鎖住範圍內最適合的活敵人（野將／精英優先）；開→關時解除。
+ * 附近沒有敵人時維持關閉。回傳切換後是否開啟。
+ */
+export function toggleHardLock(): boolean {
+	if (hard) {
+		clearAim();
+		return false;
+	}
+	const [lord, root] = liveLord();
+	if (!lord || !root || !canTurn(lord, root) || player.GetAttribute("Capturing")) return false;
+	const enemies = taggedEnemies();
+	const target = pickHard(currentWeapon(), lord, root, HARD_LOCK_RANGE, enemies);
+	if (!target) return false;
+	relockAt = 0;
+	endTurn();
+	focus = target;
+	hard = true;
+	hold(lord, root, enemies, HARD_LOCK_RANGE - LOCK_RANGE_BUFFER);
+	hardChanged.Fire();
+	return true;
 }
 
 export function canTurn(h: Humanoid, root: BasePart) {
@@ -140,8 +212,82 @@ export function markTarget(part: BasePart, seconds: number) {
 	});
 }
 
+// ---------- 腳下目標光圈：只有一個，重複使用，不每幀建立物件 ----------
+// 軟鎖：金白色細圈；硬鎖：紅金色粗圈，會呼吸般脈動。BillboardGui 掛在敵人的 PrimaryPart 上、往下偏移到腳底。
+const ringGui = new Instance("BillboardGui");
+ringGui.Name = "LockRing";
+ringGui.AlwaysOnTop = true;
+ringGui.LightInfluence = 0;
+ringGui.Size = UDim2.fromOffset(58, 58);
+ringGui.Enabled = false;
+ringGui.ResetOnSpawn = false;
+ringGui.Parent = player.WaitForChild("PlayerGui");
+const ringFrame = new Instance("Frame");
+ringFrame.BackgroundTransparency = 1;
+ringFrame.AnchorPoint = new Vector2(0.5, 0.5);
+ringFrame.Position = UDim2.fromScale(0.5, 0.5);
+ringFrame.Size = UDim2.fromScale(1, 1);
+ringFrame.Parent = ringGui;
+new Instance("UICorner", ringFrame).CornerRadius = new UDim(0.5, 0);
+const ringStroke = new Instance("UIStroke", ringFrame);
+ringStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
+ringStroke.Thickness = 3;
+const ringInner = new Instance("Frame");
+ringInner.BackgroundTransparency = 1;
+ringInner.AnchorPoint = new Vector2(0.5, 0.5);
+ringInner.Position = UDim2.fromScale(0.5, 0.5);
+ringInner.Size = UDim2.fromScale(0.62, 0.62);
+ringInner.Parent = ringFrame;
+new Instance("UICorner", ringInner).CornerRadius = new UDim(0.5, 0);
+const ringInnerStroke = new Instance("UIStroke", ringInner);
+ringInnerStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
+ringInnerStroke.Thickness = 1.5;
+const SOFT_RING = Color3.fromRGB(255, 236, 170);
+const HARD_RING = Color3.fromRGB(255, 84, 60);
+const HARD_RING_INNER = Color3.fromRGB(255, 196, 70);
+let ringPulse: RBXScriptConnection | undefined;
+let ringStyle: boolean | undefined;
+
+function hideRing() {
+	ringGui.Enabled = false;
+	ringGui.Adornee = undefined;
+	ringPulse?.Disconnect();
+	ringPulse = undefined;
+}
+
+function showRing(part: BasePart) {
+	const model = part.Parent;
+	const hum = model?.IsA("Model") ? model.FindFirstChildOfClass("Humanoid") : undefined;
+	const drop = (hum ? hum.HipHeight : 2) + part.Size.Y / 2 - 0.1;
+	ringGui.StudsOffsetWorldSpace = new Vector3(0, -drop, 0);
+	ringGui.Adornee = part;
+	if (ringStyle !== hard) {
+		ringStyle = hard;
+		ringStroke.Color = hard ? HARD_RING : SOFT_RING;
+		ringInnerStroke.Color = hard ? HARD_RING_INNER : SOFT_RING;
+		ringStroke.Thickness = hard ? 4.5 : 3;
+		ringInner.Visible = hard;
+		ringGui.Size = hard ? UDim2.fromOffset(70, 70) : UDim2.fromOffset(58, 58);
+	}
+	ringGui.Enabled = true;
+	if (hard && !ringPulse) {
+		const began = os.clock();
+		ringPulse = run.RenderStepped.Connect(() => {
+			const wave = 0.5 + 0.5 * math.sin((os.clock() - began) * 7);
+			ringStroke.Transparency = 0.05 + 0.35 * wave;
+			ringInnerStroke.Transparency = 0.4 - 0.3 * wave;
+		});
+	} else if (!hard && ringPulse) {
+		ringPulse.Disconnect();
+		ringPulse = undefined;
+		ringStroke.Transparency = 0;
+	}
+}
+
 /** Keeps the pointers on `part` while it is held; they restart only when the target changes. */
 function showMark(part: BasePart | undefined) {
+	if (part) showRing(part);
+	else hideRing();
 	if (part === marked) return;
 	marked = part;
 	if (part) {
@@ -153,37 +299,123 @@ function showMark(part: BasePart | undefined) {
 	marker.Enabled = false;
 }
 
-/** The enemy an attack should face. The move direction, or the look when standing, is the player's say; the last target is sticky. */
+/** 正在推移動（搖桿／WASD）的門檻：Humanoid.MoveDirection 的水平長度。 */
+const MOVE_ACTIVE = 0.15;
+/** 移動方向前方扇形：與 MoveDirection 的內積大於此值（約 ±69.5°）就算在前方。 */
+const MOVE_CONE = 0.35;
+/** 威脅等級：野將（關主）> 黃巾精英 > 一般。站著不動時只當同分決勝，硬鎖時優先。 */
+function threat(model: Model): number {
+	const kind = model.GetAttribute("EnemyKind");
+	return kind === "general" ? 2 : kind === "elite" ? 1 : 0;
+}
+
+interface LordPose {
+	root: BasePart;
+	/** 水平移動方向（有推移動時），否則 undefined。 */
+	move: Vector3 | undefined;
+	look: Vector3;
+	view: Vector3 | undefined;
+}
+
+function poseOf(lord: Humanoid, root: BasePart): LordPose {
+	const camera = world.CurrentCamera;
+	const look = flatDir(root.CFrame.LookVector) ?? Vector3.zAxis;
+	const flatMove = new Vector3(lord.MoveDirection.X, 0, lord.MoveDirection.Z);
+	return {
+		root,
+		move: flatMove.Magnitude > MOVE_ACTIVE ? flatMove.Unit : undefined,
+		look,
+		view: camera && flatDir(camera.CFrame.LookVector),
+	};
+}
+
+interface Candidate {
+	part: BasePart;
+	health: Humanoid;
+	dist: number;
+	/** 與移動方向（沒推時為面向）的內積。 */
+	forward: number;
+	ahead: number;
+	screen: number;
+	/** 在移動方向前方扇形內。 */
+	inCone: boolean;
+}
+
+/** 可以鎖的活敵人：在範圍內、同一高度、屬於自己、看得到。 */
+function candidate(model: Model, pose: LordPose, range: number): Candidate | undefined {
+	const part = model.PrimaryPart;
+	if (!part || !part.IsDescendantOf(world)) return undefined;
+	const delta = part.Position.sub(pose.root.Position);
+	const flat = new Vector3(delta.X, 0, delta.Z);
+	const dist = flat.Magnitude;
+	if (dist < 0.1 || dist > range || math.abs(delta.Y) > MELEE_HEIGHT) return undefined;
+	if (!ownerAllows(model, player.UserId)) return undefined;
+	const health = model.FindFirstChildOfClass("Humanoid");
+	if (!health || !targetLive(model, part, health)) return undefined;
+	const dir = flat.Unit;
+	const moveDot = (pose.move ?? pose.look).Dot(dir);
+	const ahead = math.max(moveDot, pose.look.Dot(dir));
+	if (!clearSight(pose.root, model, part.Position)) return undefined;
+	return {
+		part,
+		health,
+		dist,
+		forward: moveDot,
+		ahead,
+		screen: pose.view?.Dot(dir) ?? ahead,
+		inCone: pose.move !== undefined && moveDot > MOVE_CONE,
+	};
+}
+
+function focusOf(model: Model, c: Candidate, lord: Humanoid, weapon: LordWeapon): Focus {
+	return { model, part: c.part, health: c.health, lord, weapon, expires: os.clock() + STICKY };
+}
+
+/**
+ * 軟鎖：攻擊時要面向的敵人。
+ * - 有推移動：強烈優先移動方向前方扇形內的敵人（方向對齊＋距離），推向前方另一隻就立刻換過去，不再黏著原本那隻。
+ * - 站著不動：距離＋靠近畫面中心，距離相近時野將／精英稍微優先；上一隻保留一點黏性。
+ */
 function pick(weapon: LordWeapon, lord: Humanoid, root: BasePart, range: number, enemies: Set<Model>, previous: Focus | undefined): Focus | undefined {
 	const now = os.clock();
-	const camera = world.CurrentCamera;
-	const view = camera && flatDir(camera.CFrame.LookVector);
-	const look = flatDir(root.CFrame.LookVector) ?? Vector3.zAxis;
-	const move = flatDir(lord.MoveDirection) ?? look;
-	const origin = root.Position;
+	const pose = poseOf(lord, root);
+	const moving = pose.move !== undefined;
 	let best: Focus | undefined;
 	let high = -math.huge;
 	for (const model of enemies) {
-		const part = model.PrimaryPart;
-		if (!part || !part.IsDescendantOf(world)) continue;
-		const delta = part.Position.sub(origin);
-		const flat = new Vector3(delta.X, 0, delta.Z);
-		const dist = flat.Magnitude;
-		if (dist < 0.1 || dist > range || math.abs(delta.Y) > MELEE_HEIGHT) continue;
-		if (!ownerAllows(model, player.UserId)) continue;
-		const health = model.FindFirstChildOfClass("Humanoid");
-		if (!health || !targetLive(model, part, health)) continue;
-		const forward = move.Dot(flat.Unit);
-		const ahead = math.max(forward, look.Dot(flat.Unit));
-		const screen = view?.Dot(flat.Unit) ?? ahead;
+		const c = candidate(model, pose, range);
+		if (!c) continue;
 		const same = previous?.model === model && previous.lord === lord && previous.weapon === weapon && now < previous.expires;
-		// Rescue close flanks. At long range require a clear forward or camera cue; a target already held may be backed away from.
-		if (dist > 9 && ahead < 0.2 && screen < 0.55 && !(same && screen > -0.3)) continue;
-		const score = forward * 0.48 + screen * 0.32 - dist / range + (same ? 0.38 : 0);
+		let score: number;
+		if (moving) {
+			// 前方扇形外的敵人不吃黏性，推向前方的敵人才能馬上接手。
+			score = (c.inCone ? 2 : 0) + c.forward * 0.9 - (c.dist / range) * 0.8 + (same && c.inCone ? 0.12 : 0);
+			if (!c.inCone && c.dist > 9 && c.ahead < 0.2 && c.screen < 0.55 && !(same && c.screen > -0.3)) continue;
+		} else {
+			// Rescue close flanks. At long range require a clear forward or camera cue; a target already held may be backed away from.
+			if (c.dist > 9 && c.ahead < 0.2 && c.screen < 0.55 && !(same && c.screen > -0.3)) continue;
+			score = c.screen * 0.55 - (c.dist / range) * 1.0 + threat(model) * 0.06 + (same ? 0.3 : 0);
+		}
 		if (score <= high) continue;
-		if (!clearSight(root, model, part.Position)) continue;
 		high = score;
-		best = { model, part, health, lord, weapon, expires: now + STICKY };
+		best = focusOf(model, c, lord, weapon);
+	}
+	return best;
+}
+
+/** 硬鎖起手：範圍內優先野將／精英，其次移動方向（沒推時畫面中心）最對齊、最近的活敵人。 */
+function pickHard(weapon: LordWeapon, lord: Humanoid, root: BasePart, range: number, enemies: Set<Model>): Focus | undefined {
+	const pose = poseOf(lord, root);
+	let best: Focus | undefined;
+	let high = -math.huge;
+	for (const model of enemies) {
+		const c = candidate(model, pose, range);
+		if (!c) continue;
+		const aim = pose.move !== undefined ? c.forward : c.screen;
+		const score = threat(model) * 3 + aim * 0.8 - c.dist / range;
+		if (score <= high) continue;
+		high = score;
+		best = focusOf(model, c, lord, weapon);
 	}
 	return best;
 }
@@ -239,7 +471,8 @@ function lordFree(lord: Humanoid, root: BasePart): boolean {
 /** Whether the held target may still be locked. */
 function holds(lord: Humanoid, root: BasePart, enemies: Set<Model>): boolean {
 	const f = focus;
-	if (!f || f.lord !== lord || !enemies.has(f.model) || !targetLive(f.model, f.part, f.health)) return false;
+	// 硬鎖可能從按鈕開始，手上的 enemies 是當時的快照，所以硬鎖只看敵人標籤（targetLive）。
+	if (!f || f.lord !== lord || !(hard || enemies.has(f.model)) || !targetLive(f.model, f.part, f.health)) return false;
 	if (!lordFree(lord, root)) return false;
 	const delta = f.part.Position.sub(root.Position);
 	return new Vector3(delta.X, 0, delta.Z).Magnitude <= lockRange;
@@ -252,7 +485,9 @@ function holds(lord: Humanoid, root: BasePart, enemies: Set<Model>): boolean {
 function retarget(lord: Humanoid, root: BasePart, enemies: Set<Model>): boolean {
 	const f = focus;
 	if (!f || !lordFree(lord, root) || os.clock() < relockAt) return false;
-	const found = pick(f.weapon, lord, root, lockRange, enemies, undefined);
+	const found = hard
+		? pickHard(f.weapon, lord, root, lockRange, taggedEnemies())
+		: pick(f.weapon, lord, root, lockRange, enemies, undefined);
 	if (!found || !targetLive(found.model, found.part, found.health)) return false;
 	focus = found;
 	showMark(found.part);
@@ -265,7 +500,7 @@ function hold(lord: Humanoid, root: BasePart, enemies: Set<Model>, reach: number
 		clearAim();
 		return;
 	}
-	lockRange = reach + LOCK_RANGE_BUFFER;
+	lockRange = hard ? HARD_LOCK_RANGE : reach + LOCK_RANGE_BUFFER;
 	steer(lord);
 	showMark(focus.part);
 	lock?.Disconnect();
@@ -277,6 +512,7 @@ function hold(lord: Humanoid, root: BasePart, enemies: Set<Model>, reach: number
 		}
 		const f = focus as Focus;
 		f.expires = os.clock() + STICKY;
+		if (rolling(root)) return;
 		const aim = flatDir(f.part.Position.sub(root.Position));
 		if (aim) easeTo(root, aim, dt);
 	});
@@ -297,7 +533,17 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 	}
 	const now = os.clock();
 	const range = weapon === "sword" ? SWORD_LOCK_RANGE : weapon === "spear" ? SPEAR_LOCK_RANGE : ATTACKS.fan.range + BODY_RADIUS + FAN_OFFSET;
-	const target = pick(weapon, lord, root, range, enemies, previous);
+	let target: Focus | undefined;
+	if (hard && focus && focus.lord === lord) {
+		// 硬鎖：攻擊不換目標；原本那隻失效時改鎖範圍內下一隻，沒有就解除。
+		target = holds(lord, root, enemies) ? focus : undefined;
+		if (!target && retarget(lord, root, enemies)) target = focus;
+		if (!target) {
+			clearAim();
+			return { dir: facing };
+		}
+		target = focus ?? target;
+	} else target = pick(weapon, lord, root, range, enemies, previous);
 	if (!target) {
 		// Out of reach but still locked: keep holding him.
 		if (!lock || !holds(lord, root, enemies)) clearAim();
@@ -318,6 +564,7 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 			clearAim();
 			return;
 		}
+		if (rolling(root)) return;
 		if (age >= release) {
 			// The swing is over; the held lock keeps him facing the enemy.
 			endTurn();
@@ -352,7 +599,7 @@ export function assistBeam(root: BasePart, enemies: Set<Model>) {
 		if (age >= BEAM_LOCK) {
 			// A beam that ends on a live enemy leaves him locked; otherwise the lock moves on or lets go.
 			endTurn();
-			lockRange = reach + LOCK_RANGE_BUFFER;
+			lockRange = hard ? HARD_LOCK_RANGE : reach + LOCK_RANGE_BUFFER;
 			if (focus && holds(lord, root, enemies)) hold(lord, root, enemies, reach);
 			else if (focus && retarget(lord, root, enemies)) hold(lord, root, enemies, reach);
 			else clearAim();
@@ -360,11 +607,20 @@ export function assistBeam(root: BasePart, enemies: Set<Model>) {
 		}
 		if (age >= nextPick || !target || !targetLive(target.model, target.part, target.health)) {
 			nextPick = age + 0.12;
-			const found = os.clock() < relockAt ? undefined : pick("fan", lord, root, reach, enemies, target);
+			const found = hard
+				? focus && holds(lord, root, enemies)
+					? focus
+					: retarget(lord, root, enemies)
+						? focus
+						: undefined
+				: os.clock() < relockAt
+					? undefined
+					: pick("fan", lord, root, reach, enemies, target);
 			target = focus = found;
 			showMark(found?.part);
 			steer(found ? lord : undefined);
 		}
+		if (rolling(root)) return;
 		const aim = target && flatDir(target.part.Position.sub(root.Position));
 		if (aim) turnTo(root, aim, BEAM_RATE, dt);
 	});
