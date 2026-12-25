@@ -367,32 +367,87 @@ function playSlamBurst(origin: Vector3, radius: number, color: Color3): void {
 	task.delay(0.36, () => ring.Destroy());
 }
 
+const ARROW_SHAFT = Color3.fromRGB(196, 154, 92);
+const ARROW_HEAD = Color3.fromRGB(214, 218, 224);
+const ARROW_FLETCH = Color3.fromRGB(232, 196, 64);
+const ARROW_TRAIL = Color3.fromRGB(255, 226, 150);
+const ARROW_TRAIL_LIFE = 0.16;
+
+/** 遠程弓兵的箭矢：箭桿＋箭頭＋箭羽，尾端帶光尾，箭頭朝飛行方向（本地 -Z）。命中後箭身立刻移除，光尾淡出後整組銷毀。 */
 function playProjectile(origin: Vector3, endPos: Vector3, speed: number): void {
 	const delta = endPos.sub(origin);
 	const dist = delta.Magnitude;
 	if (dist < 0.2) return;
 	const dir = delta.Unit;
 	const travelTime = math.max(0.04, dist / math.max(10, speed));
-	const bolt = makePart("EnemyBolt", fxFolder, new Vector3(0.45, 0.45, 1.8), Color3.fromRGB(255, 110, 56), Enum.Material.Neon, 0);
-	bolt.CFrame = CFrame.lookAt(origin, endPos);
-	const light = new Instance("PointLight", bolt);
-	light.Color = Color3.fromRGB(255, 100, 50);
-	light.Brightness = 2;
-	light.Range = 8;
+	// 垂直飛行時 lookAt 的預設上方向會退化，改用 X 軸當上方向。
+	const up = math.abs(dir.Y) > 0.98 ? Vector3.xAxis : Vector3.yAxis;
+	const startCf = CFrame.lookAt(origin, origin.add(dir), up);
 
-	TweenService.Create(bolt, new TweenInfo(travelTime, Enum.EasingStyle.Linear), {
-		CFrame: CFrame.lookAt(endPos, endPos.add(dir)),
-	}).Play();
+	const arrow = new Instance("Model");
+	arrow.Name = "EnemyArrow";
+	const shaft = makePart("ArrowShaft", arrow, new Vector3(0.16, 0.16, 2.5), ARROW_SHAFT, Enum.Material.Wood, 0);
+	shaft.CFrame = startCf;
+	arrow.PrimaryPart = shaft;
+
+	const head = makePart("ArrowHead", arrow, new Vector3(0.34, 0.34, 0.62), ARROW_HEAD, Enum.Material.Metal, 0);
+	head.CFrame = startCf.mul(new CFrame(0, 0, -1.5));
+
+	for (const roll of [0, math.pi / 2]) {
+		const fletch = makePart("ArrowFletch", arrow, new Vector3(0.07, 0.46, 0.62), ARROW_FLETCH, Enum.Material.SmoothPlastic, 0);
+		fletch.CFrame = startCf.mul(new CFrame(0, 0, 1.02)).mul(CFrame.Angles(0, 0, roll));
+	}
+
+	const a0 = new Instance("Attachment");
+	a0.Position = new Vector3(0, 0.2, 1.25);
+	a0.Parent = shaft;
+	const a1 = new Instance("Attachment");
+	a1.Position = new Vector3(0, -0.2, 1.25);
+	a1.Parent = shaft;
+	const trail = new Instance("Trail");
+	trail.Name = "ArrowTrail";
+	trail.Attachment0 = a0;
+	trail.Attachment1 = a1;
+	trail.Color = new ColorSequence(ARROW_TRAIL, Color3.fromRGB(255, 150, 70));
+	trail.Transparency = new NumberSequence(0.15, 1);
+	trail.Lifetime = ARROW_TRAIL_LIFE;
+	trail.LightEmission = 0.7;
+	trail.FaceCamera = true;
+	trail.Parent = shaft;
+
+	arrow.Parent = fxFolder;
+
+	// 全部零件都錨定，用 PivotTo 整支箭一起移動，不依賴焊接在錨定零件上的跟隨。
+	const startedAt = os.clock();
+	let conn: RBXScriptConnection | undefined;
+	conn = RunService.Heartbeat.Connect(() => {
+		if (!arrow.Parent) {
+			conn?.Disconnect();
+			return;
+		}
+		const alpha = math.clamp((os.clock() - startedAt) / travelTime, 0, 1);
+		const pos = origin.Lerp(endPos, alpha);
+		arrow.PivotTo(CFrame.lookAt(pos, pos.add(dir), up));
+		if (alpha >= 1) conn?.Disconnect();
+	});
 	task.delay(travelTime, () => {
-		bolt.Destroy();
-		const spark = makePart("BoltSpark", fxFolder, new Vector3(1.2, 1.2, 1.2), Color3.fromRGB(255, 140, 72), Enum.Material.Neon, 0.1);
+		conn?.Disconnect();
+		if (!arrow.Parent) return;
+		arrow.PivotTo(CFrame.lookAt(endPos, endPos.add(dir), up));
+		trail.Enabled = false;
+		for (const d of arrow.GetDescendants()) {
+			if (d.IsA("BasePart")) d.Transparency = 1;
+		}
+		const spark = makePart("ArrowSpark", fxFolder, new Vector3(0.9, 0.9, 0.9), Color3.fromRGB(255, 214, 140), Enum.Material.Neon, 0.15);
 		spark.Shape = Enum.PartType.Ball;
 		spark.CFrame = new CFrame(endPos);
 		TweenService.Create(spark, new TweenInfo(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size: new Vector3(2.8, 2.8, 2.8),
+			Size: new Vector3(2.2, 2.2, 2.2),
 			Transparency: 1,
 		}).Play();
 		task.delay(0.2, () => spark.Destroy());
+		// 等光尾自然淡完再銷毀，避免拖尾瞬間消失或殘留。
+		task.delay(ARROW_TRAIL_LIFE + 0.05, () => arrow.Destroy());
 	});
 }
 

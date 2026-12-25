@@ -1,4 +1,4 @@
-// 伺服器：敵人技能系統（遠程符兵紅線射擊、精英蓄力重劈與直線衝鋒、關主三招循環與半血狂暴二階段）。
+// 伺服器：敵人技能系統（遠程弓兵紅線射擊、精英蓄力重劈與直線衝鋒、關主三招循環與半血狂暴二階段）。
 // 所有技能傷害統一經過 applySkillHit，嚴格遵守閃避無敵幀（isDodgeInvulnerable）與格擋／武將被動。
 import { GUARD } from "shared/armory";
 import { isDodgeInvulnerable } from "shared/dodgeNet";
@@ -44,7 +44,7 @@ export interface SkillHost {
 
 const CFG = {
 	broadcastRange: 220,
-	// 遠程符兵
+	// 遠程弓兵
 	rangedIdealMin: 15,
 	rangedIdealMax: 25,
 	rangedShootMax: 30,
@@ -270,70 +270,170 @@ function stopMotion(e: SkillHost): void {
 	if (e.anims.idle?.IsPlaying === false) e.anims.idle.Play(0.1);
 }
 
-/** 給遠程符兵加裝發光符杖與頭頂符印，讓玩家一眼分辨。 */
+const ServerStorage = game.GetService("ServerStorage");
+
+const BOW_WOOD = Color3.fromRGB(122, 74, 36);
+const BOW_GRIP = Color3.fromRGB(214, 168, 52);
+const BOW_STRING = Color3.fromRGB(245, 238, 214);
+
+function prepHeldPart(p: BasePart): void {
+	p.Anchored = false;
+	p.CanCollide = false;
+	p.CanQuery = false;
+	p.CanTouch = false;
+	p.Massless = true;
+	p.CastShadow = false;
+}
+
+function weldHeld(hand: BasePart, part: BasePart): void {
+	const w = new Instance("WeldConstraint");
+	w.Part0 = hand;
+	w.Part1 = part;
+	w.Parent = part;
+}
+
+/** 持弓手：R15 左手優先，其次 R6「Left Arm」，再退到右手。 */
+function findBowHand(model: Model): BasePart | undefined {
+	for (const name of ["LeftHand", "Left Arm", "RightHand", "Right Arm"]) {
+		const p = model.FindFirstChild(name);
+		if (p?.IsA("BasePart")) return p;
+	}
+	return undefined;
+}
+
+/**
+ * 程式化 3D 長弓，座標以握把中心為原點：弓臂沿 Y 軸上下延伸，弓弦在 +Z（朝射手／身體），
+ * 弓臂向 -Z（朝目標）微彎。回傳握把 Part，作為之後對齊手部的基準。
+ */
+function buildProceduralBow(bow: Model, s: number): BasePart {
+	const grip = new Instance("Part");
+	grip.Name = "BowGrip";
+	grip.Size = new Vector3(0.26, 0.72, 0.3).mul(s);
+	grip.Color = BOW_GRIP;
+	grip.Material = Enum.Material.Fabric;
+	prepHeldPart(grip);
+	grip.Parent = bow;
+
+	// [y0, z0, y1, z1]：由握把往弓梢，弓梢往 +Z 收回靠近弓弦。
+	const segs: Array<[number, number, number, number]> = [
+		[0.3, 0, 1.05, -0.16],
+		[1.05, -0.16, 1.7, -0.02],
+		[1.7, -0.02, 2.2, 0.42],
+	];
+	let tipY = 2.2;
+	let tipZ = 0.42;
+	for (const sign of [1, -1]) {
+		for (let i = 0; i < segs.size(); i++) {
+			const [y0, z0, y1, z1] = segs[i];
+			const a = new Vector3(0, y0 * sign, z0).mul(s);
+			const b = new Vector3(0, y1 * sign, z1).mul(s);
+			const len = b.sub(a).Magnitude;
+			const limb = new Instance("Part");
+			limb.Name = sign > 0 ? "BowLimbUpper" : "BowLimbLower";
+			const thick = (i === 0 ? 0.2 : i === 1 ? 0.16 : 0.13) * s;
+			limb.Size = new Vector3(thick, thick, len + 0.06 * s);
+			limb.Color = BOW_WOOD;
+			limb.Material = Enum.Material.Wood;
+			prepHeldPart(limb);
+			const mid = a.add(b).mul(0.5);
+			// 弓臂接近垂直，lookAt 預設上方向會退化，改用 X 軸。
+			limb.CFrame = CFrame.lookAt(mid, b, Vector3.xAxis);
+			limb.Parent = bow;
+			tipY = y1;
+			tipZ = z1;
+		}
+	}
+
+	const bowString = new Instance("Part");
+	bowString.Name = "BowString";
+	bowString.Size = new Vector3(0.09, (tipY * 2 - 0.04) * s, 0.09);
+	bowString.Color = BOW_STRING;
+	bowString.Material = Enum.Material.SmoothPlastic;
+	prepHeldPart(bowString);
+	bowString.CFrame = new CFrame(new Vector3(0, 0, tipZ).mul(s));
+	bowString.Parent = bow;
+	return grip;
+}
+
+/**
+ * 若 ServerStorage.Weapons 之後放入弓模板（名稱含 bow／弓），優先 clone 並用其 LeftGrip／RightGrip 對齊手部握點。
+ * 目前資料夾內沒有弓，會回傳 false 改用程式化長弓。
+ */
+function tryAttachStoredBow(model: Model, hand: BasePart): boolean {
+	const folder = ServerStorage.FindFirstChild("Weapons");
+	if (!folder) return false;
+	let template: Model | undefined;
+	for (const child of folder.GetChildren()) {
+		if (!child.IsA("Model")) continue;
+		const n = child.Name.lower();
+		if (n === "bow" || n === "longbow" || n.find("bow")[0] !== undefined || child.Name.find("弓")[0] !== undefined) {
+			template = child;
+			break;
+		}
+	}
+	if (!template) return false;
+	const weapon = template.Clone();
+	weapon.Name = "Weapon";
+	const factor = model.GetScale();
+	if (factor > 0 && factor !== 1) weapon.ScaleTo(weapon.GetScale() * factor);
+	for (const d of weapon.GetDescendants()) {
+		if (d.IsA("BasePart")) prepHeldPart(d);
+	}
+	const left = hand.Name === "LeftHand" || hand.Name === "Left Arm";
+	const gripName = left ? "LeftGrip" : "RightGrip";
+	const handGripName = left ? "LeftGripAttachment" : "RightGripAttachment";
+	let welded = false;
+	for (const d of weapon.GetDescendants()) {
+		if (!d.IsA("Attachment") || d.Name !== gripName) continue;
+		const part = d.Parent;
+		const handGrip = hand.FindFirstChild(handGripName);
+		if (!part?.IsA("BasePart") || !handGrip?.IsA("Attachment")) continue;
+		const weld = new Instance("Weld");
+		weld.Name = "WeaponGrip";
+		weld.Part0 = hand;
+		weld.Part1 = part;
+		weld.C0 = handGrip.CFrame;
+		weld.C1 = d.CFrame;
+		weld.Parent = part;
+		welded = true;
+	}
+	if (!welded) {
+		weapon.Destroy();
+		return false;
+	}
+	weapon.Parent = model;
+	return true;
+}
+
+/** 給遠程黃巾弓兵在左手掛上長弓，讓玩家一眼分辨。 */
 export function attachRangedVisual(model: Model): void {
-	const hand = model.FindFirstChild("RightHand");
-	if (hand?.IsA("BasePart")) {
-		const staff = new Instance("Model");
-		staff.Name = "Weapon";
-		const shaft = new Instance("Part");
-		shaft.Name = "StaffShaft";
-		shaft.Size = new Vector3(0.22, 4.4, 0.22);
-		shaft.Color = Color3.fromRGB(78, 48, 28);
-		shaft.Material = Enum.Material.Wood;
-		shaft.Anchored = false;
-		shaft.CanCollide = false;
-		shaft.CanQuery = false;
-		shaft.CanTouch = false;
-		shaft.Massless = true;
-		shaft.CFrame = hand.CFrame.mul(new CFrame(0, 0.9, -0.35));
-		shaft.Parent = staff;
+	const hand = findBowHand(model);
+	if (!hand) return;
+	if (tryAttachStoredBow(model, hand)) return;
 
-		const orb = new Instance("Part");
-		orb.Name = "TalismanOrb";
-		orb.Shape = Enum.PartType.Ball;
-		orb.Size = new Vector3(0.75, 0.75, 0.75);
-		orb.Color = Color3.fromRGB(255, 92, 56);
-		orb.Material = Enum.Material.Neon;
-		orb.Anchored = false;
-		orb.CanCollide = false;
-		orb.CanQuery = false;
-		orb.CanTouch = false;
-		orb.Massless = true;
-		orb.CFrame = shaft.CFrame.mul(new CFrame(0, 2.35, 0));
-		orb.Parent = staff;
+	const s = math.max(model.GetScale(), 0.1);
+	const bow = new Instance("Model");
+	bow.Name = "Weapon";
+	const grip = buildProceduralBow(bow, s);
 
-		const w1 = new Instance("WeldConstraint");
-		w1.Part0 = hand;
-		w1.Part1 = shaft;
-		w1.Parent = shaft;
-		const w2 = new Instance("WeldConstraint");
-		w2.Part0 = shaft;
-		w2.Part1 = orb;
-		w2.Parent = orb;
-		staff.Parent = model;
+	// 靜止姿勢下手臂自然下垂，手部座標軸與角色一致：Y 向上、正面為 -Z。
+	// 握把放在掌心前方外側，弓弦留在手與身體之間，避免弓臂穿進手掌或軀幹。
+	const left = hand.Name === "LeftHand" || hand.Name === "Left Arm";
+	const side = left ? -1 : 1;
+	const gripAtt = hand.FindFirstChild(left ? "LeftGripAttachment" : "RightGripAttachment");
+	const palm = gripAtt?.IsA("Attachment") ? gripAtt.WorldPosition : hand.Position;
+	const outward = hand.CFrame.RightVector.mul(side * 0.16 * s);
+	const forward = hand.CFrame.LookVector.mul(0.82 * s);
+	const gripPos = palm.add(outward).add(forward);
+	const bowRot = hand.CFrame.Rotation;
+	const gripTarget = new CFrame(gripPos).mul(bowRot);
+	const delta = gripTarget.mul(grip.CFrame.Inverse());
+	for (const d of bow.GetDescendants()) {
+		if (!d.IsA("BasePart")) continue;
+		d.CFrame = delta.mul(d.CFrame);
+		weldHeld(hand, d);
 	}
-	const head = model.FindFirstChild("Head");
-	if (head?.IsA("BasePart")) {
-		const halo = new Instance("Part");
-		halo.Name = "RangedMark";
-		halo.Shape = Enum.PartType.Cylinder;
-		halo.Size = new Vector3(0.12, 1.35, 1.35);
-		halo.Color = Color3.fromRGB(255, 115, 58);
-		halo.Material = Enum.Material.Neon;
-		halo.Transparency = 0.25;
-		halo.Anchored = false;
-		halo.CanCollide = false;
-		halo.CanQuery = false;
-		halo.CanTouch = false;
-		halo.Massless = true;
-		halo.CFrame = head.CFrame.mul(new CFrame(0, 1.15, 0)).mul(CFrame.Angles(0, 0, math.pi / 2));
-		const w = new Instance("WeldConstraint");
-		w.Part0 = head;
-		w.Part1 = halo;
-		w.Parent = halo;
-		halo.Parent = model;
-	}
+	bow.Parent = model;
 }
 
 export function initEnemySkills(e: SkillHost): void {
