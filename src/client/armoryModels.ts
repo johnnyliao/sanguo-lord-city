@@ -6,6 +6,8 @@ import { gearWeaponTemplate } from "./gearWear";
 import { dragonSpearMeshes } from "./dragonSpear";
 import { DRAGON_SPEAR_TIP } from "./dragonSpearData";
 import { spearLook } from "./spearLook";
+import { startFishIdle } from "./saltedFishPose";
+import { saltedFishSword, startFishMouth } from "./saltedFish";
 import { eastWindFan, eastWindOn } from "./eastWind";
 
 const rgb = Color3.fromHex;
@@ -114,7 +116,19 @@ export function makeArm(item: Arm, preview = false): Model {
 	const mesh = item.kind === "sword" ? gearWeaponTemplate("tortoise_" + t) : undefined;
 	const dragon = item.kind === "spear" && red ? dragonSpearMeshes(spearLook()) : undefined;
 	const eastWind = item.kind === "fan" && !preview && eastWindOn() ? eastWindFan(-0.27) : undefined;
-	if (item.kind === "sword") {
+	const fish = item.kind === "sword" && !preview ? saltedFishSword() : undefined;
+	if (fish) {
+		main = piece("Blade", V(0.3, 4.9, 0.1), at(0, 0), trim);
+		main.Transparency = 1;
+		// WeaponGrip.C1 uses RightGrip in blade space. The blue wrap spans rows 729..852,
+		// while the mesh origin was placed using row 804 (185 pixels per stud).
+		gripY = -1.5 + (804 - (729 + 852) / 2) / 185;
+		// Roll the fish around the handle, keeping the attack rig's +Y blade and +X edge.
+		fish.CFrame = CFrame.Angles(0, math.rad(62), 0).mul(fish.CFrame);
+		fish.Parent = model;
+		base = V(0, -0.76, 0);
+		tips.push(V(0, 2.62, 0));
+	} else if (item.kind === "sword") {
 		main = mesh?.Clone() ?? piece("Blade", V(0.3, 4.5, 0.1), at(0, 0), trim);
 		main.CFrame = at(0, 0);
 		main.Parent = model;
@@ -260,6 +274,11 @@ export function attachArm(avatar: Model, item: Arm): boolean {
 	weld.C1 = (part.FindFirstChild("RightGrip") as Attachment).CFrame;
 	weld.Parent = part;
 	model.Parent = avatar;
+	const fish = item.kind === "sword" ? model.FindFirstChild("SaltedFish") : undefined;
+	if (fish?.IsA("MeshPart")) {
+		startFishIdle(avatar, fish);
+		startFishMouth(avatar, fish);
+	}
 	if (avatar === game.GetService("Players").LocalPlayer.Character) armReady(item, part);
 	return true;
 }

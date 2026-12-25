@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="1024" viewBox="0 0 320 1024">
+<defs>
+ <linearGradient id="sea"><stop stop-color="#b2cee2"/><stop offset=".16" stop-color="#ffffff"/><stop offset=".33" stop-color="#baf2ff"/><stop offset=".6" stop-color="#38bad8"/><stop offset=".8" stop-color="#216ca7"/><stop offset="1" stop-color="#122d68"/></linearGradient>
+ <linearGradient id="gold" x2=".24" y2="1"><stop stop-color="#fff7ad"/><stop offset=".3" stop-color="#ffce44"/><stop offset=".68" stop-color="#ef9611"/><stop offset="1" stop-color="#984109"/></linearGradient>
+ <radialGradient id="eye" cx=".35" cy=".3" r=".72"><stop stop-color="white"/><stop offset=".7" stop-color="#fffaf4"/><stop offset="1" stop-color="#b7bbd4"/></radialGradient>
+ <linearGradient id="blue" x2=".9" y2=".3"><stop stop-color="#55baff"/><stop offset=".48" stop-color="#265aa6"/><stop offset="1" stop-color="#102556"/></linearGradient>
+ <pattern id="wrap" width="60" height="32" patternUnits="userSpaceOnUse" patternTransform="rotate(-34)"><rect width="60" height="32" fill="#132e61"/><path d="M0 2H60V23H0" fill="#315da7"/><path d="M0 2H60" stroke="#6294da" stroke-width="2"/></pattern>
+ <path id="scale" d="M-16 -6 Q0 10 16 -6 Q1 22 -16 -6" fill="#ddfaff" stroke="#3e97c3" stroke-width="1"/>
+ <g id="cloud"><ellipse cx="94" cy="677" rx="39" ry="30" fill="url(#gold)"/><path d="M127 686 Q91 716 72 687 C49 652 115 640 111 674 Q107 692 89 680 Q109 678 97 671 Q81 667 85 680 Q91 694 123 674" fill="#a95306"/><path d="M123 673 Q110 650 89 654 C56 659 70 692 88 690 Q72 677 86 669 Q99 663 104 676 Q114 658 85 660" fill="#ffdf60"/><path d="M63 671 Q78 641 112 656" fill="none" stroke="#fff6bb" stroke-width="4"/></g>
+</defs>
+<rect width="320" height="1024" fill="url(#gold)"/>
+<path fill="url(#blue)" d="M0 0H320V647H0Z"/>
+<path fill="#509de9" d="M192 209L259 311L191 263M194 272L255 383L195 320M116 553L59 661L128 600M167 545L222 645L168 607"/>
+<path fill="#133469" d="M188 318L251 398L189 363M124 588L63 662L135 617M164 587L218 654L162 612"/>
+<path fill="url(#sea)" d="M45 30H202L213 198L202 324L178 456L155 571L148 639H133L119 540L75 365Z"/>
+<path fill="#f8fcff" d="M122 74L114 158L92 205L99 300L124 451L140 616L114 538L53 292L63 145Z"/>
+<path fill="#a3d3e8" d="M91 205L114 158L120 244L99 300ZM99 300L124 451L107 398L84 321Z"/>
+<path fill="#74cce1" d="M114 158L161 171L120 244L107 329L99 300L120 244Z"/>
+<path fill="#22487f" d="M150 54L182 171L191 262L167 428L147 598L146 637L157 637L213 327L212 124Z"/>
+<path fill="#4381bb" d="M150 54L182 171L207 159ZM182 171L191 262L207 159Z"/>
+<path fill="#106899" opacity=".32" d="M161 171L156 336L120 244ZM156 336L136 482L167 428Z"/>
+<g fill="#103467"><path d="M105 137Q118 146 139 140Q119 154 105 137M104 149Q121 159 137 152Q119 167 104 149M103 162Q120 172 136 165Q118 181 103 162"/></g>
+<use href="#scale" x="151" y="244"/><use href="#scale" x="128" y="276"/><use href="#scale" x="175" y="268" transform="translate(35 54) scale(.8)"/><use href="#scale" x="152" y="308"/><use href="#scale" x="130" y="337"/><use href="#scale" x="163" y="350"/><use href="#scale" x="144" y="385"/><use href="#scale" transform="translate(151 439) scale(.7)"/>
+<!-- Dedicated UV islands for the eyes and lip profile. -->
+<circle cx="260" cy="68" r="57" fill="url(#eye)"/>
+<circle cx="260" cy="36" r="13" fill="#100e1c"/>
+<rect x="214" y="134" width="32" height="32" fill="#ff8986"/>
+<rect x="252" y="134" width="32" height="32" fill="#59142c"/>
+<rect y="721" width="320" height="149" fill="url(#wrap)"/>
+<path fill="url(#gold)" d="M99 698H180V730H99ZM99 852H180V987H99Z"/>
+<path stroke="#fff5a7" stroke-width="5" d="M109 706H170M109 856H172M109 913H175"/>
+<path stroke="#994507" stroke-width="6" d="M109 727H170M109 876H172"/>
+<path fill="#fdb627" d="M110 908L139 966L130 912Z"/><path fill="#ffcc45" d="M125 877L112 910H132L136 877Z"/><use href="#cloud"/><use href="#cloud" transform="translate(280) scale(-1 1)"/>
+<path fill="url(#gold)" stroke="#a75304" stroke-width="3" d="M140 620L172 664L140 707L108 664Z"/>
+<path fill="#fff2a0" d="M140 621L110 664H140Z"/><path fill="#ffba20" d="M140 621L170 664H140Z"/>
+<path fill="#073693" stroke="#ffeda0" stroke-width="2" d="M140 637L159 664L140 690L121 664Z"/><path fill="#1bbaff" d="M140 639L157 664H123Z"/><path fill="#abffff" d="M140 639V664H123Z"/><path fill="#1374ec" d="M123 664H140V688Z"/>
+<path d="M189 703L216 759" stroke="#da2112" stroke-width="12"/><rect x="179" y="707" width="141" height="171" fill="#d61d12"/>
+<path fill="#ff5330" d="M208 800L204 858H218Z"/>
+<path fill="#891011" d="M214 807L222 859H232Z"/>
+<path fill="#21ced1" d="M178 745L208 755L217 745H277V801H178Z"/><path fill="#127995" d="M186 775L228 750L235 773L260 755L250 776L261 795L235 776L213 794Z"/>
+<path fill="#deffff" d="M179 770Q209 787 237 774L216 801H180Z"/>
+<circle cx="201" cy="768" r="11" fill="url(#eye)"/><circle cx="203" cy="762" r="4"/>
+<circle cx="211" cy="799" r="8" fill="url(#gold)"/>
+</svg>

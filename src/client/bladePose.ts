@@ -690,6 +690,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 	};
 
 	let cfg = readCfg(template);
+	const fish = blade.Parent?.FindFirstChild("SaltedFish");
 	let playing = false;
 	let destroyed = false;
 	let time = 0;
@@ -1067,6 +1068,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 
 	function beginPlay(stroke?: BladeStroke): void {
 		playing = true;
+		if (fish) fish.SetAttribute("Swinging", true);
 		playNo++;
 		written = undefined;
 		chestAt = 0;
@@ -1082,6 +1084,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 
 	function finish(): void {
 		playing = false;
+		if (fish) fish.SetAttribute("Swinging", undefined);
 		written = undefined;
 		comboTick = undefined;
 		carry = undefined;
@@ -1618,6 +1621,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 			beforeAnimation.Disconnect();
 			afterAnimation.Disconnect();
 			playing = false;
+			if (fish?.Parent) fish.SetAttribute("Swinging", undefined);
 			restore();
 			setSlash(false);
 		},
