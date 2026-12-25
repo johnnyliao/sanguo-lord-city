@@ -7,6 +7,7 @@ import { ENEMY_GROUP } from "./collisionGroups";
 // when it is in reach (a short wind-up, then the blow lands). Damage to players goes through the player's Humanoid. Damage to enemies
 // goes through damageEnemy so the killer is remembered.
 import { COUNTRY_INFO, RAW_CHARACTERS } from "shared/combat/data";
+import { ANIM_PROFILE_ATTR, getEnemyAnimProfile, hasCustomAnimId, resolveEnemyAnimProfileId } from "shared/enemyAnimProfiles";
 import { factionColor } from "shared/factionColor";
 import { applyBlow, recordHit, startFight } from "./contribution";
 import { GUARD } from "shared/armory";
@@ -801,7 +802,11 @@ function spawnEnemy(
 	humanoid.BreakJointsOnDeath = false;
 	for (const state of [Enum.HumanoidStateType.FallingDown, Enum.HumanoidStateType.Ragdoll]) humanoid.SetStateEnabled(state, false);
 	const charId = model.GetAttribute("CharId");
-	const anims = playMoveAnims(humanoid, attackId, typeIs(charId, "string") ? fieldIdleOf(charId) : undefined);
+	const animProfileId = resolveEnemyAnimProfileId(kind, role, charId, model.GetAttribute(ANIM_PROFILE_ATTR));
+	model.SetAttribute(ANIM_PROFILE_ATTR, animProfileId);
+	const basicSlot = getEnemyAnimProfile(animProfileId).slots.basicAttack;
+	const resolvedAttackId = hasCustomAnimId(basicSlot) ? basicSlot.animId! : attackId;
+	const anims = playMoveAnims(humanoid, resolvedAttackId, typeIs(charId, "string") ? fieldIdleOf(charId) : undefined);
 	attachEnemyPlate(model, name, kind, faction);
 	model.PivotTo(new CFrame(position));
 	model.Parent = Workspace;
