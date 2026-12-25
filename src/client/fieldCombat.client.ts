@@ -220,8 +220,12 @@ function doAttack(): void {
 	});
 }
 
-// City arrival and level gains share the server's cooldown acknowledgement.
-remotes.Ultimate.OnClientEvent.Connect((level?: number) => {
+// City arrival, level gains, and perfect-dodge cooldown reductions share the server's cooldown sync.
+remotes.Ultimate.OnClientEvent.Connect((level?: number, remainingCd?: number) => {
+	if (remainingCd !== undefined) {
+		ultReady = remainingCd <= 0 ? 0 : os.clock() + remainingCd;
+		return;
+	}
 	ultReady = 0;
 	if (level !== undefined) levelBurst(player, level);
 });
