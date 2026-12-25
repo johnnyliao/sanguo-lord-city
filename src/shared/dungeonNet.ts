@@ -43,7 +43,7 @@ export type DungeonStateMsg =
 			kind: "result"; dungeonId?: DungeonId; won: boolean;
 			/** 結束原因（選填）：cleared 通關、timeout 時間到、spawnFailed 生怪失敗、empty 所有人離開。 */
 			reason?: "cleared" | "timeout" | "spawnFailed" | "empty";
-			gold: number; shards: number; limited: boolean;
+			gold: number; shards: number; xp?: number; limited: boolean;
 			grade: DungeonGrade; deaths: number; clearSeconds: number;
 			/** 本場所有成員的戰績（選填）：依傷害、再依擊殺由高到低排。 */
 			scoreboard?: DungeonScoreRow[];

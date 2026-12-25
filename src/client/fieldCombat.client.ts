@@ -231,13 +231,13 @@ function doAttack(): void {
 }
 
 // City arrival, level gains, and perfect-dodge cooldown reductions share the server's cooldown sync.
-remotes.Ultimate.OnClientEvent.Connect((level?: number, remainingCd?: number) => {
+remotes.Ultimate.OnClientEvent.Connect((level?: number, remainingCd?: number, beforeLevel?: number) => {
 	if (remainingCd !== undefined) {
 		ultReady = remainingCd <= 0 ? 0 : os.clock() + remainingCd;
 		return;
 	}
 	ultReady = 0;
-	if (level !== undefined) levelBurst(player, level);
+	if (level !== undefined) levelBurst(player, level, beforeLevel);
 });
 
 /** aimed：按住瞄準後放開時的預覽方向；undefined＝短按，沿用原本面向。 */

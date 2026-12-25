@@ -1,3 +1,4 @@
+import { lordCombatStats, lordLevelOf } from "./rank";
 // 閃避（Dodge）：client -> server 的 Dodge（可靠 RemoteEvent，沒有參數）。伺服器驗證後在角色上放一個看不見的 ForceField（名稱 DodgeInvuln），
 // 持續 DODGE_IFRAMES 秒：Humanoid:TakeDamage 會被 ForceField 擋下，所以敵人打中也不扣血；同時記 DodgeInvulnUntil（伺服器時間）給需要的地方查。
 // 另外廣播 DodgeFx(userId, dir) 給其他玩家看前滾翻（純視覺，用 UnreliableRemoteEvent，塞車時掉一包沒關係）。
@@ -56,4 +57,9 @@ export function isDodgeInvulnerable(character: Model | undefined): boolean {
 	if (!character) return false;
 	const untilAt = character.GetAttribute(DODGE_INVULN_ATTR);
 	return typeIs(untilAt, "number") && untilAt > game.GetService("Workspace").GetServerTimeNow();
+}
+
+/** 依主公等級套用閃避冷卻縮短（Lv.6 什長 -15%）。前後端共用。 */
+export function dodgeCooldownFor(player: Player): number {
+	return DODGE_COOLDOWN * lordCombatStats(lordLevelOf(player)).dodgeCooldownMult;
 }
