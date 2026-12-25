@@ -1,8 +1,10 @@
-// 黃巾試煉場地的美術布置（黃巾祭壇／營盤）：由 dungeon.server.ts 的 buildArena 呼叫。
-// 座標都是相對場地中心（地板頂面 y = 0）：玩家從 +Z 進場（z = ARRIVE_OFFSET），敵人在半徑 SPAWN_RING 的圈上出現，
-// 關主在正中央出現。所有實體擺設都放在斜角、場邊或 -Z 盡頭，離每個出生點至少幾格。
-// 貼地的裝飾（符陣、石環）一律 CanCollide／CanQuery／CanTouch = false，且頂面不高於地板 +0.05，
-// 不會擋路、不影響尋路，也不會被必殺預覽的貼地射線（RespectCanCollide）打到或和地面閃爍。
+// 副本場地美術主題工廠：依 DungeonDef.arena.theme 分派至對應主題建造器。
+// 預設內建 "yellow_turban"（黃巾祭壇／營盤）；未來新增「虎牢關」「赤壁」等副本時，
+// 只需在此呼叫 registerArenaTheme("hulao", builder) 註冊即可，無需修改 dungeon.server.ts。
+// 座標都是相對場地中心（地板頂面 y = 0），貼地裝飾一律 CanCollide／CanQuery／CanTouch = false。
+import type { ArenaThemeId, DungeonDef } from "shared/dungeons";
+
+export type ArenaBuilder = (model: Model, centre: Vector3, radius: number, def?: DungeonDef) => void;
 
 const WOOD = Color3.fromRGB(92, 60, 36);
 const DARK_WOOD = Color3.fromRGB(58, 40, 28);
@@ -185,26 +187,38 @@ function bossAltar(model: Model, radius: number): void {
 	part(model, "AltarDais", new Vector3(16, 0.04, 5), new CFrame(0, FLAT_Y, z + 3.5), STONE_DARK, Enum.Material.Slate);
 }
 
-/** 在已建好的場地模型上加上黃巾祭壇與營盤布置。centre 是地板頂面中心，radius 是 ARENA_RADIUS。 */
-export function dressArena(model: Model, centre: Vector3, radius: number): void {
+/** 黃巾試煉主題（八角祭壇＋四符文石柱＋戰旗＋火盆＋戰鼓＋天公祭壇）。 */
+function buildYellowTurbanArena(model: Model, centre: Vector3, radius: number): void {
 	const art = new Instance("Model");
 	art.Name = "YellowTurbanCamp";
 	const before = model.GetDescendants().size();
 	ritualFloor(art);
-	// 符文石柱：四個斜角，半徑 55%。
 	const pillarR = radius * 0.55;
 	for (const deg of [45, 135, 225, 315]) talismanPillar(art, polar(pillarR, deg, 0));
-	// 場邊：軍旗（斜角與東西側）、火盆、進場側的木柵與戰鼓。
 	for (const deg of [60, 120, 240, 300]) warBanner(art, polar(radius - 2.6, deg, 0));
 	for (const deg of [22.5, 75, 112.5, 157.5, 202.5, 247.5, 285, 337.5]) brazier(art, polar(radius - 3.2, deg, 0), false);
 	for (const deg of [14, 346]) palisade(art, polar(radius - 3, deg, 0), 4);
 	for (const side of [-1, 1]) warDrum(art, new CFrame(side * 12.5, 0, radius - 4.5));
 	bossAltar(art, radius);
-	// 以場地中心為準搬過去。
 	art.WorldPivot = new CFrame();
 	art.PivotTo(new CFrame(centre));
 	art.Parent = model;
 	let parts = 0;
 	for (const d of art.GetDescendants()) if (d.IsA("BasePart")) parts++;
-	print(`[dungeon] arena art: ${parts} parts (arena had ${before})`);
+	print(`[dungeon] arena art (yellow_turban): ${parts} parts (arena had ${before})`);
+}
+
+const ARENA_BUILDERS: Record<ArenaThemeId, ArenaBuilder> = {
+	yellow_turban: buildYellowTurbanArena,
+};
+
+/** 註冊新的副本場地美術主題（例如 "hulao"、"chibi"）。 */
+export function registerArenaTheme(theme: ArenaThemeId, builder: ArenaBuilder): void {
+	ARENA_BUILDERS[theme] = builder;
+}
+
+/** 依 theme 在已建好的場地模型上布置美術裝飾；未註冊主題時安全回退至 yellow_turban。 */
+export function dressArena(model: Model, centre: Vector3, radius: number, theme: ArenaThemeId = "yellow_turban", def?: DungeonDef): void {
+	const builder = ARENA_BUILDERS[theme] ?? buildYellowTurbanArena;
+	builder(model, centre, radius, def);
 }

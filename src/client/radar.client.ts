@@ -3,7 +3,7 @@
 // 方向：以鏡頭水平朝向為「上」，中央白色箭頭永遠朝上；外圈「北」跟著鏡頭轉。
 // 範圍：大地圖 160 格、副本 120 格；超出範圍的重要目標（副本入口、關主／精英、隊友）貼在圓盤邊緣顯示方向。
 // 點一下雷達收成「雷達」小膠囊，再點展開。任何選單或外觀預覽打開時整個隱藏。
-import { ENTRANCE } from "shared/dungeonConfig";
+import { listDungeons } from "shared/dungeons";
 import { IN_DUNGEON } from "shared/dungeonNet";
 import { marketPadPosition, SPAWN_POSITION } from "shared/mapLayout";
 import { EDGE, entryRect, giftRect, isCompact, isPortrait, lordSize, shownGuideCard, TOP } from "./hudLayout";
@@ -26,7 +26,7 @@ const PILL_HEIGHT = 44;
 const PILL_WIDTH = 76;
 const ENEMY_DOTS = 24;
 const PLAYER_DOTS = 12;
-const LANDMARK_DOTS = 6;
+const LANDMARK_DOTS = math.max(6, listDungeons().size() + 5);
 /** 副本隊友面板：寬 176，手機縮 0.9（dungeon.client.ts 的 PARTY_WIDTH）。 */
 const PARTY_RIGHT = EDGE + 176;
 
@@ -260,7 +260,7 @@ interface Landmark {
 	important: boolean;
 }
 const landmarks: Landmark[] = [
-	{ pos: ENTRANCE, important: true },
+	...listDungeons().map((d): Landmark => ({ pos: d.entrance.position, important: true })),
 	{ pos: SPAWN_POSITION, important: false },
 	{ pos: marketPadPosition(), important: false },
 ];

@@ -1,7 +1,7 @@
-// 黃巾試煉的畫面：入口面板（單人／組隊、倒數、準備提示）、Roblox 頂列（和 GM 同一排、在 GM 左邊）的波數與倒數進度條和「離開副本」、
+// 副本畫面（資料驅動）：入口面板（單人／組隊、倒數、準備提示）、Roblox 頂列（和 GM 同一排、在 GM 左邊）的波數與倒數進度條和「離開副本」、
 // 離開確認視窗（倒數 3 秒才能確認）、通關結算（S／A／B／C 評級）。副本中暫時隱藏主城導引和左側主城按鈕。
 // 伺服器（dungeon.server.ts）決定能不能進場和發不發獎。
-import { DUNGEON_NAME, ENTRANCE, ENTRANCE_RANGE, MAX_PLAYERS, REWARDS_PER_DAY, TIME_LIMIT } from "shared/dungeonConfig";
+import { DEFAULT_DUNGEON_ID, getDungeonDef, listDungeons, type DungeonDef, type DungeonId } from "shared/dungeons";
 import { getDungeonRemotes, type DungeonOp, type DungeonScoreRow, type DungeonStateMsg, type LobbyView } from "shared/dungeonNet";
 import { EDGE, lordSize, TOP } from "./hudLayout";
 import { getDungeonRewardForGrade, type DungeonGrade } from "shared/dungeonRules";
@@ -41,16 +41,23 @@ const GRADE_COLORS: Record<DungeonGrade, Color3> = {
 	C: Color3.fromRGB(190, 190, 190),
 };
 
+let activeDungeonId: DungeonId = DEFAULT_DUNGEON_ID;
 let run: Extract<DungeonStateMsg, { kind: "run" }> | undefined;
 let result: Extract<DungeonStateMsg, { kind: "result" }> | undefined;
-let lobby: LobbyView | undefined;
-let rewardsLeft = REWARDS_PER_DAY;
+const lobbies = new Map<DungeonId, LobbyView | undefined>();
+let rewardsLeft = getDungeonDef(DEFAULT_DUNGEON_ID).rewards.rewardsPerDay;
 /** 確認視窗打開的時間；undefined 表示沒開。 */
 let confirmOpenedAt: number | undefined;
 
+function currentDef(): DungeonDef {
+	return getDungeonDef(activeDungeonId);
+}
+function currentLobby(): LobbyView | undefined {
+	return lobbies.get(activeDungeonId);
+}
 function request(op: DungeonOp): void {
 	cue("click");
-	remotes.DungeonRequest.FireServer(op);
+	remotes.DungeonRequest.FireServer(op, activeDungeonId);
 }
 function screen(name: string, order: number): ScreenGui {
 	const gui = new Instance("ScreenGui");
@@ -90,18 +97,13 @@ panel.Size = UDim2.fromOffset(WIDTH, HEIGHT + EXTRA_ROW);
 toy(panel, TOY.violet, new UDim(0, 20), 4);
 panel.Parent = menu;
 const scale = new Instance("UIScale", panel);
-outlined(panel, DUNGEON_NAME, 28, UDim2.fromOffset(240, 40), UDim2.fromOffset(18, 8), YELLOW).TextXAlignment = Enum.TextXAlignment.Left;
+const menuTitle = outlined(panel, "", 28, UDim2.fromOffset(240, 40), UDim2.fromOffset(18, 8), YELLOW);
+menuTitle.TextXAlignment = Enum.TextXAlignment.Left;
 const close = toyButton(panel, "Close", "×", TOY.red, UDim2.fromOffset(46, 42), UDim2.fromOffset(WIDTH - 58, 8), 28);
-outlined(panel, "打倒 3 波黃巾賊，再打敗關主！", 18, UDim2.fromOffset(WIDTH - 36, 26), UDim2.fromOffset(18, 56));
+const menuSubtitle = outlined(panel, "", 18, UDim2.fromOffset(WIDTH - 36, 26), UDim2.fromOffset(18, 56));
 const rewardLine = outlined(panel, "通關獎勵依評分：", 17, UDim2.fromOffset(WIDTH - 36, 26), UDim2.fromOffset(18, 84), YELLOW);
 rewardLine.RichText = true;
-rewardLine.Text = "通關獎勵依評分：" + (["S", "A", "B", "C"] as DungeonGrade[])
-	.map((g) => {
-		const r = getDungeonRewardForGrade(g);
-		return string.format('<font color="#%s">%s</font> %d金%d碎片', GRADE_COLORS[g].ToHex(), g, r.gold, r.shards);
-	})
-	.join("　");
-outlined(panel, "建議先在主城升級裝備再挑戰，死亡越少評分越高", 16, UDim2.fromOffset(WIDTH - 36, 24), UDim2.fromOffset(18, 112), WHITE);
+const menuTip = outlined(panel, "", 16, UDim2.fromOffset(WIDTH - 36, 24), UDim2.fromOffset(18, 112), WHITE);
 const info = outlined(panel, "", 17, UDim2.fromOffset(WIDTH - 36, 26), UDim2.fromOffset(18, 140));
 // 隊員名單：在隊伍裡（或看到有隊伍）時顯示，隊長標成黃色。
 const roster = outlined(panel, "", 16, UDim2.fromOffset(WIDTH - 36, 24), UDim2.fromOffset(18, 168), WHITE);
@@ -123,9 +125,25 @@ function memberName(userId: number): string | undefined {
 }
 
 function inLobby(): boolean {
+	const lobby = currentLobby();
 	return lobby !== undefined && lobby.members.includes(player.UserId);
 }
+let drawnMenuDungeonId: DungeonId | undefined;
 function drawMenu(): void {
+	const def = currentDef();
+	const lobby = currentLobby();
+	if (drawnMenuDungeonId !== def.id) {
+		drawnMenuDungeonId = def.id;
+		menuTitle.Text = def.name;
+		menuSubtitle.Text = def.subtitle;
+		menuTip.Text = def.tip;
+		rewardLine.Text = "通關獎勵依評分：" + (["S", "A", "B", "C"] as DungeonGrade[])
+			.map((g) => {
+				const r = getDungeonRewardForGrade(g, def);
+				return string.format('<font color="#%s">%s</font> %d金%d碎片', GRADE_COLORS[g].ToHex(), g, r.gold, r.shards);
+			})
+			.join("　");
+	}
 	const mine = inLobby();
 	// 隊長是開隊伍的人（members[0]）；隊長離開後下一位自動接任。
 	const leader = mine && lobby !== undefined && lobby.members[0] === player.UserId;
@@ -134,7 +152,7 @@ function drawMenu(): void {
 	team.button.BackgroundColor3 = mine ? TOY.grey : TOY.green;
 	// 隊長：左邊「離開隊伍」、右邊「立即出發」並排；其他人維持原本的位置。
 	team.button.Position = UDim2.fromOffset(leader ? 18 : mine ? (WIDTH - 184) / 2 : WIDTH - 202, 204);
-	const count = lobby !== undefined ? string.format("%d/%d", lobby.members.size(), MAX_PLAYERS) : "";
+	const count = lobby !== undefined ? string.format("%d/%d", lobby.members.size(), def.maxPlayers) : "";
 	team.word.Text = mine ? "離開隊伍" : lobby !== undefined ? "加入隊伍 " + count : "組隊挑戰";
 	roster.Visible = lobby !== undefined;
 	if (lobby !== undefined) {
@@ -156,24 +174,26 @@ function drawMenu(): void {
 		info.Text = rewardsLeft > 0 ? string.format("今天還能領獎 %d 次", rewardsLeft) : "今天的獎勵領完了，還是可以挑戰";
 		info.TextColor3 = WHITE;
 	}
-	lobbyButtons.refresh(lobby, menu.Enabled, run !== undefined || result !== undefined);
+	lobbyButtons.refresh(lobby, menu.Enabled, run !== undefined || result !== undefined, def, lobbies);
 }
 function showMenu(open: boolean): void {
 	menu.Enabled = open;
 	if (open) drawMenu();
-	else lobbyButtons.refresh(lobby, false, run !== undefined || result !== undefined);
+	else lobbyButtons.refresh(currentLobby(), false, run !== undefined || result !== undefined, currentDef(), lobbies);
 }
 function nearEntrance(): boolean {
 	const at = player.Character?.GetPivot().Position;
-	return at !== undefined && new Vector3(at.X - ENTRANCE.X, 0, at.Z - ENTRANCE.Z).Magnitude <= ENTRANCE_RANGE;
+	const ent = currentDef().entrance;
+	return at !== undefined && new Vector3(at.X - ent.position.X, 0, at.Z - ent.position.Z).Magnitude <= ent.range;
 }
 
 solo.button.Activated.Connect(() => request("solo"));
 start.button.Activated.Connect(() => {
+	const lobby = currentLobby();
 	if (!inLobby() || lobby === undefined || lobby.members[0] !== player.UserId) return;
 	request("start");
 });
-team.button.Activated.Connect(() => request(inLobby() ? "leave" : lobby !== undefined ? "join" : "open"));
+team.button.Activated.Connect(() => request(inLobby() ? "leave" : currentLobby() !== undefined ? "join" : "open"));
 close.button.Activated.Connect(() => {
 	// 關掉面板就看不到倒數，所以同時退出隊伍。
 	if (inLobby()) request("leave");
@@ -339,7 +359,8 @@ function drawRun(): void {
 	timeWord.Text = clock(left);
 	timeWord.TextColor3 = left <= 30 ? RED : YELLOW;
 	timeBar.fill.BackgroundColor3 = left <= 30 ? RED : YELLOW;
-	timeBar.fill.Size = UDim2.fromScale(math.clamp(left / TIME_LIMIT, 0, 1), 1);
+	const limit = getDungeonDef(run.dungeonId ?? activeDungeonId).timeLimit;
+	timeBar.fill.Size = UDim2.fromScale(math.clamp(left / limit, 0, 1), 1);
 	drawConfirm();
 }
 function drawResult(): void {
@@ -431,7 +452,9 @@ const PARTY_WIDTH = 176;
 const PARTY_HEAD = 24;
 const PARTY_ROW = 36;
 const PARTY_PAD = 6;
-const PARTY_MAX = MAX_PLAYERS - 1;
+let MAX_PARTY_SIZE = 4;
+for (const d of listDungeons()) if (d.maxPlayers > MAX_PARTY_SIZE) MAX_PARTY_SIZE = d.maxPlayers;
+const PARTY_MAX = MAX_PARTY_SIZE - 1;
 
 const party = new Instance("Frame");
 party.Name = "Party";
@@ -645,7 +668,7 @@ const score = (() => {
 	];
 	for (const [text, x, w, align] of cols) cell(box, text, x, w, 1, SCORE.head - 2, align, YELLOW);
 	const rows: ScoreRowUi[] = [];
-	for (let i = 0; i < MAX_PLAYERS; i++) {
+	for (let i = 0; i < MAX_PARTY_SIZE; i++) {
 		const row = new Instance("Frame");
 		row.Name = "Row" + (i + 1);
 		row.BackgroundColor3 = WHITE;
@@ -673,7 +696,7 @@ const score = (() => {
 
 /** 依 scoreboard 畫排行並調整結算卡大小；沒有（舊伺服器）或只有一位成員時維持原本的結算卡。 */
 function drawScoreboard(rows: DungeonScoreRow[] | undefined): void {
-	const list = rows !== undefined ? rows.filter((_, i) => i < MAX_PLAYERS) : [];
+	const list = rows !== undefined ? rows.filter((_, i) => i < MAX_PARTY_SIZE) : [];
 	const show = list.size() >= 2;
 	score.box.Visible = show;
 	if (!show) {
@@ -715,7 +738,7 @@ function drawScoreboard(rows: DungeonScoreRow[] | undefined): void {
 // 放在獨立的 ScreenGui（不受頂列內縮影響），座標才和 WorldToViewportPoint 一致。
 
 const POINTER = {
-	max: MAX_PLAYERS - 1,
+	max: MAX_PARTY_SIZE - 1,
 	/** 離隊友這麼近就不顯示。 */
 	nearDist: 12,
 	/** 箭頭離左右與下緣的距離。 */
@@ -852,23 +875,28 @@ function receive(msg: DungeonStateMsg): void {
 		notify("reply", msg.message);
 	} else if (msg.kind === "menu") {
 		if (player.GetAttribute("InTutorial") === true) return;
-		lobby = msg.lobby;
+		activeDungeonId = msg.dungeonId ?? DEFAULT_DUNGEON_ID;
+		lobbies.set(activeDungeonId, msg.lobby);
 		rewardsLeft = msg.rewardsLeft;
 		cue("click");
 		showMenu(true);
 	} else if (msg.kind === "lobby") {
-		lobby = msg.lobby;
-		if (menu.Enabled) drawMenu();
-		else lobbyButtons.refresh(lobby, false, run !== undefined || result !== undefined);
+		const id = msg.dungeonId ?? DEFAULT_DUNGEON_ID;
+		lobbies.set(id, msg.lobby);
+		if (menu.Enabled && id === activeDungeonId) drawMenu();
+		else lobbyButtons.refresh(currentLobby(), menu.Enabled, run !== undefined || result !== undefined, currentDef(), lobbies);
 	} else if (msg.kind === "recruit") {
-		showRecruit(msg, lobby, menu.Enabled, run !== undefined || result !== undefined);
+		const id = msg.dungeonId ?? DEFAULT_DUNGEON_ID;
+		showRecruit(msg, lobbies.get(id), menu.Enabled, run !== undefined || result !== undefined);
 	} else if (msg.kind === "run") {
 		if (run === undefined) confirmOpenedAt = undefined;
+		if (msg.dungeonId !== undefined) activeDungeonId = msg.dungeonId;
 		run = msg;
 		result = undefined;
 		showMenu(false);
 		syncHud();
 	} else if (msg.kind === "result") {
+		if (msg.dungeonId !== undefined) activeDungeonId = msg.dungeonId;
 		run = undefined;
 		confirmOpenedAt = undefined;
 		result = msg;
@@ -890,5 +918,5 @@ while (true) {
 		else showMenu(false);
 	}
 	if (run !== undefined || result !== undefined) syncHud();
-	lobbyButtons.refresh(lobby, menu.Enabled, run !== undefined || result !== undefined);
+	lobbyButtons.refresh(currentLobby(), menu.Enabled, run !== undefined || result !== undefined, currentDef(), lobbies);
 }

@@ -1,6 +1,7 @@
-// 背景音樂控制：主城（City_Guzheng）、野外／教學戰（Field_WarDrums）、黃巾試煉副本（強化戰鼓節奏與音量）與張遼二階段狂暴（最高張力）。
-// 全程僅沿用既有已驗證 APM Music ID，於 Heartbeat 平滑補間音量與 PlaybackSpeed，不建立額外 Tween、離開副本立即平順切回主城。
-import { getDungeonRemotes, IN_DUNGEON, type DungeonStateMsg } from "shared/dungeonNet";
+// 背景音樂控制：主城（City_GhostProtocol）、野外／教學戰（Field_WarDrums）、副本（依 DungeonDef.atmosphere.bgm 強化戰鼓節奏與音量）與關主二階段狂暴。
+// 全程僅沿用既有已驗證音樂 ID，於 Heartbeat 平滑補間音量與 PlaybackSpeed，離開副本立即平順切回主城。
+import { getDungeonDef } from "shared/dungeons";
+import { DUNGEON_ID, getDungeonRemotes, IN_DUNGEON, type DungeonStateMsg } from "shared/dungeonNet";
 import { getEnemySkillRemotes, type EnemyImpactPayload } from "shared/enemySkillNet";
 import { MAP_RADIUS, WILD_INNER } from "shared/mapLayout";
 
@@ -95,8 +96,9 @@ game.GetService("RunService").Heartbeat.Connect((dt) => {
 
 	const clampedDt = math.min(dt, 0.1);
 	const step = clampedDt / 1.8;
-	const fieldTargetVol = active === field ? (inDungeon ? (bossEnraged ? 0.364 : 0.278) : 0.18) : 0;
-	const fieldTargetSpeed = inDungeon ? (bossEnraged ? 1.18 : 1.08) : 1.0;
+	const bgm = inDungeon ? getDungeonDef(player.GetAttribute(DUNGEON_ID)).atmosphere.bgm : undefined;
+	const fieldTargetVol = active === field ? (bgm ? (bossEnraged ? bgm.enragedVolume : bgm.volume) : 0.18) : 0;
+	const fieldTargetSpeed = bgm ? (bossEnraged ? bgm.enragedSpeed : bgm.speed) : 1.0;
 
 	fade(city, active === city ? 0.231 : 0, step * 0.231);
 	fade(field, fieldTargetVol, step * math.max(0.18, math.max(fieldTargetVol, field.Volume)));
