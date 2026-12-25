@@ -464,8 +464,97 @@ function tryAttachStoredBow(model: Model, hand: BasePart): boolean {
 	return true;
 }
 
-/** 給遠程黃巾弓兵在左手掛上長弓，讓玩家一眼分辨。 */
+/** 背部軀幹：R15 優先 UpperTorso，R6 退回 Torso。 */
+function findQuiverTorso(model: Model): BasePart | undefined {
+	for (const name of ["UpperTorso", "Torso"]) {
+		const p = model.FindFirstChild(name);
+		if (p?.IsA("BasePart")) return p;
+	}
+	return undefined;
+}
+
+/** 給遠程黃巾弓兵在背部斜掛皮革箭筒＋4 支露頭羽箭（筒口朝右肩後側，對應起手抽箭動作）。 */
+function attachQuiverVisual(model: Model): void {
+	if (model.FindFirstChild("Quiver")) return;
+	const torso = findQuiverTorso(model);
+	if (!torso) return;
+
+	const s = math.max(model.GetScale(), 0.1);
+	const quiver = new Instance("Model");
+	quiver.Name = "Quiver";
+
+	const leather = Color3.fromRGB(92, 56, 32);
+	const leatherDark = Color3.fromRGB(62, 36, 20);
+	const brass = Color3.fromRGB(186, 144, 58);
+	const shaftColor = Color3.fromRGB(196, 154, 92);
+	const fletchColor = Color3.fromRGB(238, 202, 64);
+
+	// 貼在背部後方外側（+Z），斜向傾倒使筒口露出右肩後側（+X, +Y），方便右手反手抽箭。
+	const backZ = torso.Size.Z * 0.5 + 0.34 * s;
+	const baseCf = torso.CFrame.mul(new CFrame(0.06 * s, 0.08 * s, backZ)).mul(CFrame.Angles(0.08, 0, -0.46));
+
+	function addCylinder(name: string, len: number, diam: number, localY: number, color: Color3, mat: Enum.Material): void {
+		const p = new Instance("Part");
+		p.Name = name;
+		p.Shape = Enum.PartType.Cylinder;
+		p.Size = new Vector3(len * s, diam * s, diam * s);
+		p.Color = color;
+		p.Material = mat;
+		prepHeldPart(p);
+		// Roblox Cylinder 軸線在 X 軸，旋轉 90° 讓筒身沿局部 Y 軸延伸。
+		p.CFrame = baseCf.mul(new CFrame(0, localY * s, 0)).mul(CFrame.Angles(0, 0, math.pi * 0.5));
+		p.Parent = quiver;
+		weldHeld(torso!, p);
+	}
+
+	addCylinder("QuiverBody", 1.85, 0.5, 0, leather, Enum.Material.Fabric);
+	addCylinder("QuiverBase", 0.16, 0.44, -0.92, leatherDark, Enum.Material.SmoothPlastic);
+	addCylinder("QuiverRim", 0.18, 0.58, 0.9, brass, Enum.Material.Metal);
+	addCylinder("QuiverBandUpper", 0.14, 0.54, 0.36, brass, Enum.Material.Metal);
+	addCylinder("QuiverBandLower", 0.14, 0.53, -0.36, leatherDark, Enum.Material.SmoothPlastic);
+
+	// 4 支斜插露頭羽箭，從筒口上方探出，鮮黃箭羽清晰可見。
+	const arrowOffsets: Array<[number, number, number, number]> = [
+		[-0.1, 0.06, 0.1, -0.08],
+		[0.09, 0.08, -0.08, 0.09],
+		[-0.04, -0.09, 0.06, 0.12],
+		[0.11, -0.07, -0.1, -0.06],
+	];
+	for (let i = 0; i < arrowOffsets.size(); i++) {
+		const [ox, oz, rx, rz] = arrowOffsets[i];
+		const arrowCf = baseCf
+			.mul(new CFrame(ox * s, 1.18 * s, oz * s))
+			.mul(CFrame.Angles(rx, 0, rz));
+
+		const shaft = new Instance("Part");
+		shaft.Name = `QuiverArrowShaft${i + 1}`;
+		shaft.Size = new Vector3(0.09 * s, 0.95 * s, 0.09 * s);
+		shaft.Color = shaftColor;
+		shaft.Material = Enum.Material.Wood;
+		prepHeldPart(shaft);
+		shaft.CFrame = arrowCf;
+		shaft.Parent = quiver;
+		weldHeld(torso, shaft);
+
+		for (const yaw of [0, math.pi * 0.5]) {
+			const fletch = new Instance("Part");
+			fletch.Name = `QuiverArrowFletch${i + 1}`;
+			fletch.Size = new Vector3(0.05 * s, 0.38 * s, 0.3 * s);
+			fletch.Color = fletchColor;
+			fletch.Material = Enum.Material.SmoothPlastic;
+			prepHeldPart(fletch);
+			fletch.CFrame = arrowCf.mul(new CFrame(0, 0.34 * s, 0)).mul(CFrame.Angles(0, yaw, 0));
+			fletch.Parent = quiver;
+			weldHeld(torso, fletch);
+		}
+	}
+
+	quiver.Parent = model;
+}
+
+/** 給遠程黃巾弓兵在左手掛上長弓，並在背部斜掛皮革箭筒＋露頭羽箭，讓玩家一眼分辨。 */
 export function attachRangedVisual(model: Model): void {
+	attachQuiverVisual(model);
 	const hand = findBowHand(model);
 	if (!hand) return;
 	if (tryAttachStoredBow(model, hand)) return;

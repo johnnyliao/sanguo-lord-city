@@ -2,6 +2,8 @@
 // 由 enemyAnimController.client.ts 的單一 PreAnimation 歸還＋PreSimulation 套用管線驅動，
 // 不另開 RunService 連線，避免多個系統互搶 Motor6D.Transform。
 import { getModelAnimProfile, type EnemyAnimProfile, type EnemyAnimSlotName } from "shared/enemyAnimProfiles";
+
+const GuiService = game.GetService("GuiService");
 import type { EnemyImpactKind, EnemyTelegraphKind, EnemyTelegraphPayload } from "shared/enemySkillNet";
 
 const CHARGE_MAX_SAFETY = 3.0;
@@ -11,11 +13,19 @@ export type ApplyJointFn = (joint: EnemyJoint | undefined, ownWorldRot: CFrame, 
 
 export interface EnemyJointMap {
 	waist?: EnemyJoint;
+	neck?: EnemyJoint;
 	leftShoulder?: EnemyJoint;
 	leftElbow?: EnemyJoint;
 	rightShoulder?: EnemyJoint;
 	rightElbow?: EnemyJoint;
 	all: EnemyJoint[];
+}
+
+export interface BowVisualState {
+	readonly phase: "windup" | "recover";
+	readonly nocked: boolean;
+	readonly draw: number;
+	readonly recoverSec: number;
 }
 
 type PosePhase = "windup" | "charging" | "strike" | "recover";
@@ -55,15 +65,16 @@ function findJoint(model: Model, name: string): EnemyJoint | undefined {
 
 export function collectEnemyJoints(model: Model): EnemyJointMap {
 	const waist = findJoint(model, "Waist");
+	const neck = findJoint(model, "Neck");
 	const leftShoulder = findJoint(model, "LeftShoulder");
 	const leftElbow = findJoint(model, "LeftElbow");
 	const rightShoulder = findJoint(model, "RightShoulder");
 	const rightElbow = findJoint(model, "RightElbow");
 	const all: EnemyJoint[] = [];
-	for (const j of [waist, leftShoulder, leftElbow, rightShoulder, rightElbow]) {
+	for (const j of [waist, neck, leftShoulder, leftElbow, rightShoulder, rightElbow]) {
 		if (j) all.push(j);
 	}
-	return { waist, leftShoulder, leftElbow, rightShoulder, rightElbow, all };
+	return { waist, neck, leftShoulder, leftElbow, rightShoulder, rightElbow, all };
 }
 
 export function easeOutCubic(t: number): number {
@@ -87,6 +98,10 @@ export function worldRot(basis: CFrame, inv: CFrame, pitch: number, yaw: number,
 	return basis.mul(CFrame.Angles(pitch, yaw, roll)).mul(inv);
 }
 
+function lerpNum(a: number, b: number, t: number): number {
+	return a + (b - a) * t;
+}
+
 function evalAimLine(
 	entry: PoseEntry,
 	j: EnemyJointMap,
@@ -98,16 +113,93 @@ function evalAimLine(
 	skipProcedural: boolean,
 ): boolean {
 	const cfg = profile.aimLine;
+	const waistPitchBase = cfg.waistPitch ?? -0.05;
+	const neckYawBase = cfg.neckCounterYaw ?? 0;
+
 	if (entry.phase === "windup") {
 		const elapsed = now - entry.startedAt;
+		const alpha = math.clamp(elapsed / math.max(0.15, entry.windupDur), 0, 1);
+
 		if (!skipProcedural) {
-			const w = easeOutCubic(elapsed / math.max(0.08, cfg.enterDuration));
-			const draw = easeInOutQuad(elapsed / math.max(0.2, entry.windupDur));
-			apply(j.waist, worldRot(basis, inv, -0.05, cfg.waistYaw, 0), w);
-			apply(j.leftShoulder, worldRot(basis, inv, cfg.leftShoulderPitch, 0.08, 0.1), w);
-			apply(j.leftElbow, worldRot(basis, inv, 0.14, 0, 0), w);
-			apply(j.rightShoulder, worldRot(basis, inv, cfg.rightShoulderPitch - 0.12 * draw, -0.18, 0.44 + 0.12 * draw), w);
-			apply(j.rightElbow, worldRot(basis, inv, cfg.rightElbowBase + cfg.rightElbowDraw * draw, 0, 0), w);
+			if (cfg.quiverDraw === true) {
+				// 四段式真實射箭：1) 0~24% 背後抽箭  2) 24~44% 搭箭上弦  3) 44~100% 側身拉滿蓄勁（尾段微抖）
+				const w = easeOutCubic(alpha / 0.14);
+				let waistPitch = waistPitchBase * 0.5;
+				let waistYaw = cfg.waistYaw * 0.55;
+				let neckYaw = neckYawBase * 0.55;
+				let lsPitch = cfg.leftShoulderPitch * 0.62;
+				let lsYaw = 0.04;
+				let lsRoll = 0.06;
+				let lePitch = 0.22;
+				let rsPitch = 2.42;
+				let rsYaw = -0.18;
+				let rsRoll = -0.28;
+				let rePitch = 1.56;
+
+				if (alpha < 0.24) {
+					// 第 1 段：右手反手伸向右肩後側箭筒抽箭，左手同步起弓
+					const k = easeOutCubic(alpha / 0.24);
+					waistPitch = lerpNum(0.02, waistPitchBase * 0.6, k);
+					waistYaw = lerpNum(0, cfg.waistYaw * 0.55, k);
+					neckYaw = lerpNum(0, neckYawBase * 0.55, k);
+					lsPitch = lerpNum(0.36, cfg.leftShoulderPitch * 0.66, k);
+					lePitch = lerpNum(0.18, 0.22, k);
+					rsPitch = lerpNum(0.25, 2.42, k);
+					rsYaw = lerpNum(0, -0.18, k);
+					rsRoll = lerpNum(0.08, -0.28, k);
+					rePitch = lerpNum(0.24, 1.56, k);
+				} else if (alpha < 0.44) {
+					// 第 2 段：把箭從右肩後帶到胸前搭上弓弦，左手伸直舉平托弓、腰部完全側身就位
+					const k = easeOutCubic((alpha - 0.24) / 0.2);
+					waistPitch = lerpNum(waistPitchBase * 0.6, waistPitchBase, k);
+					waistYaw = lerpNum(cfg.waistYaw * 0.55, cfg.waistYaw, k);
+					neckYaw = lerpNum(neckYawBase * 0.55, neckYawBase, k);
+					lsPitch = lerpNum(cfg.leftShoulderPitch * 0.66, cfg.leftShoulderPitch, k);
+					lsYaw = lerpNum(0.04, 0.06, k);
+					lsRoll = lerpNum(0.06, 0.08, k);
+					lePitch = lerpNum(0.22, 0.08, k);
+					rsPitch = lerpNum(2.42, 1.46, k);
+					rsYaw = lerpNum(-0.18, -0.22, k);
+					rsRoll = lerpNum(-0.28, 0.32, k);
+					rePitch = lerpNum(1.56, cfg.rightElbowBase, k);
+				} else {
+					// 第 3 段：穩定開弓拉滿（44~78%）＋滿弓蓄勁微抖動（78~100%）
+					const pullT = easeInOutQuad(math.clamp((alpha - 0.44) / 0.34, 0, 1));
+					const tremorAmt = cfg.fullDrawTremor ?? 0.022;
+					const canTremor = alpha >= 0.78 && !GuiService.ReducedMotionEnabled;
+					const tremorGain = canTremor ? (alpha - 0.78) / 0.22 : 0;
+					const tremor = canTremor ? math.sin(now * 48) * tremorAmt * tremorGain : 0;
+
+					waistPitch = waistPitchBase;
+					waistYaw = cfg.waistYaw * (1 + 0.06 * pullT);
+					neckYaw = neckYawBase * (1 + 0.04 * pullT);
+					lsPitch = cfg.leftShoulderPitch + tremor * 0.35;
+					lsYaw = 0.06;
+					lsRoll = 0.08;
+					lePitch = 0.06;
+					rsPitch = lerpNum(1.46, cfg.rightShoulderPitch, pullT) + tremor;
+					rsYaw = lerpNum(-0.22, -0.34, pullT);
+					rsRoll = lerpNum(0.32, 0.62, pullT) + tremor * 0.6;
+					rePitch = cfg.rightElbowBase + cfg.rightElbowDraw * pullT + tremor * 0.8;
+				}
+
+				apply(j.waist, worldRot(basis, inv, waistPitch, waistYaw, 0), w);
+				if (math.abs(neckYaw) > 0.001) {
+					apply(j.neck, worldRot(basis, inv, 0.03, neckYaw, 0), w);
+				}
+				apply(j.leftShoulder, worldRot(basis, inv, lsPitch, lsYaw, lsRoll), w);
+				apply(j.leftElbow, worldRot(basis, inv, lePitch, 0, 0), w);
+				apply(j.rightShoulder, worldRot(basis, inv, rsPitch, rsYaw, rsRoll), w);
+				apply(j.rightElbow, worldRot(basis, inv, rePitch, 0, 0), w);
+			} else {
+				const w = easeOutCubic(elapsed / math.max(0.08, cfg.enterDuration));
+				const draw = easeInOutQuad(elapsed / math.max(0.2, entry.windupDur));
+				apply(j.waist, worldRot(basis, inv, waistPitchBase, cfg.waistYaw, 0), w);
+				apply(j.leftShoulder, worldRot(basis, inv, cfg.leftShoulderPitch, 0.08, 0.1), w);
+				apply(j.leftElbow, worldRot(basis, inv, 0.14, 0, 0), w);
+				apply(j.rightShoulder, worldRot(basis, inv, cfg.rightShoulderPitch - 0.12 * draw, -0.18, 0.44 + 0.12 * draw), w);
+				apply(j.rightElbow, worldRot(basis, inv, cfg.rightElbowBase + cfg.rightElbowDraw * draw, 0, 0), w);
+			}
 		}
 		if (elapsed >= entry.windupDur + 0.05) {
 			entry.phase = "recover";
@@ -119,14 +211,71 @@ function evalAimLine(
 	const t = (now - entry.phaseStartedAt) / math.max(0.05, entry.phaseDur);
 	if (t >= 1) return false;
 	if (!skipProcedural) {
-		const w = 1 - easeInOutQuad(t);
-		apply(j.waist, worldRot(basis, inv, -0.03, cfg.waistYaw * 0.76, 0), w);
-		apply(j.leftShoulder, worldRot(basis, inv, cfg.leftShoulderPitch - 0.06, 0.05, 0.08), w);
-		apply(j.leftElbow, worldRot(basis, inv, 0.12, 0, 0), w);
-		apply(j.rightShoulder, worldRot(basis, inv, 0.72, -0.25, 0.58), w);
-		apply(j.rightElbow, worldRot(basis, inv, 0.65, 0, 0), w);
+		if (cfg.quiverDraw === true) {
+			// 第 4 段：放箭瞬間左手微揚後座力、右手沿臉側向後下方鬆弦隨揮，再平滑回正
+			const recoilKick = cfg.recoilLeftPitch ?? 0.14;
+			const ftRightPitch = cfg.followThroughRightPitch ?? 0.52;
+			const ftRightRoll = cfg.followThroughRightRoll ?? 0.78;
+			const ftRightElbow = cfg.followThroughRightElbow ?? 0.56;
+			if (t < 0.3) {
+				const k = easeOutCubic(t / 0.3);
+				const kickCurve = math.sin(k * math.pi);
+				apply(j.waist, worldRot(basis, inv, waistPitchBase * (1 - 0.35 * k), lerpNum(cfg.waistYaw * 1.06, cfg.waistYaw * 0.72, k), 0), 1);
+				if (math.abs(neckYawBase) > 0.001) {
+					apply(j.neck, worldRot(basis, inv, 0.02, lerpNum(neckYawBase * 1.04, neckYawBase * 0.68, k), 0), 1);
+				}
+				apply(j.leftShoulder, worldRot(basis, inv, cfg.leftShoulderPitch + recoilKick * kickCurve, 0.06, 0.08 + 0.06 * kickCurve), 1);
+				apply(j.leftElbow, worldRot(basis, inv, 0.06 + 0.08 * k, 0, 0), 1);
+				apply(j.rightShoulder, worldRot(basis, inv, lerpNum(cfg.rightShoulderPitch, ftRightPitch, k), lerpNum(-0.34, -0.46, k), lerpNum(0.62, ftRightRoll, k)), 1);
+				apply(j.rightElbow, worldRot(basis, inv, lerpNum(cfg.rightElbowBase + cfg.rightElbowDraw, ftRightElbow, k), 0, 0), 1);
+			} else {
+				const w = 1 - easeInOutQuad((t - 0.3) / 0.7);
+				apply(j.waist, worldRot(basis, inv, waistPitchBase * 0.65, cfg.waistYaw * 0.72, 0), w);
+				if (math.abs(neckYawBase) > 0.001) {
+					apply(j.neck, worldRot(basis, inv, 0.02, neckYawBase * 0.68, 0), w);
+				}
+				apply(j.leftShoulder, worldRot(basis, inv, cfg.leftShoulderPitch, 0.05, 0.08), w);
+				apply(j.leftElbow, worldRot(basis, inv, 0.14, 0, 0), w);
+				apply(j.rightShoulder, worldRot(basis, inv, ftRightPitch, -0.46, ftRightRoll), w);
+				apply(j.rightElbow, worldRot(basis, inv, ftRightElbow, 0, 0), w);
+			}
+		} else {
+			const w = 1 - easeInOutQuad(t);
+			apply(j.waist, worldRot(basis, inv, -0.03, cfg.waistYaw * 0.76, 0), w);
+			apply(j.leftShoulder, worldRot(basis, inv, cfg.leftShoulderPitch - 0.06, 0.05, 0.08), w);
+			apply(j.leftElbow, worldRot(basis, inv, 0.12, 0, 0), w);
+			apply(j.rightShoulder, worldRot(basis, inv, 0.72, -0.25, 0.58), w);
+			apply(j.rightElbow, worldRot(basis, inv, 0.65, 0, 0), w);
+		}
 	}
 	return true;
+}
+
+/** 回傳弓兵目前拉弓／放箭的視覺狀態（供 archerBowVisual.ts 同步驅動 V 字拉弦、搭箭與回彈弦震）。 */
+export function getAimLineBowState(model: Model, now: number): BowVisualState | undefined {
+	const entry = posesByModel.get(model);
+	if (!entry || entry.kind !== "aimLine") return undefined;
+	const cfg = getModelAnimProfile(model).aimLine;
+	if (entry.phase === "windup") {
+		const alpha = math.clamp((now - entry.startedAt) / math.max(0.15, entry.windupDur), 0, 1);
+		if (cfg.quiverDraw === true) {
+			if (alpha < 0.24) {
+				return { phase: "windup", nocked: false, draw: 0, recoverSec: 0 };
+			}
+			if (alpha < 0.44) {
+				const nocked = alpha >= 0.28;
+				const preDraw = nocked ? easeInOutQuad((alpha - 0.28) / 0.16) * 0.12 : 0;
+				return { phase: "windup", nocked, draw: preDraw, recoverSec: 0 };
+			}
+			const pullT = easeInOutQuad(math.clamp((alpha - 0.44) / 0.34, 0, 1));
+			return { phase: "windup", nocked: true, draw: 0.12 + 0.88 * pullT, recoverSec: 0 };
+		}
+		return { phase: "windup", nocked: true, draw: easeInOutQuad(alpha), recoverSec: 0 };
+	}
+	if (entry.phase === "recover") {
+		return { phase: "recover", nocked: false, draw: 0, recoverSec: math.max(0, now - entry.phaseStartedAt) };
+	}
+	return undefined;
 }
 
 function evalHeavyWindup(

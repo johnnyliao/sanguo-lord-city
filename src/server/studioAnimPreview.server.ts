@@ -1,0 +1,165 @@
+// 伺服器：Studio 專用「一鍵展示弓兵」預覽生成工具（嚴格限定 RunService.IsStudio()，正式服與測試場完全不啟用）。
+import { ANIM_PREVIEW_TAG, ANIM_PROFILE_ATTR, type EnemyAnimProfileId } from "shared/enemyAnimProfiles";
+import { attachRangedVisual } from "./enemySkills";
+
+const RunService = game.GetService("RunService");
+
+if (RunService.IsStudio()) {
+	const CollectionService = game.GetService("CollectionService");
+	const Players = game.GetService("Players");
+	const ReplicatedStorage = game.GetService("ReplicatedStorage");
+	const ServerStorage = game.GetService("ServerStorage");
+	const Workspace = game.GetService("Workspace");
+
+	const REMOTE_NAME = "StudioAnimPreview";
+	const IDLE_ANIM_ID = "rbxassetid://507766388";
+
+	interface PreviewPreset {
+		readonly id: EnemyAnimProfileId;
+		readonly label: string;
+		readonly avatarTemplate: string;
+		readonly role: "ranged" | "melee";
+		readonly scale: number;
+		readonly attachVisual: (model: Model) => void;
+	}
+
+	/** 預留可擴充兵種展示表：未來加「展示張遼」「展示精英」只需新增一筆設定。 */
+	const PREVIEW_PRESETS: Partial<Record<EnemyAnimProfileId, PreviewPreset>> = {
+		bow_archer: {
+			id: "bow_archer",
+			label: "展示用黃巾弓兵",
+			avatarTemplate: "xiaobing_huangjin",
+			role: "ranged",
+			scale: 1,
+			attachVisual: attachRangedVisual,
+		},
+	};
+
+	let remote = ReplicatedStorage.FindFirstChild(REMOTE_NAME) as RemoteEvent | undefined;
+	if (!remote) {
+		remote = new Instance("RemoteEvent");
+		remote.Name = REMOTE_NAME;
+		remote.Parent = ReplicatedStorage;
+	}
+
+	const activeByUserId = new Map<number, Model>();
+
+	function destroyPreview(userId: number): void {
+		const existing = activeByUserId.get(userId);
+		activeByUserId.delete(userId);
+		if (existing && existing.Parent) {
+			existing.Destroy();
+		}
+	}
+
+	function resolveGroundPosition(playerChar: Model, targetPos: Vector3, fallbackY: number): number {
+		const params = new RaycastParams();
+		params.FilterType = Enum.RaycastFilterType.Exclude;
+		params.FilterDescendantsInstances = [playerChar];
+		params.RespectCanCollide = true;
+		const hit = Workspace.Raycast(new Vector3(targetPos.X, targetPos.Y + 12, targetPos.Z), new Vector3(0, -32, 0), params);
+		return hit ? hit.Position.Y : fallbackY;
+	}
+
+	function spawnPreviewModel(player: Player, preset: PreviewPreset): Model | undefined {
+		const ch = player.Character;
+		const playerRoot = ch?.FindFirstChild("HumanoidRootPart");
+		if (!ch || !playerRoot?.IsA("BasePart")) return undefined;
+
+		const tpl = ServerStorage.FindFirstChild("Avatars")?.FindFirstChild(preset.avatarTemplate);
+		if (!tpl || !tpl.IsA("Model")) return undefined;
+
+		const model = tpl.Clone();
+		model.Name = `StudioPreview_${preset.id}`;
+
+		for (const d of model.GetDescendants()) {
+			if (!d.IsA("BasePart")) continue;
+			d.Anchored = d.Name === "HumanoidRootPart";
+			d.CanCollide = false;
+			d.CanQuery = false;
+			d.CanTouch = false;
+		}
+		if (preset.scale !== 1) {
+			model.ScaleTo(model.GetScale() * preset.scale);
+		}
+
+		const hum = model.FindFirstChildOfClass("Humanoid");
+		const root = model.FindFirstChild("HumanoidRootPart");
+		if (!hum || !root?.IsA("BasePart")) {
+			model.Destroy();
+			return undefined;
+		}
+
+		hum.MaxHealth = math.huge;
+		hum.Health = math.huge;
+		hum.WalkSpeed = 0;
+		hum.JumpPower = 0;
+		hum.AutoRotate = false;
+		hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None;
+		for (const st of [Enum.HumanoidStateType.FallingDown, Enum.HumanoidStateType.Ragdoll]) {
+			hum.SetStateEnabled(st, false);
+		}
+
+		// 在玩家正前方約 8 格地面生成，面朝玩家右側方便從側面近距離檢視拉弓、箭筒與雙手揮弓。
+		const look = playerRoot.CFrame.LookVector;
+		const flatFwd = new Vector3(look.X, 0, look.Z);
+		const fwd = flatFwd.Magnitude > 0.05 ? flatFwd.Unit : new Vector3(0, 0, -1);
+		const sideFace = fwd.Cross(Vector3.yAxis).Unit;
+		const rawPos = playerRoot.Position.add(fwd.mul(8));
+		const playerHum = ch.FindFirstChildOfClass("Humanoid");
+		const fallbackFloorY = playerRoot.Position.Y - (playerHum ? playerHum.HipHeight + playerRoot.Size.Y * 0.5 : 3);
+		const floorY = resolveGroundPosition(ch, rawPos, fallbackFloorY);
+		const spawnY = floorY + hum.HipHeight + root.Size.Y * 0.5;
+		const spawnPos = new Vector3(rawPos.X, spawnY, rawPos.Z);
+		model.PivotTo(CFrame.lookAt(spawnPos, spawnPos.add(sideFace)));
+
+		model.SetAttribute(ANIM_PROFILE_ATTR, preset.id);
+		model.SetAttribute("EnemyRole", preset.role);
+		model.Parent = Workspace;
+
+		// 先 Parent 到 Workspace 再掛弓與箭筒並啟動 R15 基礎待機軌，與實戰弓兵一致。
+		preset.attachVisual(model);
+		CollectionService.AddTag(model, ANIM_PREVIEW_TAG);
+
+		let animator = hum.FindFirstChildOfClass("Animator");
+		if (!animator) {
+			animator = new Instance("Animator");
+			animator.Parent = hum;
+		}
+		const idleAnim = new Instance("Animation");
+		idleAnim.AnimationId = IDLE_ANIM_ID;
+		const [ok, track] = pcall(() => animator!.LoadAnimation(idleAnim));
+		if (ok && track) {
+			const t = track as AnimationTrack;
+			t.Looped = true;
+			t.Play(0.1);
+		}
+
+		return model;
+	}
+
+	remote.OnServerEvent.Connect((player, action, presetArg) => {
+		if (action === "remove") {
+			destroyPreview(player.UserId);
+			remote!.FireClient(player, undefined);
+			return;
+		}
+		if (action !== "toggle") return;
+		if (activeByUserId.has(player.UserId)) {
+			destroyPreview(player.UserId);
+			remote!.FireClient(player, undefined);
+			return;
+		}
+		const presetId = (typeIs(presetArg, "string") ? presetArg : "bow_archer") as EnemyAnimProfileId;
+		const preset = PREVIEW_PRESETS[presetId] ?? PREVIEW_PRESETS.bow_archer;
+		if (!preset) return;
+		const model = spawnPreviewModel(player, preset);
+		if (!model) return;
+		activeByUserId.set(player.UserId, model);
+		remote!.FireClient(player, model, preset.id);
+	});
+
+	Players.PlayerRemoving.Connect((player) => {
+		destroyPreview(player.UserId);
+	});
+}
