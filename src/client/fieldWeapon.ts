@@ -1,3 +1,4 @@
+import { startFanIdle, fanIdleFor } from "./fanIdle";
 import { BEAM_CHARGE, BEAM_HITS, BEAM_LOCK, beamTickAt } from "shared/chargedBeam";
 import { armById, starterArm } from "shared/armory";
 import { attachArm } from "./armoryModels";
@@ -28,6 +29,7 @@ export function equipFieldWeapon(model: Model, weapon: LordWeapon, id?: string):
 	model.SetAttribute("FieldWeapon", undefined);
 	if (!attachArm(model, item)) return;
 	model.SetAttribute("FieldWeapon", key);
+	if (weapon === "fan") startFanIdle(model, model.FindFirstChild("Weapon")!);
 	const root = model.FindFirstChild("HumanoidRootPart");
 	if (weapon !== "spear" || !root?.IsA("BasePart") || game.GetService("Players").GetPlayerFromCharacter(model) === undefined) return;
 	initWeaponPose(model, "zhaoyun", root);
@@ -138,6 +140,8 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 	let swingNo = 0;
 	let swingAge = 0;
 	const pose = createBladePose(model, fan, weld, fan, { onSlash: (active) => ribbon(active && !basic) });
+	const carry = fanIdleFor(held);
+	if (carry) carry.attacking = () => pose.isPlaying();
 	const sweepFan = (n: number) => {
 		const arc = FAN_ARCS[n - 1];
 		const [, mid, contact] = FAN_COMBO[n - 1].time;
@@ -175,13 +179,20 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 		swingAge += elapsed;
 		pose.update(elapsed);
 	});
-	prepareAll(held, 4, (i) => pose.prepare(FAN_COMBO[i]));
+	// The attack solver caches its keys against the unmodified grip.
+	prepareAll(held, 4, (i) => {
+		const current = weld.C0;
+		if (carry) weld.C0 = carry.originalGrip;
+		pose.prepare(FAN_COMBO[i]);
+		if (carry) weld.C0 = current;
+	});
 	return {
 		play: (n) => {
 			if (clock !== undefined) last = clock.time;
 			held3 = undefined;
 			pose.setStrain(undefined);
 			basic = true;
+			carry?.release();
 			pose.playStroke(FAN_COMBO[n - 1]);
 			sweepFan(n);
 		},
@@ -189,6 +200,7 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 			if (clock !== undefined) last = clock.time;
 			basic = false;
 			swingNo++;
+			carry?.release();
 			pose.playStroke(FAN_COMBO[3]);
 			const mine = { began: os.clock(), played: 0 };
 			held3 = mine;
