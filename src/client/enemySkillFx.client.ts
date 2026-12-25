@@ -8,6 +8,7 @@ import {
 	type PerfectDodgePayload,
 } from "shared/enemySkillNet";
 import { clearBossTransformFx, playBossTransformBurstFx, playBossTransformFx } from "./bossTransformFx";
+import { playDustShockwave } from "./dustShockwaveFx";
 import { shake } from "./camera";
 import {
 	playArrowHit,
@@ -572,8 +573,17 @@ remotes.Impact.OnClientEvent.Connect((p: EnemyImpactPayload) => {
 		return;
 	}
 	if (p.kind === "slam") {
+		const slamR = p.radius ?? 10;
 		playSlamImpact("slam", dist);
-		playSlamBurst(p.origin, p.radius ?? 10, RED_EDGE, p.enemyModel);
+		playSlamBurst(p.origin, slamR, RED_EDGE, p.enemyModel);
+		playDustShockwave(new Vector3(p.origin.X, floorYAt(p.origin, p.enemyModel), p.origin.Z), slamR, slamR >= 12 ? 1.15 : 0.95);
+		return;
+	}
+	if (p.kind === "bossLand") {
+		const landR = p.radius ?? 13;
+		playSlamImpact("slam", dist);
+		playDustShockwave(new Vector3(p.origin.X, floorYAt(p.origin, p.enemyModel), p.origin.Z), landR, 1.25);
+		if (dist <= 65 && !GuiService.ReducedMotionEnabled) shake(0.22, 0.22);
 		return;
 	}
 	if (p.kind === "shockwave") {
@@ -598,7 +608,9 @@ remotes.Impact.OnClientEvent.Connect((p: EnemyImpactPayload) => {
 		const burstR = p.radius ?? 16;
 		playSlamBurst(p.origin, burstR, GOLD_ENRAGE, p.enemyModel);
 		if (p.radius !== undefined) {
-			playBossTransformBurstFx(fxFolder, p.origin, floorYAt(p.origin, p.enemyModel), burstR);
+			const burstFloorY = floorYAt(p.origin, p.enemyModel);
+			playBossTransformBurstFx(fxFolder, p.origin, burstFloorY, burstR);
+			playDustShockwave(new Vector3(p.origin.X, burstFloorY, p.origin.Z), burstR, 1.35);
 		}
 		if (p.pushVelocity !== undefined) applyTransformPush(p.pushVelocity);
 		if (dist <= 55 && !GuiService.ReducedMotionEnabled) shake(0.35, 0.32);
