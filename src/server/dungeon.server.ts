@@ -32,6 +32,10 @@ const STREAM_TIMEOUT = 4;
 const DAY = 86400;
 /** 角色樞紐離地高度。 */
 const LIFT = 4.5;
+/** 副本關主張遼的體型倍率（精英怪為 1.3）。 */
+const BOSS_SCALE = 1.6;
+/** 副本關主的異變外觀（mutationLooks.ts 的 demon：魔化盔甲、紫焰與符陣）。 */
+const BOSS_MUTATION = "demon";
 /** 地板厚度：加厚後怪被打進地板也不會從底部穿出掉進虛空。 */
 const FLOOR_THICKNESS = 20;
 /** 回主地圖時多抬高的高度，腳不會插進地面。 */
@@ -620,7 +624,13 @@ function summonBossReinforcements(run: Run, boss: Model): void {
 }
 
 function spawnBoss(run: Run, plan: WavePlan): Model {
-	const boss = spawnWildGeneral(run.centre.add(new Vector3(0, LIFT, 0)), run.centre, BOSS_CHAR, { hpMult: plan.hpMult, title: "關主" });
+	// 關主放大到 1.6 倍（精英怪 1.3 倍），並套用原生「魔化」異變外觀；只影響副本關主，野外武將不變。
+	const boss = spawnWildGeneral(run.centre.add(new Vector3(0, LIFT, 0)), run.centre, BOSS_CHAR, {
+		hpMult: plan.hpMult,
+		title: "關主",
+		scale: BOSS_SCALE,
+		mutationId: BOSS_MUTATION,
+	});
 	// 關主不能收服：撤掉貢獻紀錄（客戶端就不會提示「快能捕捉了」）、野外台詞和「野生」字樣。
 	finishFight(boss);
 	boss.SetAttribute("BattleId", undefined);

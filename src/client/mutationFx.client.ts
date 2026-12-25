@@ -4,7 +4,7 @@
 //   near  (<= NEAR)   particles, arcs and animation on (unless the quality setting is low)
 //   mid   (<= FAR)    static shapes only
 //   far   (> FAR)     nothing (the server's name badge stays)
-import { buildLook, type LookHandle } from "./mutationLooks";
+import { buildLook, FX_FOLDER, type LookHandle } from "./mutationLooks";
 
 const CollectionService = game.GetService("CollectionService");
 const RunService = game.GetService("RunService");
@@ -151,6 +151,11 @@ RunService.Heartbeat.Connect((dt) => {
 				if (s.handle === undefined && s.tries === WARN_TRIES) warn(`[mutationFx] ${model.Name}: body parts missing, no look for ${s.id}`);
 			}
 			if (s.handle === undefined) continue;
+			// 副本關主半血狂暴時，讓出 Highlight 給 BossEnrageAura（同一模型只會顯示一個 Highlight），異變盔甲與粒子保留。
+			if (model.GetAttribute("BossPhase2") === true) {
+				const rim = model.FindFirstChild(FX_FOLDER)?.FindFirstChildOfClass("Highlight");
+				if (rim !== undefined && rim.Enabled) rim.Enabled = false;
+			}
 			if (s.reveal) continue;
 			const want = lowQuality ? false : s.full ? d <= NEAR_OUT : d <= NEAR;
 			if (want !== s.full) {
