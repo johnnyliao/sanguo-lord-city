@@ -118,11 +118,15 @@ const TILT_CONTACT = 45;
  * Long shafts that would pass through the torso behind the hand: for the swing the hand slides to near the butt, leaving this
  * many studs of shaft behind it (as the lord's spear is held).
  */
-const BUTT: Record<string, number> = { guanyu: 0.45, zhangfei: 0.45, machao: 0.45, zhaoyun: 0.45 };
+const BUTT: Record<string, number> = { guanyu: 0.45, zhangfei: 0.45, machao: 0.45, zhaoyun: 0.45, zhangliao: 0.05 };
 /** A grip that differs from the server's for the model's whole life, in weapon size proportions (x, z). */
 const REGRIP: Record<string, Vector2> = { xuchu: new Vector2(0.156, 0.34) };
 /** Tip point of weapons whose blade does not end on the mesh axis, in weapon size proportions. */
-const BLADE_END: Record<string, Vector3> = { xuchu: new Vector3(0.15, 0.34, -0.235) };
+const BLADE_END: Record<string, Vector3> = {
+	xuchu: new Vector3(0.15, 0.34, -0.235),
+	// The halberd's spear tip stands 1.45 studs above its 8 stud shaft part.
+	zhangliao: new Vector3(0, 0.68, 0),
+};
 
 function blend(u: number): number {
 	const x = math.clamp(u, 0, 1);
@@ -233,7 +237,7 @@ const TUNE: Record<string, Record<string, number>> = {
 		b3y: 0.201, b4p: -1.277, b5y: -5.661, e4y: -0.071, e4z: -0.011, e5x: -0.087, e5y: 0.017, f1x: -0.327,
 		f1y: -0.665, f1z: 0.38, f2y: -0.502, g1x: 0.155, g2x: 0.467, g2z: 0.053, g3x: 0.067, g3y: -0.127,
 		g4y: -0.015, g5x: -0.046, g5z: 0.126, hf: 3.796, hi: 0.136, ti: -13.858, u1y: 0.234, u1z: -0.463,
-		u2y: -0.248,
+		u2y: -0.248, gy: 1.1,
 	},
 };
 
@@ -282,10 +286,10 @@ function strokeFor(model: Model, id: string, kind: WeaponType, tipLength: number
 	const blade = BLADE_KEYS.map((b, i) => v(b.X + t(`b${i + 1}y`), b.Y + t(`b${i + 1}p`), 0));
 	const elbow = ELBOW.map((e, i) => e.add(v(t(`e${i + 1}x`), t(`e${i + 1}y`), t(`e${i + 1}z`))));
 	const sink = 1 + t("dropK");
-	// The tip must not dig into the ground at the end of the follow-through.
+	// The tip must not dig into the ground at the end of the follow-through (`gy`: extra room for a long weapon, as the body leans in).
 	const shoulderY = shoulder.Attachment0.WorldPosition.Y - (foot.Position.Y - foot.Size.Y / 2);
 	const height = shoulderY - drop * scale + grip[3].Y * armLength;
-	const lowest = -math.deg(math.asin(math.clamp((height - 0.3) / math.max(tipLength, 0.5), 0, 1)));
+	const lowest = -math.deg(math.asin(math.clamp((height - 0.3 - t("gy")) / math.max(tipLength, 0.5), 0, 1)));
 	blade[3] = v(blade[3].X, math.max(blade[3].Y, lowest), 0);
 
 	return {

@@ -14,6 +14,8 @@ const TASSEL = Color3.fromRGB(196, 24, 32);
 // Layout along Y (studs, unscaled).
 const BUTT_Y = -2.3;
 const SHAFT_TOP = 5.7;
+/** Centre of the shaft part, seen from the grip point. */
+const SHAFT_MID = (SHAFT_TOP + BUTT_Y) / 2;
 const GRIP_ROT = CFrame.Angles(0, -math.rad(90), 0);
 
 function prep(p: BasePart): void {
@@ -89,13 +91,13 @@ function crescent(weapon: Model, list: Piece[], s: number): void {
 		prev = p;
 	}
 	// Branch from the shaft to the crescent belly.
-	piece(weapon, list, "HalberdBranch", new Vector3(0.54, 0.16, 0.16), new CFrame(0.23, cy, 0), IRON, Enum.Material.Metal, s);
+	piece(weapon, list, "HalberdBranch", new Vector3(1.36, 0.16, 0.16), new CFrame(0.66, cy, 0), IRON, Enum.Material.Metal, s);
 }
 
 function build(weapon: Model, s: number): BasePart {
 	const list: Piece[] = [];
 	const shaftLen = SHAFT_TOP - BUTT_Y;
-	const shaft = piece(weapon, list, "HalberdShaft", new Vector3(0.24, shaftLen, 0.24), new CFrame(0, (SHAFT_TOP + BUTT_Y) / 2, 0), SHAFT, Enum.Material.Wood, s);
+	const shaft = piece(weapon, list, "HalberdShaft", new Vector3(0.24, shaftLen, 0.24), new CFrame(0, SHAFT_MID, 0), SHAFT, Enum.Material.Wood, s);
 	// Wrapped grip around the hand position.
 	piece(weapon, list, "HalberdGripWrap", new Vector3(0.3, 1.1, 0.3), new CFrame(0, 0, 0), IRON, Enum.Material.Leather, s);
 	// Metal butt cap (鐓).
@@ -154,6 +156,34 @@ function rightGrip(model: Model): [BasePart, CFrame] | undefined {
 	return undefined;
 }
 
+/**
+ * The complete halberd at scale `s`, placed so that its grip frame sits at `handGrip`. The head and fittings are welded to the
+ * shaft, which holds the RightGrip attachment at the wrapped grip (not at the shaft's middle).
+ */
+export function createHalberd(s: number, handGrip = new CFrame()): Model {
+	const weapon = new Instance("Model");
+	weapon.Name = "Weapon";
+	const shaft = build(weapon, s);
+	place(weapon, handGrip.mul(GRIP_ROT.Inverse()), s);
+
+	const grip = new Instance("Attachment");
+	grip.Name = "RightGrip";
+	grip.CFrame = new CFrame(0, -SHAFT_MID * s, 0).mul(GRIP_ROT);
+	grip.Parent = shaft;
+	weapon.PrimaryPart = shaft;
+
+	for (const d of weapon.GetChildren()) {
+		if (!d.IsA("BasePart") || d === shaft) continue;
+		const w = new Instance("Weld");
+		w.Name = "HalberdJoint";
+		w.Part0 = shaft;
+		w.Part1 = d;
+		w.C0 = shaft.CFrame.ToObjectSpace(d.CFrame);
+		w.Parent = d;
+	}
+	return weapon;
+}
+
 /** Builds the halberd and welds it into 張遼's right hand. Returns false when the model has no right hand. */
 export function attachZhangliaoHalberd(model: Model): boolean {
 	const grip = rightGrip(model);
@@ -162,20 +192,8 @@ export function attachZhangliaoHalberd(model: Model): boolean {
 	model.FindFirstChild("Weapon")?.Destroy();
 
 	const s = math.max(model.GetScale(), 0.05);
-	const weapon = new Instance("Model");
-	weapon.Name = "Weapon";
-	const shaft = build(weapon, s);
-
-	// Grip attachment: weapon +Y follows the hand grip's +Y, same as the stored weapon grips.
-	const gripLocal = GRIP_ROT;
-	place(weapon, handGrip.mul(gripLocal.Inverse()), s);
-
-	const rightGripAtt = new Instance("Attachment");
-	rightGripAtt.Name = "RightGrip";
-	rightGripAtt.CFrame = gripLocal;
-	rightGripAtt.Parent = shaft;
-
-	weapon.PrimaryPart = shaft;
+	const weapon = createHalberd(s, handGrip);
+	const shaft = weapon.PrimaryPart!;
 	weapon.Parent = model;
 
 	const weld = new Instance("Weld");
@@ -183,19 +201,12 @@ export function attachZhangliaoHalberd(model: Model): boolean {
 	weld.Part0 = hand;
 	weld.Part1 = shaft;
 	weld.C0 = hand.CFrame.Inverse().mul(handGrip);
-	weld.C1 = gripLocal;
+	weld.C1 = (shaft.FindFirstChild("RightGrip") as Attachment).CFrame;
 	weld.Parent = shaft;
-	for (const d of weapon.GetChildren()) {
-		if (!d.IsA("BasePart") || d === shaft) continue;
-		const w = new Instance("WeldConstraint");
-		w.Part0 = shaft;
-		w.Part1 = d;
-		w.Parent = d;
-	}
 
 	// Swing ribbon along the spear head and crescent area; npcSweep finds it by name and toggles it.
-	const headBase = SHAFT_TOP - 1.0;
-	const headTop = SHAFT_TOP + 1.45;
+	const headBase = SHAFT_TOP - 1.0 - SHAFT_MID;
+	const headTop = SHAFT_TOP + 1.45 - SHAFT_MID;
 	strikeTrail(shaft, new Vector3(0, headBase * s, 0), new Vector3(0, headTop * s, 0), Color3.fromRGB(255, 120, 55));
 
 	return true;

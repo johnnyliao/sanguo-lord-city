@@ -344,11 +344,12 @@ function equipSignature(b: Build, finish: "silver" | "gold" | "thunder" | "demon
 	if (!source?.IsA("Model")) return;
 	const weapon = held ? source : source.Clone();
 	const dual = weapon.FindFirstChild("LeftGrip", true) !== undefined && weapon.FindFirstChild("RightGrip", true) !== undefined;
-	const pole = ["guanyu", "machao", "zhangfei", "zhaoyun"].includes(id);
+	const pole = ["guanyu", "machao", "zhangfei", "zhangliao", "zhaoyun"].includes(id);
 	const fan = ["simayi", "daqiao", "xiaoqiao", "zhugeliang"].includes(id);
 	const heavy = id === "xuchu" || id === "sunce";
+	// The halberd is 9.45 studs long; 0.74 brings it to the 7 studs of the other pole weapons.
 	// Zhang Fei grips his long shaft lower than the other spear users. Keep the butt off the floor.
-	const fit = heavy ? 0.81 : id === "zhangfei" ? 0.88 : 1;
+	const fit = heavy ? 0.81 : id === "zhangfei" ? 0.88 : id === "zhangliao" ? 0.74 : 1;
 	// Companions already have a server-scaled weapon and an animated grip.
 	if (!held) {
 		weapon.Name = "Weapon";
@@ -386,7 +387,14 @@ function equipSignature(b: Build, finish: "silver" | "gold" | "thunder" | "demon
 				const slide = (id === "guanyu" ? 1.13 : 0.23) * r.model.GetScale();
 				grip.Position = grip.Position.sub(frame.VectorToObjectSpace(axis.mul(slide)));
 			}
-			p.CFrame = frame.mul(new CFrame(grip.Position.mul(-1)));
+			const placed = frame.mul(new CFrame(grip.Position.mul(-1)));
+			// A weapon of several parts follows its shaft; welds do not move clones outside the world.
+			if (!dual) {
+				for (const d of weapon.GetDescendants()) {
+					if (d.IsA("BasePart") && d !== p) d.CFrame = placed.mul(p.CFrame.ToObjectSpace(d.CFrame));
+				}
+			}
+			p.CFrame = placed;
 			p.Anchored = false;
 			p.CanCollide = p.CanTouch = p.CanQuery = p.CastShadow = false;
 			p.Massless = true;
@@ -398,7 +406,15 @@ function equipSignature(b: Build, finish: "silver" | "gold" | "thunder" | "demon
 			weld.C1 = new CFrame(grip.Position);
 			weld.Parent = p;
 		}
-		coat(b, p, false, finish);
+		if (p.Name === "HalberdShaft") {
+			// The wooden shaft stays dark so the blades carry the colour. Gold fittings and the red tassel suit silver and gold.
+			const all = finish === "thunder" || finish === "demon";
+			for (const d of weapon.GetDescendants()) {
+				if (!d.IsA("BasePart") || d === p || d.Name === "HalberdGripWrap") continue;
+				const trim = d.Name.find("Tassel")[0] !== undefined || d.Name.find("Gold")[0] !== undefined || d.Name === "HalberdButtBand";
+				if (all || !trim) coat(b, d, false, finish);
+			}
+		} else coat(b, p, false, finish);
 		const reach = grip.Position.Magnitude + (alongZ ? p.Size.Z : across ? p.Size.X : p.Size.Y) * 0.5;
 		const tip = b.att(p, origin.add(axis.mul(reach * 0.95)));
 		const neck = b.att(p, origin.add(axis.mul(reach * (pole ? 0.66 : 0.42))));
