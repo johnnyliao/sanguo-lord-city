@@ -3,6 +3,9 @@
 
 export const ANIM_PROFILE_ATTR = "AnimProfile";
 export const FIELD_ENEMY_TAG = "FieldEnemy";
+export const ANIM_PREVIEW_TAG = "AnimPreviewModel";
+export const ENEMY_ALERT_ATTR = "EnemyAlert";
+export const BOW_BASH_SEQ_ATTR = "BowBashSeq";
 
 export type EnemyAnimProfileId = "spear_infantry" | "bow_archer" | "heavy_elite" | "polearm_boss";
 
@@ -80,11 +83,20 @@ export interface EnemySkillPoseParams {
 export interface EnemyAimLineParams {
 	readonly enterDuration: number;
 	readonly waistYaw: number;
+	readonly waistPitch?: number;
+	readonly neckCounterYaw?: number;
 	readonly leftShoulderPitch: number;
 	readonly rightShoulderPitch: number;
 	readonly rightElbowBase: number;
 	readonly rightElbowDraw: number;
 	readonly recoverDuration: number;
+	/** 啟用完整四段抽箭流程：背後抽箭 → 搭箭上弦 → 側身滿弓蓄勁 → 放箭後座力隨揮。 */
+	readonly quiverDraw?: boolean;
+	readonly recoilLeftPitch?: number;
+	readonly followThroughRightPitch?: number;
+	readonly followThroughRightRoll?: number;
+	readonly followThroughRightElbow?: number;
+	readonly fullDrawTremor?: number;
 }
 
 export interface EnemyTransformParams {
@@ -196,23 +208,23 @@ export const ENEMY_ANIM_PROFILES: Record<EnemyAnimProfileId, EnemyAnimProfile> =
 		label: "遠程弓兵",
 		slots: defaultSlots(),
 		idle: {
-			breathSpeed: 1.9,
-			waistPitchAmp: 0.03,
-			shoulderRollAmp: 0.024,
-			rightArmHoldPitch: 0.04,
-			leftArmHoldPitch: 0.14,
+			breathSpeed: 1.65,
+			waistPitchAmp: 0.022,
+			shoulderRollAmp: 0.018,
+			rightArmHoldPitch: 0,
+			leftArmHoldPitch: 0.16,
 		},
 		run: {
 			refSpeed: 14,
 			minSpeed: 1.4,
-			forwardLean: 0.14,
-			waistTwistAmp: 0.06,
-			leftSwingAmp: 0.1,
-			rightSwingAmp: 0.3,
-			elbowBend: 0.26,
-			strideFreq: 9.0,
-			blendInRate: 8,
-			blendOutRate: 7,
+			forwardLean: 0.17,
+			waistTwistAmp: 0.05,
+			leftSwingAmp: 0.055,
+			rightSwingAmp: 0.36,
+			elbowBend: 0.3,
+			strideFreq: 9.2,
+			blendInRate: 8.5,
+			blendOutRate: 7.5,
 		},
 		hitFlinch: {
 			duration: 0.19,
@@ -242,13 +254,21 @@ export const ENEMY_ANIM_PROFILES: Record<EnemyAnimProfileId, EnemyAnimProfile> =
 			chargeRecoverDuration: 0.25,
 		},
 		aimLine: {
-			enterDuration: 0.2,
-			waistYaw: 0.34,
-			leftShoulderPitch: 1.44,
-			rightShoulderPitch: 1.18,
-			rightElbowBase: 1.32,
-			rightElbowDraw: 0.24,
+			enterDuration: 0.18,
+			waistYaw: -0.64,
+			waistPitch: 0.07,
+			neckCounterYaw: 0.56,
+			leftShoulderPitch: 1.54,
+			rightShoulderPitch: 1.16,
+			rightElbowBase: 0.88,
+			rightElbowDraw: 0.76,
 			recoverDuration: 0.28,
+			quiverDraw: true,
+			recoilLeftPitch: 0.14,
+			followThroughRightPitch: 0.52,
+			followThroughRightRoll: 0.78,
+			followThroughRightElbow: 0.56,
+			fullDrawTremor: 0.024,
 		},
 		transform: {
 			enterDuration: 0.35,
