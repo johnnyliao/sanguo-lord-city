@@ -417,7 +417,7 @@ export function canTurn(h: Humanoid, root: BasePart) {
 	return h.Health > 0 && h.RootPart === root && !root.Anchored && !h.Sit && !h.PlatformStand && (h.AutoRotate || h === steered);
 }
 
-/** Draws the gold pointers on `part` for `seconds`. */
+/** Draws the gold pointers on the body centre of `part` (see bodyPart) for `seconds`. */
 export function markTarget(part: BasePart, seconds: number) {
 	draw?.Disconnect();
 	const began = os.clock();
@@ -430,7 +430,7 @@ export function markTarget(part: BasePart, seconds: number) {
 			draw = undefined;
 			return;
 		}
-		const [pixel, visible] = cam.WorldToViewportPoint(part.Position);
+		const [pixel, visible] = cam.WorldToViewportPoint(bodyPart(part).Position);
 		marker.Enabled = visible;
 		if (!visible) return;
 		const scale = cam.ViewportSize.Y / (2 * math.tan(math.rad(cam.FieldOfView * 0.5)) * pixel.Z);
@@ -440,8 +440,15 @@ export function markTarget(part: BasePart, seconds: number) {
 	});
 }
 
-// ---------- 腳下目標光圈：只有一個，重複使用，不每幀建立物件 ----------
-// 軟鎖：金白色細圈；硬鎖：紅金色粗圈，會呼吸般脈動。BillboardGui 掛在敵人的 PrimaryPart 上、往下偏移到腳底。
+// ---------- 目標光圈：只有一個，重複使用，不每幀建立物件 ----------
+/** 敵人視覺身體的中心部件：UpperTorso，沒有就 Torso，再沒有（或已被移除）才退回傳入的根部件。只用於畫面，玩法仍用根部件。 */
+function bodyPart(part: BasePart): BasePart {
+	const model = part.Parent;
+	const body = model?.IsA("Model") ? (model.FindFirstChild("UpperTorso") ?? model.FindFirstChild("Torso")) : undefined;
+	return body?.IsA("BasePart") ? body : part;
+}
+
+// 軟鎖：金白色細圈；硬鎖：紅金色粗圈，會呼吸般脈動。BillboardGui 掛在 bodyPart 上、偏移為零，圈心即身體中心。
 const ringGui = new Instance("BillboardGui");
 ringGui.Name = "LockRing";
 ringGui.AlwaysOnTop = true;
@@ -484,11 +491,8 @@ function hideRing() {
 }
 
 function showRing(part: BasePart) {
-	const model = part.Parent;
-	const hum = model?.IsA("Model") ? model.FindFirstChildOfClass("Humanoid") : undefined;
-	const drop = (hum ? hum.HipHeight : 2) + part.Size.Y / 2 - 0.1;
-	ringGui.StudsOffsetWorldSpace = new Vector3(0, -drop, 0);
-	ringGui.Adornee = part;
+	ringGui.StudsOffsetWorldSpace = Vector3.zero;
+	ringGui.Adornee = bodyPart(part);
 	if (ringStyle !== hard) {
 		ringStyle = hard;
 		ringStroke.Color = hard ? HARD_RING : SOFT_RING;
