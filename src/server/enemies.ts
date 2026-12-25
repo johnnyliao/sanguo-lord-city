@@ -7,7 +7,7 @@ import { ENEMY_GROUP } from "./collisionGroups";
 // when it is in reach (a short wind-up, then the blow lands). Damage to players goes through the player's Humanoid. Damage to enemies
 // goes through damageEnemy so the killer is remembered.
 import { COUNTRY_INFO, RAW_CHARACTERS } from "shared/combat/data";
-import { ANIM_PROFILE_ATTR, getEnemyAnimProfile, hasCustomAnimId, resolveEnemyAnimProfileId } from "shared/enemyAnimProfiles";
+import { ANIM_PROFILE_ATTR, BOSS_COMBO_SEQ_ATTR, BOW_BASH_SEQ_ATTR, ENEMY_ALERT_ATTR, HEAVY_CLEAVE_SEQ_ATTR, SPEAR_THRUST_SEQ_ATTR, getEnemyAnimProfile, hasCustomAnimId, resolveEnemyAnimProfileId } from "shared/enemyAnimProfiles";
 import { factionColor } from "shared/factionColor";
 import { applyBlow, recordHit, startFight } from "./contribution";
 import { GUARD } from "shared/armory";
@@ -196,6 +196,10 @@ const GENERAL_ATTACK_IDS: Record<string, string> = {
 	machao: "rbxassetid://100367276490268",
 	zhaoyun: "rbxassetid://100367276490268",
 };
+
+export function attachBanditSpear(model: Model): void {
+	attachSpear(model);
+}
 
 function attachSpear(model: Model): void {
 	const tpl = ServerStorage.FindFirstChild("Weapons")?.FindFirstChild("zhaoyun");
@@ -608,7 +612,21 @@ function updateSwing(e: Enemy, now: number, dt: number): void {
 			if (room > 0.5) e.humanoid.MoveTo(e.root.Position.add(forward.mul(math.min(room, 3.5))));
 		}
 		npcSweep(e.model);
-		e.anims.attack?.Play(0.08);
+		if (e.role === "ranged") {
+			const seq = (e.model.GetAttribute(BOW_BASH_SEQ_ATTR) as number | undefined) ?? 0;
+			e.model.SetAttribute(BOW_BASH_SEQ_ATTR, seq + 1);
+		} else if (e.kind === "normal" && !hasCustomAnimId(getEnemyAnimProfile("spear_infantry").slots.basicAttack)) {
+			const seq = (e.model.GetAttribute(SPEAR_THRUST_SEQ_ATTR) as number | undefined) ?? 0;
+			e.model.SetAttribute(SPEAR_THRUST_SEQ_ATTR, seq + 1);
+		} else if (e.kind === "elite" && !hasCustomAnimId(getEnemyAnimProfile("heavy_elite").slots.basicAttack)) {
+			const seq = (e.model.GetAttribute(HEAVY_CLEAVE_SEQ_ATTR) as number | undefined) ?? 0;
+			e.model.SetAttribute(HEAVY_CLEAVE_SEQ_ATTR, seq + 1);
+		} else if (e.kind === "general" && !hasCustomAnimId(getEnemyAnimProfile("polearm_boss").slots.basicAttack)) {
+			const seq = (e.model.GetAttribute(BOSS_COMBO_SEQ_ATTR) as number | undefined) ?? 0;
+			e.model.SetAttribute(BOSS_COMBO_SEQ_ATTR, seq + 1);
+		} else {
+			e.anims.attack?.Play(0.08);
+		}
 	}
 	if (!s.resolved && now >= s.impactAt) {
 		s.resolved = true;
@@ -730,6 +748,10 @@ function step(dt: number): void {
 			retargeted = true;
 			e.nextRetarget = now + RETARGET_EVERY;
 			e.target = e.owner !== undefined ? ownerRoot(e.owner) : nearestLord(e.root.Position, e.home);
+			const hasTarget = e.target !== undefined && e.target.Parent !== undefined;
+			if ((e.model.GetAttribute(ENEMY_ALERT_ATTR) === true) !== hasTarget) {
+				e.model.SetAttribute(ENEMY_ALERT_ATTR, hasTarget ? true : undefined);
+			}
 		}
 		if (!e.moving && e.stopRunAt > 0 && now >= e.stopRunAt) {
 			e.stopRunAt = 0;
