@@ -579,8 +579,20 @@ export function attachRangedVisual(model: Model): void {
 	for (const d of bow.GetDescendants()) {
 		if (!d.IsA("BasePart")) continue;
 		d.CFrame = delta.mul(d.CFrame);
-		weldHeld(hand, d);
 	}
+	// 所有弓臂與弓弦剛性焊在 BowGrip 上，僅由 BowGrip 以單一 WeaponGrip 焊於左手，
+	// 讓客戶端拉弓／警戒時可整體平滑對齊攻擊正前方，離場與死亡時一鍵還原。
+	for (const d of bow.GetDescendants()) {
+		if (!d.IsA("BasePart") || d === grip) continue;
+		weldHeld(grip, d);
+	}
+	const gripWeld = new Instance("Weld");
+	gripWeld.Name = "WeaponGrip";
+	gripWeld.Part0 = hand;
+	gripWeld.Part1 = grip;
+	gripWeld.C0 = hand.CFrame.Inverse().mul(grip.CFrame);
+	gripWeld.C1 = CFrame.identity;
+	gripWeld.Parent = grip;
 	bow.Parent = model;
 }
 

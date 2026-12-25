@@ -1,5 +1,6 @@
-// 伺服器：Studio 專用「一鍵展示弓兵」預覽生成工具（嚴格限定 RunService.IsStudio()，正式服與測試場完全不啟用）。
+// 伺服器：Studio 專用「一鍵展示弓兵／展示槍兵」預覽生成工具（嚴格限定 RunService.IsStudio()，正式服與測試場完全不啟用）。
 import { ANIM_PREVIEW_TAG, ANIM_PROFILE_ATTR, type EnemyAnimProfileId } from "shared/enemyAnimProfiles";
+import { attachBanditSpear } from "./enemies";
 import { attachRangedVisual } from "./enemySkills";
 
 const RunService = game.GetService("RunService");
@@ -23,7 +24,7 @@ if (RunService.IsStudio()) {
 		readonly attachVisual: (model: Model) => void;
 	}
 
-	/** 預留可擴充兵種展示表：未來加「展示張遼」「展示精英」只需新增一筆設定。 */
+	/** 預留可擴充兵種展示表：未來加「展示精英」「展示張遼」只需新增一筆設定。 */
 	const PREVIEW_PRESETS: Partial<Record<EnemyAnimProfileId, PreviewPreset>> = {
 		bow_archer: {
 			id: "bow_archer",
@@ -32,6 +33,14 @@ if (RunService.IsStudio()) {
 			role: "ranged",
 			scale: 1,
 			attachVisual: attachRangedVisual,
+		},
+		spear_infantry: {
+			id: "spear_infantry",
+			label: "展示用黃巾長槍兵",
+			avatarTemplate: "xiaobing_huangjin",
+			role: "melee",
+			scale: 1,
+			attachVisual: attachBanditSpear,
 		},
 	};
 
@@ -43,10 +52,12 @@ if (RunService.IsStudio()) {
 	}
 
 	const activeByUserId = new Map<number, Model>();
+	const activePresetByUserId = new Map<number, EnemyAnimProfileId>();
 
 	function destroyPreview(userId: number): void {
 		const existing = activeByUserId.get(userId);
 		activeByUserId.delete(userId);
+		activePresetByUserId.delete(userId);
 		if (existing && existing.Parent) {
 			existing.Destroy();
 		}
@@ -100,7 +111,7 @@ if (RunService.IsStudio()) {
 			hum.SetStateEnabled(st, false);
 		}
 
-		// 在玩家正前方約 8 格地面生成，面朝玩家右側方便從側面近距離檢視拉弓、箭筒與雙手揮弓。
+		// 在玩家正前方約 8 格地面生成，面朝玩家右側方便從側面近距離檢視拉弓、箭筒與刺槍術。
 		const look = playerRoot.CFrame.LookVector;
 		const flatFwd = new Vector3(look.X, 0, look.Z);
 		const fwd = flatFwd.Magnitude > 0.05 ? flatFwd.Unit : new Vector3(0, 0, -1);
@@ -117,7 +128,7 @@ if (RunService.IsStudio()) {
 		model.SetAttribute("EnemyRole", preset.role);
 		model.Parent = Workspace;
 
-		// 先 Parent 到 Workspace 再掛弓與箭筒並啟動 R15 基礎待機軌，與實戰弓兵一致。
+		// 先 Parent 到 Workspace 再掛武器並啟動 R15 基礎待機軌，與實戰敵人一致。
 		preset.attachVisual(model);
 		CollectionService.AddTag(model, ANIM_PREVIEW_TAG);
 
@@ -141,21 +152,26 @@ if (RunService.IsStudio()) {
 	remote.OnServerEvent.Connect((player, action, presetArg) => {
 		if (action === "remove") {
 			destroyPreview(player.UserId);
-			remote!.FireClient(player, undefined);
+			remote!.FireClient(player, undefined, undefined);
 			return;
 		}
 		if (action !== "toggle") return;
-		if (activeByUserId.has(player.UserId)) {
-			destroyPreview(player.UserId);
-			remote!.FireClient(player, undefined);
-			return;
-		}
 		const presetId = (typeIs(presetArg, "string") ? presetArg : "bow_archer") as EnemyAnimProfileId;
 		const preset = PREVIEW_PRESETS[presetId] ?? PREVIEW_PRESETS.bow_archer;
 		if (!preset) return;
+
+		const currentPreset = activePresetByUserId.get(player.UserId);
+		if (currentPreset === preset.id && activeByUserId.has(player.UserId)) {
+			destroyPreview(player.UserId);
+			remote!.FireClient(player, undefined, undefined);
+			return;
+		}
+
+		destroyPreview(player.UserId);
 		const model = spawnPreviewModel(player, preset);
 		if (!model) return;
 		activeByUserId.set(player.UserId, model);
+		activePresetByUserId.set(player.UserId, preset.id);
 		remote!.FireClient(player, model, preset.id);
 	});
 
