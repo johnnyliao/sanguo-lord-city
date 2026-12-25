@@ -347,7 +347,8 @@ function tickCamps(): void {
 				}
 				const at = state.center.add(new Vector3(math.cos(math.random() * math.pi * 2) * CAMP_RING_RADIUS, 0, math.sin(math.random() * math.pi * 2) * CAMP_RING_RADIUS));
 				task.spawn(() => {
-					g.alive.push(spawnBandit(at, state.center, undefined, g.kind));
+					const role = g.kind === "normal" && math.random(1, 3) === 1 ? "ranged" : "melee";
+					g.alive.push(spawnBandit(at, state.center, undefined, g.kind, role));
 				});
 			}
 			g.respawnAt = waiting;
