@@ -104,6 +104,21 @@ export function playSlamImpact(kind: "slam" | "shockwave" | "chargeEnd", dist: n
 	playLayer("pow_boom", { volume: 0.26, speed: 1.12, maxLen: 0.48, dist, maxDist: 130 });
 }
 
+/**
+ * Boss 重擊的重低音疊層：低速 pow_boom 打底、pow_deep 厚實低頻、simayi_land 碎石砸地，
+ * 再延遲補一聲低速 pow_rumble 當餘震。只沿用 sfx.ts 既有已驗證音檔。power 約 1（砸地／登場）～1.25（魔化爆發）。
+ */
+export function playHeavyImpactSound(dist: number, power = 1): void {
+	if (!allowGap("boss_heavy_impact", 0.2)) return;
+	const k = math.clamp(power, 0.8, 1.4);
+	playLayer("pow_boom", { volume: 0.5 * k, speed: 0.62, maxLen: 1.1, dist, maxDist: 170 });
+	playLayer("pow_deep", { volume: 0.46 * k, speed: 0.7, maxLen: 1.2, dist, maxDist: 170 });
+	playLayer("simayi_land", { volume: 0.4 * k, speed: 0.74, maxLen: 0.8, dist, maxDist: 160 });
+	task.delay(0.12, () => {
+		playLayer("pow_rumble", { volume: 0.34 * k, speed: 0.58, maxLen: 1.5, dist, maxDist: 180 });
+	});
+}
+
 /** 張遼半血魔化變身起手蓄力聚氣音（僅沿用 sfx.ts 既有已驗證音檔）。 */
 export function playBossTransformCharge(dist: number): void {
 	if (!allowGap("boss_transform", 1.2)) return;
