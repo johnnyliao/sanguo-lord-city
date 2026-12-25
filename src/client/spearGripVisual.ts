@@ -1,0 +1,203 @@
+// 客戶端：長槍步兵（spear_infantry）長槍握持姿態控制器。
+// 透過平滑調整 WeaponGrip（Weld.C0）在「待機垂直撐地（槍尾貼地、槍尖朝上）」與
+// 「警戒／跑步／刺槍術／受擊雙手水平前指（槍頭筆直朝前）」之間自然切換；
+// 不停用 Weld、不設 Anchored，並在死亡／超距裁切／離開副本／模型移除時完整還原原始 C0。
+
+interface SpearGripRig {
+	weld: Weld;
+	hand: BasePart;
+	leftHand?: BasePart;
+	part: BasePart;
+	root: BasePart;
+	humanoid: Humanoid;
+	origC0: CFrame;
+	origC1: CFrame;
+	inverseBasis: CFrame;
+	gripLocal: Vector3;
+	buttDist: number;
+	combatBlend: number;
+	currentSlide: number;
+	currentShaft: Vector3;
+}
+
+const rigs = new Map<Model, SpearGripRig>();
+
+function axisVec(i: number): Vector3 {
+	if (i === 0) return Vector3.xAxis;
+	if (i === 1) return Vector3.yAxis;
+	return Vector3.zAxis;
+}
+
+function comp(v: Vector3, i: number): number {
+	if (i === 0) return v.X;
+	if (i === 1) return v.Y;
+	return v.Z;
+}
+
+function unitOr(v: Vector3, fallback: Vector3): Vector3 {
+	return v.Magnitude > 0.001 ? v.Unit : fallback;
+}
+
+function findSpearRig(model: Model): SpearGripRig | undefined {
+	const weapon = model.FindFirstChild("Weapon");
+	const root = model.FindFirstChild("HumanoidRootPart");
+	const humanoid = model.FindFirstChildOfClass("Humanoid");
+	if (!weapon || !root?.IsA("BasePart") || !humanoid) return undefined;
+
+	let weld: Weld | undefined;
+	let part: BasePart | undefined;
+	let hand: BasePart | undefined;
+	let gripAtt: Attachment | undefined;
+
+	for (const d of weapon.GetDescendants()) {
+		if (d.IsA("Weld") && d.Name === "WeaponGrip" && d.Part0?.IsA("BasePart") && d.Part1?.IsA("BasePart")) {
+			weld = d;
+			hand = d.Part0;
+			part = d.Part1;
+			break;
+		}
+	}
+	if (!weld || !part || !hand) return undefined;
+
+	const att = part.FindFirstChild("RightGrip") ?? part.FindFirstChild("LeftGrip");
+	if (att?.IsA("Attachment")) gripAtt = att;
+
+	const s = part.Size;
+	let ai = 0;
+	if (s.Y >= s.X && s.Y >= s.Z) ai = 1;
+	else if (s.Z >= s.X && s.Z >= s.Y) ai = 2;
+
+	let ni = -1;
+	for (let i = 0; i < 3; i++) {
+		if (i === ai) continue;
+		if (ni < 0 || comp(s, i) < comp(s, ni)) ni = i;
+	}
+
+	const gripLocal = gripAtt ? gripAtt.Position : weld.C1.Position;
+	const g = comp(gripLocal, ai);
+	const sign = g > 0 ? -1 : 1;
+	const tipAxisLocal = axisVec(ai).mul(sign);
+	const flatNormalLocal = axisVec(ni);
+	const inverseBasis = CFrame.fromMatrix(Vector3.zero, tipAxisLocal, flatNormalLocal).Inverse();
+	const halfLen = comp(s, ai) * 0.5;
+	const buttDist = halfLen + g * sign;
+
+	const leftHandInst = model.FindFirstChild("LeftHand");
+	const leftHand = leftHandInst?.IsA("BasePart") ? leftHandInst : undefined;
+
+	const rig: SpearGripRig = {
+		weld,
+		hand,
+		leftHand,
+		part,
+		root,
+		humanoid,
+		origC0: weld.C0,
+		origC1: weld.C1,
+		inverseBasis,
+		gripLocal,
+		buttDist,
+		combatBlend: 0,
+		currentSlide: 0,
+		currentShaft: Vector3.yAxis,
+	};
+	rigs.set(model, rig);
+	return rig;
+}
+
+export interface SpearGripTarget {
+	/** 0 = 待機垂直撐地；1 = 警戒／跑步／刺槍術／受擊雙手水平前指。 */
+	readonly combatBlend: number;
+	/** 沿槍身軸向位移（studs，正值朝槍尖前刺、負值後拉蓄力）。 */
+	readonly thrustSlide: number;
+	/** 額外仰角微調（弧度，受擊或跑步微幅起伏）。 */
+	readonly pitchBias?: number;
+}
+
+/** 依目前長槍兵狀態平滑更新 WeaponGrip.C0。 */
+export function updateSpearGripVisual(model: Model, target: SpearGripTarget | undefined, dt: number): void {
+	if (!target) {
+		if (rigs.has(model)) cleanupSpearGripVisual(model);
+		return;
+	}
+
+	let rig = rigs.get(model);
+	if (rig && (!rig.weld.Parent || !rig.hand.Parent || !rig.part.Parent || !rig.root.Parent)) {
+		cleanupSpearGripVisual(model);
+		rig = undefined;
+	}
+	if (!rig) {
+		rig = findSpearRig(model);
+		if (!rig) return;
+	}
+
+	const smoothAlpha = 1 - math.exp(-math.clamp(dt, 0, 0.1) * 12);
+	rig.combatBlend = rig.combatBlend + (math.clamp(target.combatBlend, 0, 1) - rig.combatBlend) * smoothAlpha;
+
+	const rootCf = rig.root.CFrame;
+	const F = unitOr(new Vector3(rootCf.LookVector.X, 0, rootCf.LookVector.Z), new Vector3(0, 0, -1));
+	const U = Vector3.yAxis;
+	const S = unitOr(F.Cross(U), Vector3.xAxis);
+	const scale = math.max(model.GetScale(), 0.1);
+
+	// 1) 待機垂直撐地：槍身近乎垂直（微朝右前方傾斜 4° 避開右肩），槍尾貼地不浮空不插地。
+	const idleDir = unitOr(U.mul(0.992).add(F.mul(0.06)).add(S.mul(0.06)), U);
+	const handGripWorldPos = rig.hand.CFrame.PointToWorldSpace(rig.origC0.Position);
+	const floorY = rig.root.Position.Y - (rig.humanoid.HipHeight + rig.root.Size.Y * 0.5);
+	const desiredButtY = floorY + 0.06 * scale;
+	const currentButtY = handGripWorldPos.Y - rig.buttDist * idleDir.Y;
+	const idleSlide = math.clamp((desiredButtY - currentButtY) / math.max(0.5, idleDir.Y), -2.4 * scale, 2.4 * scale);
+
+	// 2) 雙手水平前指：槍頭筆直朝向攻擊方向 F（微仰 4°），若有左手則微微貼合雙手連線且夾角不超過 8°。
+	const pitchBias = target.pitchBias ?? 0;
+	let combatDir = unitOr(F.add(U.mul(0.07 + pitchBias)).sub(S.mul(0.05)), F);
+	if (rig.leftHand && rig.leftHand.Parent) {
+		const toLeft = rig.leftHand.Position.sub(handGripWorldPos);
+		if (toLeft.Magnitude > 0.35 * scale) {
+			const handLine = toLeft.Unit;
+			if (handLine.Dot(F) > 0.55) {
+				// 僅取小比例（30%）讓槍身自然穿過左手掌心，同時確保槍尖仍穩穩筆直指向正前方。
+				combatDir = unitOr(combatDir.Lerp(handLine, 0.3), combatDir);
+			}
+		}
+	}
+
+	const cb = rig.combatBlend;
+	const desiredShaft = unitOr(idleDir.Lerp(combatDir, cb), combatDir);
+	const desiredSlide = idleSlide * (1 - cb) + target.thrustSlide * scale * cb;
+
+	rig.currentShaft = unitOr(rig.currentShaft.Lerp(desiredShaft, math.max(smoothAlpha, 0.25)), desiredShaft);
+	rig.currentSlide = rig.currentSlide + (desiredSlide - rig.currentSlide) * math.max(smoothAlpha, 0.3);
+
+	// 計算穩定的平面法線（避免槍頭翻轉）
+	let normal = S.sub(rig.currentShaft.mul(S.Dot(rig.currentShaft)));
+	if (normal.Magnitude < 0.05) normal = U.sub(rig.currentShaft.mul(U.Dot(rig.currentShaft)));
+	normal = unitOr(normal, S);
+
+	const wb = CFrame.fromMatrix(Vector3.zero, rig.currentShaft, normal);
+	const desiredPartRot = wb.mul(rig.inverseBasis);
+	// 雙手持槍時微微往身體中線收攏 0.14*s，讓後手與前手穩穩夾住槍桿不穿右臂。
+	const inwardShift = S.mul(-0.12 * scale * cb).add(U.mul(0.06 * scale * cb));
+	const gripPos = handGripWorldPos.add(inwardShift).add(rig.currentShaft.mul(rig.currentSlide));
+	const desiredPartPos = gripPos.sub(desiredPartRot.VectorToWorldSpace(rig.gripLocal));
+	const desiredPartCf = new CFrame(desiredPartPos).mul(desiredPartRot);
+
+	rig.weld.C0 = rig.hand.CFrame.Inverse().mul(desiredPartCf).mul(rig.origC1);
+}
+
+/** 還原指定長槍兵的原始 WeaponGrip.C0 並移除快取。 */
+export function cleanupSpearGripVisual(model: Model): void {
+	const rig = rigs.get(model);
+	if (!rig) return;
+	rigs.delete(model);
+	if (rig.weld.Parent) {
+		rig.weld.C0 = rig.origC0;
+	}
+}
+
+/** 批次還原所有長槍兵的原始 WeaponGrip.C0（進出副本切換時使用）。 */
+export function cleanupAllSpearGripVisuals(): void {
+	const models: Model[] = [];
+	for (const [m] of rigs) models.push(m);
+	for (const m of models) cleanupSpearGripVisual(m);
+}

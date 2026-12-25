@@ -6,6 +6,9 @@ export const FIELD_ENEMY_TAG = "FieldEnemy";
 export const ANIM_PREVIEW_TAG = "AnimPreviewModel";
 export const ENEMY_ALERT_ATTR = "EnemyAlert";
 export const BOW_BASH_SEQ_ATTR = "BowBashSeq";
+export const SPEAR_THRUST_SEQ_ATTR = "SpearThrustSeq";
+export const PREVIEW_RUN_SPEED_ATTR = "PreviewRunSpeed";
+export const PREVIEW_FLINCH_SEQ_ATTR = "PreviewFlinchSeq";
 
 export type EnemyAnimProfileId = "spear_infantry" | "bow_archer" | "heavy_elite" | "polearm_boss";
 
@@ -140,31 +143,31 @@ export const ENEMY_ANIM_PROFILES: Record<EnemyAnimProfileId, EnemyAnimProfile> =
 		label: "近戰槍兵",
 		slots: defaultSlots(),
 		idle: {
-			breathSpeed: 2.25,
-			waistPitchAmp: 0.036,
-			shoulderRollAmp: 0.032,
-			rightArmHoldPitch: 0.08,
+			breathSpeed: 2.55,
+			waistPitchAmp: 0.04,
+			shoulderRollAmp: 0.03,
+			rightArmHoldPitch: 0.26,
 			leftArmHoldPitch: -0.02,
 		},
 		run: {
 			refSpeed: 14,
 			minSpeed: 1.4,
-			forwardLean: 0.16,
-			waistTwistAmp: 0.08,
-			leftSwingAmp: 0.36,
-			rightSwingAmp: 0.22,
-			elbowBend: 0.22,
-			strideFreq: 9.2,
-			blendInRate: 8,
-			blendOutRate: 7,
+			forwardLean: 0.18,
+			waistTwistAmp: 0.06,
+			leftSwingAmp: 0.08,
+			rightSwingAmp: 0.08,
+			elbowBend: 0.32,
+			strideFreq: 10.4,
+			blendInRate: 9,
+			blendOutRate: 7.5,
 		},
 		hitFlinch: {
 			duration: 0.18,
-			cooldown: 0.35,
-			waistBackPitch: -0.22,
-			waistYaw: 0.12,
-			rightShoulderKick: -0.24,
-			leftShoulderKick: 0.14,
+			cooldown: 0.34,
+			waistBackPitch: -0.26,
+			waistYaw: 0.14,
+			rightShoulderKick: -0.18,
+			leftShoulderKick: -0.14,
 		},
 		skill: {
 			windupWaistPitch: -0.24,

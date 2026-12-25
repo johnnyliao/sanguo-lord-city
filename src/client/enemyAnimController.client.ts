@@ -1,6 +1,6 @@
 // 客戶端：全敵人統一動作控制器（待機呼吸、奔跑協調、受擊硬直、技能／變身姿勢＋正式 AnimationId 優先播軌）。
-// 全系統僅此一處連接 PreAnimation 歸還與 PreSimulation 套用，徹底杜絕多套動作互搶 Motor6D.Transform；
-// 僅追蹤帶 FieldEnemy 標籤或 EnemyKind 屬性的活體敵人，絕不觸碰玩家、隨行武將或押送武將。
+// 全系統僅此一處連接 PreAnimation 歸還與 PreSimulation 套用，並於每關節維護指數阻尼平滑狀態（1 - exp(-dt * rate)），
+// 徹底杜絕多套動作互搶 Motor6D.Transform 與狀態切換時的硬切卡頓。
 import { IN_DUNGEON } from "shared/dungeonNet";
 import {
 	ANIM_PREVIEW_TAG,
@@ -8,6 +8,9 @@ import {
 	BOW_BASH_SEQ_ATTR,
 	ENEMY_ALERT_ATTR,
 	FIELD_ENEMY_TAG,
+	PREVIEW_FLINCH_SEQ_ATTR,
+	PREVIEW_RUN_SPEED_ATTR,
+	SPEAR_THRUST_SEQ_ATTR,
 	getModelAnimProfile,
 	hasCustomAnimId,
 	type EnemyAnimProfile,
@@ -21,16 +24,17 @@ import {
 	collectEnemyJoints,
 	dropEnemySkillPose,
 	easeInOutQuad,
-	easeOutCubic,
 	easeOutQuad,
 	getAimLineBowState,
 	hasActiveSkillPose,
 	setSkillPoseHooks,
+	smootherstep,
 	stepEnemySkillPose,
 	worldRot,
 	type EnemyJoint,
 	type EnemyJointMap,
 } from "./enemySkillPose";
+import { cleanupAllSpearGripVisuals, cleanupSpearGripVisual, updateSpearGripVisual } from "./spearGripVisual";
 
 const CollectionService = game.GetService("CollectionService");
 const Players = game.GetService("Players");
@@ -43,6 +47,7 @@ const fieldRemotes = getFieldRemotes();
 /** 超過此距離（studs）略過關節補間並歸還 Transform，兼顧手機幀率與發熱。 */
 const MAX_ANIM_DIST = 95;
 const BOW_BASH_DURATION = 0.55;
+const SPEAR_THRUST_DURATION = 0.5;
 const STEAL_FOLDER_NAME = "StealGenerals";
 
 interface CachedTrack {
@@ -69,8 +74,12 @@ interface TrackedEnemy {
 	bowBashStartedAt: number;
 	bowBashUntil: number;
 	bowBashTrackPlayedAt: number;
+	spearThrustStartedAt: number;
+	spearThrustUntil: number;
+	spearThrustTrackPlayedAt: number;
 	culled: boolean;
 	tracks: Map<EnemyAnimSlotName, CachedTrack>;
+	jointStates: Map<EnemyJoint, CFrame>;
 	activeTrackSlot?: EnemyAnimSlotName;
 	conns: RBXScriptConnection[];
 }
@@ -78,6 +87,8 @@ interface TrackedEnemy {
 const tracked = new Map<Model, TrackedEnemy>();
 /** PreSimulation 寫入前保存的 Animator Transform，於下一幀 PreAnimation 歸還。 */
 const synced = new Map<EnemyJoint, CFrame>();
+/** 單一敵人本幀各關節期望目標 Transform（由 commitSmoothedJoints 統一指數阻尼平滑寫入）。 */
+const frameTargets = new Map<EnemyJoint, CFrame>();
 let lastStepAt = os.clock();
 
 function isValidEnemyModel(inst: Instance): inst is Model {
@@ -106,36 +117,45 @@ function parentFrameOf(joint: EnemyJoint): CFrame | undefined {
 	return att ? part.CFrame.Rotation.mul(att.CFrame.Rotation) : undefined;
 }
 
-/** 覆寫式套用（技能前搖／衝鋒／拉弓／變身）：從 Animator 基準平滑插值到目標世界旋轉。 */
+/** 覆寫式目標計算：記錄本幀期望 Transform 至 frameTargets，交由 commitSmoothedJoints 連續平滑寫入。 */
 function applyOverrideJoint(joint: EnemyJoint | undefined, ownWorldRot: CFrame, weight: number): void {
 	if (!joint || !joint.Parent || weight <= 0.001) return;
 	const parent = parentFrameOf(joint);
 	if (!parent) return;
-	let base = synced.get(joint);
-	if (base === undefined) {
-		base = joint.Transform;
-		synced.set(joint, base);
-	}
+	const base = frameTargets.get(joint) ?? joint.Transform;
 	const target = parent.Inverse().mul(ownWorldRot).mul(parent);
-	joint.Transform = weight >= 0.999 ? target : base.Lerp(target, weight);
+	frameTargets.set(joint, weight >= 0.999 ? target : base.Lerp(target, weight));
 }
 
-/** 疊加式套用（待機呼吸／奔跑微傾擺臂／受擊後仰）：在 Animator 基礎姿勢上柔順疊加，不打架、不蓋掉普攻。 */
+/** 疊加式目標計算：在 Animator 基礎姿勢上疊加增量並寫入 frameTargets。 */
 function applyAdditiveJoint(joint: EnemyJoint | undefined, ownWorldRot: CFrame, weight: number): void {
 	if (!joint || !joint.Parent || weight <= 0.001) return;
 	const parent = parentFrameOf(joint);
 	if (!parent) return;
-	let base = synced.get(joint);
-	if (base === undefined) {
-		base = joint.Transform;
-		synced.set(joint, base);
-	}
+	const base = frameTargets.get(joint) ?? joint.Transform;
 	const delta = parent.Inverse().mul(ownWorldRot).mul(parent);
 	const composed = delta.mul(base);
-	joint.Transform = weight >= 0.999 ? composed : base.Lerp(composed, weight);
+	frameTargets.set(joint, weight >= 0.999 ? composed : base.Lerp(composed, weight));
+}
+
+/** 統一將本幀期望姿勢以指數阻尼（1 - exp(-dt * rate)）平滑寫入所有關節，消除狀態切換硬切。 */
+function commitSmoothedJoints(entry: TrackedEnemy, dt: number, smoothRate: number): void {
+	const alpha = 1 - math.exp(-math.clamp(dt, 0, 0.1) * smoothRate);
+	for (const j of entry.joints.all) {
+		if (!j.Parent) continue;
+		const base = j.Transform;
+		const target = frameTargets.get(j) ?? base;
+		const prev = entry.jointStates.get(j);
+		const smoothed = prev !== undefined ? prev.Lerp(target, alpha) : base.Lerp(target, alpha);
+		entry.jointStates.set(j, smoothed);
+		if (synced.get(j) === undefined) synced.set(j, base);
+		j.Transform = smoothed;
+	}
+	frameTargets.clear();
 }
 
 function restoreEntryJoints(entry: TrackedEnemy, resetIdentity: boolean): void {
+	entry.jointStates.clear();
 	for (const j of entry.joints.all) {
 		const saved = synced.get(j);
 		synced.delete(j);
@@ -217,11 +237,11 @@ function playCustomSlotIfConfigured(entry: TrackedEnemy, slot: EnemyAnimSlotName
 	return true;
 }
 
-function triggerFlinch(entry: TrackedEnemy, now: number): void {
+function triggerFlinch(entry: TrackedEnemy, now: number, bypassCooldown = false): void {
 	if (entry.humanoid.Health <= 0 || entry.culled) return;
 	// 技能前搖／衝鋒／變身霸體期間絕不打斷動作
 	if (hasActiveSkillPose(entry.model) || entry.model.GetAttribute("BossTransforming") === true) return;
-	if (now - entry.lastFlinchAt < entry.profile.hitFlinch.cooldown) return;
+	if (!bypassCooldown && now - entry.lastFlinchAt < entry.profile.hitFlinch.cooldown) return;
 	entry.lastFlinchAt = now;
 	entry.flinchStartedAt = now;
 	entry.flinchUntil = now + entry.profile.hitFlinch.duration;
@@ -231,6 +251,7 @@ function untrackEnemy(model: Model, resetIdentity: boolean): void {
 	const entry = tracked.get(model);
 	dropEnemySkillPose(model);
 	cleanupArcherBowVisual(model);
+	cleanupSpearGripVisual(model);
 	if (!entry) return;
 	tracked.delete(model);
 	for (const c of entry.conns) c.Disconnect();
@@ -266,8 +287,12 @@ function trackEnemy(inst: Instance): TrackedEnemy | undefined {
 		bowBashStartedAt: 0,
 		bowBashUntil: 0,
 		bowBashTrackPlayedAt: -10,
+		spearThrustStartedAt: 0,
+		spearThrustUntil: 0,
+		spearThrustTrackPlayedAt: -10,
 		culled: false,
 		tracks: new Map(),
+		jointStates: new Map(),
 		conns: [],
 	};
 
@@ -295,6 +320,18 @@ function trackEnemy(inst: Instance): TrackedEnemy | undefined {
 			const now = os.clock();
 			entry.bowBashStartedAt = now;
 			entry.bowBashUntil = now + BOW_BASH_DURATION;
+		}),
+		inst.GetAttributeChangedSignal(SPEAR_THRUST_SEQ_ATTR).Connect(() => {
+			const seq = inst.GetAttribute(SPEAR_THRUST_SEQ_ATTR);
+			if (!typeIs(seq, "number") || seq <= 0) return;
+			const now = os.clock();
+			entry.spearThrustStartedAt = now;
+			entry.spearThrustUntil = now + SPEAR_THRUST_DURATION;
+		}),
+		inst.GetAttributeChangedSignal(PREVIEW_FLINCH_SEQ_ATTR).Connect(() => {
+			const seq = inst.GetAttribute(PREVIEW_FLINCH_SEQ_ATTR);
+			if (!typeIs(seq, "number") || seq <= 0) return;
+			triggerFlinch(entry, os.clock(), true);
 		}),
 	);
 
@@ -326,8 +363,7 @@ function stepBowBashPose(entry: TrackedEnemy, now: number, basis: CFrame, inv: C
 	const t = math.clamp((now - entry.bowBashStartedAt) / BOW_BASH_DURATION, 0, 1);
 	const j = entry.joints;
 	if (t < 0.28) {
-		// 蓄勢：雙手抓穩弓身往右側略高處拉開
-		const k = easeOutCubic(t / 0.28);
+		const k = smootherstep(t / 0.28);
 		applyOverrideJoint(j.waist, worldRot(basis, inv, -0.1 * k, -0.46 * k, 0), k);
 		applyOverrideJoint(j.neck, worldRot(basis, inv, 0.02, 0.36 * k, 0), k);
 		applyOverrideJoint(j.leftShoulder, worldRot(basis, inv, lerpNum(0.3, 1.38, k), -0.48 * k, -0.32 * k), k);
@@ -335,8 +371,7 @@ function stepBowBashPose(entry: TrackedEnemy, now: number, basis: CFrame, inv: C
 		applyOverrideJoint(j.rightShoulder, worldRot(basis, inv, lerpNum(0.2, 1.48, k), -0.22 * k, 0.24 * k), k);
 		applyOverrideJoint(j.rightElbow, worldRot(basis, inv, 0.88 * k, 0, 0), k);
 	} else if (t < 0.56) {
-		// 橫掃猛擊：雙手同步發力由右往左前方大弧度猛揮
-		const k = easeOutCubic((t - 0.28) / 0.28);
+		const k = smootherstep((t - 0.28) / 0.28);
 		applyOverrideJoint(j.waist, worldRot(basis, inv, lerpNum(-0.1, 0.22, k), lerpNum(-0.46, 0.64, k), 0), 1);
 		applyOverrideJoint(j.neck, worldRot(basis, inv, 0.04, lerpNum(0.36, -0.42, k), 0), 1);
 		applyOverrideJoint(j.leftShoulder, worldRot(basis, inv, lerpNum(1.38, 1.12, k), lerpNum(-0.48, 0.54, k), lerpNum(-0.32, 0.36, k)), 1);
@@ -344,8 +379,7 @@ function stepBowBashPose(entry: TrackedEnemy, now: number, basis: CFrame, inv: C
 		applyOverrideJoint(j.rightShoulder, worldRot(basis, inv, lerpNum(1.48, 1.04, k), lerpNum(-0.22, 0.68, k), lerpNum(0.24, -0.28, k)), 1);
 		applyOverrideJoint(j.rightElbow, worldRot(basis, inv, lerpNum(0.88, 0.32, k), 0, 0), 1);
 	} else {
-		// 收勢回正
-		const w = 1 - easeInOutQuad((t - 0.56) / 0.44);
+		const w = 1 - smootherstep((t - 0.56) / 0.44);
 		applyOverrideJoint(j.waist, worldRot(basis, inv, 0.22, 0.64, 0), w);
 		applyOverrideJoint(j.neck, worldRot(basis, inv, 0.04, -0.42, 0), w);
 		applyOverrideJoint(j.leftShoulder, worldRot(basis, inv, 1.12, 0.54, 0.36), w);
@@ -356,13 +390,96 @@ function stepBowBashPose(entry: TrackedEnemy, now: number, basis: CFrame, inv: C
 	return true;
 }
 
-function stepAmbientPose(entry: TrackedEnemy, now: number, dt: number, basis: CFrame, inv: CFrame): void {
+/** 長槍步兵普攻（刺槍術）：雙手持槍微側身架勢下，0~26% 後拉蓄力 → 26~54% 爆發前刺 → 54~100% 迅速收槍回警戒。 */
+function stepSpearThrustPose(entry: TrackedEnemy, now: number, dt: number, basis: CFrame, inv: CFrame): boolean {
+	if (now >= entry.spearThrustUntil) return false;
+	const basicCfg = entry.profile.slots.basicAttack;
+	if (hasCustomAnimId(basicCfg)) {
+		cleanupSpearGripVisual(entry.model);
+		if (entry.spearThrustTrackPlayedAt !== entry.spearThrustStartedAt) {
+			entry.spearThrustTrackPlayedAt = entry.spearThrustStartedAt;
+			playCustomSlotIfConfigured(entry, "basicAttack", 1);
+		}
+		return true;
+	}
+
+	const t = math.clamp((now - entry.spearThrustStartedAt) / SPEAR_THRUST_DURATION, 0, 1);
+	const j = entry.joints;
+	let waistPitch = 0.04;
+	let waistYaw = -0.34;
+	let lsPitch = 0.94;
+	let lsYaw = 0.24;
+	let lsRoll = 0.12;
+	let lePitch = 0.58;
+	let rsPitch = 0.42;
+	let rsYaw = -0.18;
+	let rsRoll = -0.16;
+	let rePitch = 0.86;
+	let thrustSlide = 0;
+
+	if (t < 0.26) {
+		// 0~26% 微蓄力後拉：雙手與腰部向後收槍蓄勁
+		const k = smootherstep(t / 0.26);
+		waistPitch = lerpNum(0.04, -0.08, k);
+		waistYaw = lerpNum(-0.34, -0.52, k);
+		lsPitch = lerpNum(0.94, 0.78, k);
+		lsYaw = lerpNum(0.24, 0.34, k);
+		lePitch = lerpNum(0.58, 0.82, k);
+		rsPitch = lerpNum(0.42, 0.16, k);
+		rsYaw = lerpNum(-0.18, -0.26, k);
+		rePitch = lerpNum(0.86, 1.18, k);
+		thrustSlide = lerpNum(0, -0.45, k);
+	} else if (t < 0.54) {
+		// 26~54% 爆發前刺伸展：身體前壓、雙手直線送槍刺出
+		const k = smootherstep((t - 0.26) / 0.28);
+		waistPitch = lerpNum(-0.08, 0.26, k);
+		waistYaw = lerpNum(-0.52, 0.16, k);
+		lsPitch = lerpNum(0.78, 1.24, k);
+		lsYaw = lerpNum(0.34, 0.08, k);
+		lePitch = lerpNum(0.82, 0.16, k);
+		rsPitch = lerpNum(0.16, 1.18, k);
+		rsYaw = lerpNum(-0.26, 0.12, k);
+		rePitch = lerpNum(1.18, 0.22, k);
+		thrustSlide = lerpNum(-0.45, 0.96, k);
+	} else {
+		// 54~100% 迅速收槍回雙手警戒架勢
+		const k = smootherstep((t - 0.54) / 0.46);
+		waistPitch = lerpNum(0.26, 0.04, k);
+		waistYaw = lerpNum(0.16, -0.34, k);
+		lsPitch = lerpNum(1.24, 0.94, k);
+		lsYaw = lerpNum(0.08, 0.24, k);
+		lePitch = lerpNum(0.16, 0.58, k);
+		rsPitch = lerpNum(1.18, 0.42, k);
+		rsYaw = lerpNum(0.12, -0.18, k);
+		rePitch = lerpNum(0.22, 0.86, k);
+		thrustSlide = lerpNum(0.96, 0, k);
+	}
+
+	const waistWorld = worldRot(basis, inv, waistPitch, waistYaw, 0);
+	const waistInv = waistWorld.Inverse();
+	applyOverrideJoint(j.waist, waistWorld, 1);
+	applyOverrideJoint(j.neck, worldRot(basis, inv, 0.03, 0, 0).mul(waistInv), 1);
+	applyOverrideJoint(j.leftShoulder, worldRot(basis, inv, lsPitch, lsYaw, lsRoll).mul(waistInv), 1);
+	applyOverrideJoint(j.leftElbow, worldRot(basis, inv, lePitch, 0, 0), 1);
+	applyOverrideJoint(j.rightShoulder, worldRot(basis, inv, rsPitch, rsYaw, rsRoll).mul(waistInv), 1);
+	applyOverrideJoint(j.rightElbow, worldRot(basis, inv, rePitch, 0, 0), 1);
+
+	updateSpearGripVisual(entry.model, { combatBlend: 1, thrustSlide, pitchBias: -0.02 }, dt);
+	return true;
+}
+
+/** 評估一般待機／警戒／跑步／受擊硬直，並回傳本幀建議的平滑阻尼速率。 */
+function stepAmbientPose(entry: TrackedEnemy, now: number, dt: number, basis: CFrame, inv: CFrame): number {
 	const profile = entry.profile;
 	const vel = entry.root.AssemblyLinearVelocity;
-	const horizSpeed = new Vector3(vel.X, 0, vel.Z).Magnitude;
+	const previewSpeed = entry.model.GetAttribute(PREVIEW_RUN_SPEED_ATTR);
+	const horizSpeed =
+		typeIs(previewSpeed, "number") && previewSpeed > 0
+			? previewSpeed
+			: new Vector3(vel.X, 0, vel.Z).Magnitude;
 	const moving = horizSpeed >= profile.run.minSpeed;
 	const rate = moving ? profile.run.blendInRate : profile.run.blendOutRate;
-	const blendAlpha = math.clamp(dt * rate, 0, 1);
+	const blendAlpha = 1 - math.exp(-dt * rate);
 	entry.runWeight = entry.runWeight + ((moving ? 1 : 0) - entry.runWeight) * blendAlpha;
 	if (entry.runWeight < 0.002) entry.runWeight = 0;
 	else if (entry.runWeight > 0.998) entry.runWeight = 1;
@@ -390,13 +507,78 @@ function stepAmbientPose(entry: TrackedEnemy, now: number, dt: number, basis: CF
 		}
 	}
 
-	// 待機／奔跑：若對應槽位有正式 AnimationId 則交由官方 Track 播放並跳過程式補間（不覆蓋播放中的正式 hitFlinch）
+	// 待機／奔跑：若對應槽位有正式 AnimationId 則交由官方 Track 播放並跳過程式補間
 	const ambientSlot: EnemyAnimSlotName = entry.runWeight >= 0.35 ? "run" : "idle";
 	const usedCustomAmbient = usingCustomFlinch
 		? hasCustomAnimId(profile.slots[ambientSlot])
 		: playCustomSlotIfConfigured(entry, ambientSlot, ambientSlot === "run" ? speedRatio : 1);
 
 	const j = entry.joints;
+	const isAlert = entry.model.GetAttribute(ENEMY_ALERT_ATTR) === true;
+	const alertTarget = isAlert && (profile.id === "bow_archer" || profile.id === "spear_infantry") ? 1 : 0;
+	entry.alertWeight = entry.alertWeight + (alertTarget - entry.alertWeight) * (1 - math.exp(-dt * 8));
+	if (entry.alertWeight < 0.002) entry.alertWeight = 0;
+	else if (entry.alertWeight > 0.998) entry.alertWeight = 1;
+
+	// ── 長槍步兵（spear_infantry）專屬五段姿態管線 ──
+	if (profile.id === "spear_infantry") {
+		if (usedCustomAmbient || usingCustomFlinch) {
+			cleanupSpearGripVisual(entry.model);
+			return 14;
+		}
+		const breath = math.sin(now * profile.idle.breathSpeed + entry.phaseOffset);
+		const combatW = math.clamp(math.max(entry.alertWeight, entry.runWeight, flinchWeight > 0.05 ? 1 : 0), 0, 1);
+		const rw = entry.runWeight;
+		const strideBob = rw > 0.01 ? math.sin(entry.stridePhase * 2) * 0.045 * rw : 0;
+		const strideSway = rw > 0.01 ? math.sin(entry.stridePhase) * 0.065 * rw : 0;
+		const f = profile.hitFlinch;
+
+		// 待機（combatW = 0）：最快呼吸節奏、右手前側握垂直撐地長槍、左手自然垂放
+		// 警戒／跑步／受擊（combatW = 1）：雙手持槍微側身、一前一後、槍頭筆直朝前
+		const idleW = 1 - combatW;
+		const waistPitch =
+			breath * profile.idle.waistPitchAmp * idleW +
+			(0.04 + profile.run.forwardLean * rw + strideBob + breath * 0.02 * (1 - rw)) * combatW +
+			f.waistBackPitch * flinchWeight;
+		const waistYaw = (-0.34 + strideSway) * combatW + f.waistYaw * flinchWeight;
+
+		const waistWorld = worldRot(basis, inv, waistPitch, waistYaw, 0);
+		const waistInv = waistWorld.Inverse();
+		applyOverrideJoint(j.waist, waistWorld, 1);
+		applyOverrideJoint(j.neck, worldRot(basis, inv, 0.02 + f.waistBackPitch * 0.35 * flinchWeight, 0, 0).mul(waistInv), combatW > 0.05 ? combatW : 0.4);
+
+		// 左手：待機垂放；警戒／跑步／受擊前伸托住長槍前段
+		const lsPitch =
+			lerpNum(profile.idle.leftArmHoldPitch, 0.94 + strideBob * 0.9, combatW) + f.leftShoulderKick * flinchWeight;
+		const lsYaw = lerpNum(0, 0.24, combatW);
+		const lsRoll = lerpNum(breath * profile.idle.shoulderRollAmp, 0.12, combatW);
+		const lePitch = lerpNum(0.08, 0.58 + strideBob * 0.5, combatW);
+
+		// 右手：待機握垂直撐地長槍中段；警戒／跑步／受擊在後側握槍尾推進
+		const rsPitch =
+			lerpNum(profile.idle.rightArmHoldPitch, 0.42 + strideBob * 0.8, combatW) + f.rightShoulderKick * flinchWeight;
+		const rsYaw = lerpNum(-0.08, -0.18, combatW);
+		const rsRoll = lerpNum(-0.1 - breath * profile.idle.shoulderRollAmp, -0.16, combatW);
+		const rePitch = lerpNum(0.38, 0.86 + strideBob * 0.4, combatW);
+
+		applyOverrideJoint(j.leftShoulder, worldRot(basis, inv, lsPitch, lsYaw, lsRoll).mul(waistInv), 1);
+		applyOverrideJoint(j.leftElbow, worldRot(basis, inv, lePitch, 0, 0), 1);
+		applyOverrideJoint(j.rightShoulder, worldRot(basis, inv, rsPitch, rsYaw, rsRoll).mul(waistInv), 1);
+		applyOverrideJoint(j.rightElbow, worldRot(basis, inv, rePitch, 0, 0), 1);
+
+		updateSpearGripVisual(
+			entry.model,
+			{
+				combatBlend: combatW,
+				thrustSlide: rw > 0.01 ? math.sin(entry.stridePhase) * 0.12 * rw : 0,
+				pitchBias: strideBob * 0.6 + flinchWeight * 0.14,
+			},
+			dt,
+		);
+		return flinchWeight > 0.02 ? 22 : 12;
+	}
+
+	// ── 其餘兵種（bow_archer／heavy_elite／polearm_boss）待機／跑步／受擊 ──
 	let waistPitch = 0;
 	let waistYaw = 0;
 	let leftShoulderPitch = 0;
@@ -407,12 +589,6 @@ function stepAmbientPose(entry: TrackedEnemy, now: number, dt: number, basis: CF
 	let rightElbowPitch = 0;
 
 	if (!usedCustomAmbient) {
-		const isAlert = entry.model.GetAttribute(ENEMY_ALERT_ATTR) === true;
-		const alertTarget = isAlert && profile.id === "bow_archer" ? 1 : 0;
-		entry.alertWeight = entry.alertWeight + (alertTarget - entry.alertWeight) * math.clamp(dt * 6, 0, 1);
-		if (entry.alertWeight < 0.002) entry.alertWeight = 0;
-		else if (entry.alertWeight > 0.998) entry.alertWeight = 1;
-
 		const idleW = 1 - entry.runWeight;
 		if (idleW > 0.005) {
 			const breath = math.sin(now * profile.idle.breathSpeed + entry.phaseOffset);
@@ -457,17 +633,25 @@ function stepAmbientPose(entry: TrackedEnemy, now: number, dt: number, basis: CF
 	if (math.abs(rightElbowPitch) > 0.001) {
 		applyAdditiveJoint(j.rightElbow, worldRot(basis, inv, rightElbowPitch, 0, 0), 1);
 	}
-	// 黃巾弓兵警戒備戰（EnemyAlert === true）：左手持弓前舉備戰、右手自然抬起扶在弓弦上
+
+	// 黃巾弓兵警戒備戰（EnemyAlert === true）：左手持弓正對攻擊方向備戰、右手自然扶在弓弦上
 	const guardW = entry.alertWeight * (1 - entry.runWeight) * (1 - flinchWeight * 0.7);
-	if (!usedCustomAmbient && profile.id === "bow_archer" && guardW > 0.005) {
-		const breath = math.sin(now * profile.idle.breathSpeed + entry.phaseOffset) * 0.018;
-		applyOverrideJoint(j.waist, worldRot(basis, inv, 0.04 + breath, -0.28, 0), guardW);
-		applyOverrideJoint(j.neck, worldRot(basis, inv, 0.02, 0.24, 0), guardW);
-		applyOverrideJoint(j.leftShoulder, worldRot(basis, inv, 0.74 + breath, 0.08, 0.08), guardW);
-		applyOverrideJoint(j.leftElbow, worldRot(basis, inv, 0.26, 0, 0), guardW);
-		applyOverrideJoint(j.rightShoulder, worldRot(basis, inv, 0.78 + breath, -0.26, 0.36), guardW);
-		applyOverrideJoint(j.rightElbow, worldRot(basis, inv, 1.06, 0, 0), guardW);
+	if (profile.id === "bow_archer") {
+		if (!usedCustomAmbient && guardW > 0.005) {
+			const breath = math.sin(now * profile.idle.breathSpeed + entry.phaseOffset) * 0.018;
+			const waistWorld = worldRot(basis, inv, 0.04 + breath, -0.28, 0);
+			const waistInv = waistWorld.Inverse();
+			applyOverrideJoint(j.waist, waistWorld, guardW);
+			applyOverrideJoint(j.neck, worldRot(basis, inv, 0.02, 0, 0).mul(waistInv), guardW);
+			applyOverrideJoint(j.leftShoulder, worldRot(basis, inv, 0.88 + breath, 0, 0.04).mul(waistInv), guardW);
+			applyOverrideJoint(j.leftElbow, worldRot(basis, inv, 0.22, 0, 0), guardW);
+			applyOverrideJoint(j.rightShoulder, worldRot(basis, inv, 0.82 + breath, -0.16, 0.34).mul(waistInv), guardW);
+			applyOverrideJoint(j.rightElbow, worldRot(basis, inv, 1.02, 0, 0), guardW);
+		}
+		updateArcherBowVisual(entry.model, undefined, now, dt, usedCustomAmbient ? 0 : guardW);
 	}
+
+	return flinchWeight > 0.02 ? 22 : 11;
 }
 
 // 掛接 enemySkillPose.ts 回呼，讓所有技能前搖／變身與取消都匯流到本控制器。
@@ -478,6 +662,7 @@ setSkillPoseHooks({
 	},
 	onPoseReset: (model, resetIdentity) => {
 		cleanupArcherBowVisual(model);
+		cleanupSpearGripVisual(model);
 		const entry = tracked.get(model);
 		if (!entry) return;
 		stopCustomTracks(entry, undefined, resetIdentity);
@@ -485,6 +670,7 @@ setSkillPoseHooks({
 	},
 	onAllCleared: () => {
 		cleanupAllArcherBowVisuals();
+		cleanupAllSpearGripVisuals();
 		for (const [, entry] of tracked) {
 			stopCustomTracks(entry, undefined, true);
 			restoreEntryJoints(entry, true);
@@ -519,21 +705,20 @@ fieldRemotes.Hit.OnClientEvent.Connect((target: Model | undefined, damage: numbe
 // 進出副本切換時完整歸還所有關節並清理失效敵人
 localPlayer.GetAttributeChangedSignal(IN_DUNGEON).Connect(() => {
 	cleanupAllArcherBowVisuals();
+	cleanupAllSpearGripVisuals();
 	const toDrop: Model[] = [];
 	for (const [model, entry] of tracked) {
 		dropEnemySkillPose(model);
 		stopCustomTracks(entry, undefined, true);
 		restoreEntryJoints(entry, true);
-		if (!isValidEnemyModel(model)) toDrop.push(model);
+		if (!model.Parent || !model.IsDescendantOf(Workspace) || entry.humanoid.Health <= 0) {
+			toDrop.push(model);
+		}
 	}
 	for (const m of toDrop) untrackEnemy(m, true);
-	for (const [j] of synced) {
-		if (j.Parent) j.Transform = CFrame.identity;
-	}
-	synced.clear();
 });
 
-// 單一 PreAnimation：把上一幀保存的 Animator Transform 歸還，讓 Animator 正常計算。
+// 單一 PreAnimation：歸還上一幀 Animator Transform，避免與引擎內建動畫互搶。
 RunService.PreAnimation.Connect(() => {
 	for (const [joint, value] of synced) {
 		if (joint.Parent) joint.Transform = value;
@@ -541,7 +726,7 @@ RunService.PreAnimation.Connect(() => {
 	synced.clear();
 });
 
-// 單一 PreSimulation：統一評估技能／變身姿勢或待機／奔跑／受擊硬直。
+// 單一 PreSimulation：統一評估技能／變身姿勢、普攻或待機／奔跑／受擊硬直，並透過 per-joint 連續阻尼平滑寫入。
 RunService.PreSimulation.Connect(() => {
 	if (tracked.size() === 0) return;
 	const now = os.clock();
@@ -560,17 +745,20 @@ RunService.PreSimulation.Connect(() => {
 				entry.culled = true;
 				dropEnemySkillPose(model);
 				cleanupArcherBowVisual(model);
+				cleanupSpearGripVisual(model);
 				stopCustomTracks(entry, undefined, false);
 				restoreEntryJoints(entry, false);
 			}
 			continue;
 		}
 		entry.culled = false;
+		frameTargets.clear();
 
 		const basis = entry.root.CFrame.Rotation;
 		const inv = basis.Inverse();
 
 		if (hasActiveSkillPose(model)) {
+			if (entry.profile.id === "spear_infantry") cleanupSpearGripVisual(model);
 			const slot = activeSkillPoseSlot(model);
 			const skipProcedural = slot !== undefined ? playCustomSlotIfConfigured(entry, slot, 1) : false;
 			const alive = stepEnemySkillPose(
@@ -584,20 +772,33 @@ RunService.PreSimulation.Connect(() => {
 				skipProcedural,
 			);
 			if (entry.profile.id === "bow_archer") {
-				updateArcherBowVisual(model, alive ? getAimLineBowState(model, now) : undefined, now);
+				const bowState = alive ? getAimLineBowState(model, now) : undefined;
+				updateArcherBowVisual(model, bowState, now, dt, bowState ? 1 : 0);
 			}
 			if (!alive && skipProcedural) {
 				stopCustomTracks(entry, undefined, false);
 			}
+			commitSmoothedJoints(entry, dt, 18);
 			continue;
 		}
 
 		if (entry.profile.id === "bow_archer") {
-			updateArcherBowVisual(model, undefined, now);
-			if (stepBowBashPose(entry, now, basis, inv)) continue;
+			if (stepBowBashPose(entry, now, basis, inv)) {
+				updateArcherBowVisual(model, undefined, now, dt, 0);
+				commitSmoothedJoints(entry, dt, 18);
+				continue;
+			}
 		}
 
-		stepAmbientPose(entry, now, dt, basis, inv);
+		if (entry.profile.id === "spear_infantry") {
+			if (stepSpearThrustPose(entry, now, dt, basis, inv)) {
+				commitSmoothedJoints(entry, dt, 20);
+				continue;
+			}
+		}
+
+		const smoothRate = stepAmbientPose(entry, now, dt, basis, inv);
+		commitSmoothedJoints(entry, dt, smoothRate);
 	}
 
 	for (const m of deadModels) untrackEnemy(m, true);

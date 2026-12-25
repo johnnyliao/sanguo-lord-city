@@ -94,6 +94,12 @@ export function easeInOutQuad(t: number): number {
 	return x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) * (-2 * x + 2) * 0.5;
 }
 
+/** C2 連續五次平滑曲線（起終點一階與二階導數皆為 0），徹底消除分段交界折點與卡頓。 */
+export function smootherstep(t: number): number {
+	const x = math.clamp(t, 0, 1);
+	return x * x * x * (x * (x * 6 - 15) + 10);
+}
+
 export function worldRot(basis: CFrame, inv: CFrame, pitch: number, yaw: number, roll: number): CFrame {
 	return basis.mul(CFrame.Angles(pitch, yaw, roll)).mul(inv);
 }
@@ -123,73 +129,72 @@ function evalAimLine(
 		if (!skipProcedural) {
 			if (cfg.quiverDraw === true) {
 				// 四段式真實射箭：1) 0~24% 背後抽箭  2) 24~44% 搭箭上弦  3) 44~100% 側身拉滿蓄勁（尾段微抖）
-				const w = easeOutCubic(alpha / 0.14);
+				// 所有子關節（Neck／LeftShoulder／RightShoulder）先乘上 waistWorld.Inverse() 抵銷腰部側轉，
+				// 確保左手持弓在世界空間中精準筆直指向角色正前方（攻擊方向），絕不跟著腰歪向側邊。
+				const w = smootherstep(alpha / 0.16);
 				let waistPitch = waistPitchBase * 0.5;
 				let waistYaw = cfg.waistYaw * 0.55;
-				let neckYaw = neckYawBase * 0.55;
-				let lsPitch = cfg.leftShoulderPitch * 0.62;
-				let lsYaw = 0.04;
-				let lsRoll = 0.06;
-				let lePitch = 0.22;
-				let rsPitch = 2.42;
-				let rsYaw = -0.18;
-				let rsRoll = -0.28;
-				let rePitch = 1.56;
+				let lsPitch = cfg.leftShoulderPitch * 0.66;
+				let lsYaw = 0;
+				let lsRoll = 0.02;
+				let lePitch = 0.18;
+				let rsPitch = 2.38;
+				let rsYaw = -0.16;
+				let rsRoll = -0.24;
+				let rePitch = 1.52;
 
 				if (alpha < 0.24) {
-					// 第 1 段：右手反手伸向右肩後側箭筒抽箭，左手同步起弓
-					const k = easeOutCubic(alpha / 0.24);
-					waistPitch = lerpNum(0.02, waistPitchBase * 0.6, k);
-					waistYaw = lerpNum(0, cfg.waistYaw * 0.55, k);
-					neckYaw = lerpNum(0, neckYawBase * 0.55, k);
-					lsPitch = lerpNum(0.36, cfg.leftShoulderPitch * 0.66, k);
-					lePitch = lerpNum(0.18, 0.22, k);
-					rsPitch = lerpNum(0.25, 2.42, k);
-					rsYaw = lerpNum(0, -0.18, k);
-					rsRoll = lerpNum(0.08, -0.28, k);
-					rePitch = lerpNum(0.24, 1.56, k);
+					// 第 1 段：右手反手伸向右肩後側箭筒抽箭，左手同步平舉正對目標
+					const k = smootherstep(alpha / 0.24);
+					waistPitch = lerpNum(0.02, waistPitchBase * 0.55, k);
+					waistYaw = lerpNum(-0.24, cfg.waistYaw * 0.6, k);
+					lsPitch = lerpNum(0.74, cfg.leftShoulderPitch * 0.82, k);
+					lePitch = lerpNum(0.24, 0.16, k);
+					rsPitch = lerpNum(0.78, 2.38, k);
+					rsYaw = lerpNum(-0.1, -0.16, k);
+					rsRoll = lerpNum(0.24, -0.24, k);
+					rePitch = lerpNum(0.95, 1.52, k);
 				} else if (alpha < 0.44) {
-					// 第 2 段：把箭從右肩後帶到胸前搭上弓弦，左手伸直舉平托弓、腰部完全側身就位
-					const k = easeOutCubic((alpha - 0.24) / 0.2);
-					waistPitch = lerpNum(waistPitchBase * 0.6, waistPitchBase, k);
-					waistYaw = lerpNum(cfg.waistYaw * 0.55, cfg.waistYaw, k);
-					neckYaw = lerpNum(neckYawBase * 0.55, neckYawBase, k);
-					lsPitch = lerpNum(cfg.leftShoulderPitch * 0.66, cfg.leftShoulderPitch, k);
-					lsYaw = lerpNum(0.04, 0.06, k);
-					lsRoll = lerpNum(0.06, 0.08, k);
-					lePitch = lerpNum(0.22, 0.08, k);
-					rsPitch = lerpNum(2.42, 1.46, k);
-					rsYaw = lerpNum(-0.18, -0.22, k);
-					rsRoll = lerpNum(-0.28, 0.32, k);
-					rePitch = lerpNum(1.56, cfg.rightElbowBase, k);
+					// 第 2 段：把箭從右肩後帶到弓前搭上弓弦，左手伸直正對目標、腰部完全側身就位
+					const k = smootherstep((alpha - 0.24) / 0.2);
+					waistPitch = lerpNum(waistPitchBase * 0.55, waistPitchBase, k);
+					waistYaw = lerpNum(cfg.waistYaw * 0.6, cfg.waistYaw, k);
+					lsPitch = lerpNum(cfg.leftShoulderPitch * 0.82, cfg.leftShoulderPitch, k);
+					lsYaw = 0;
+					lsRoll = lerpNum(0.02, 0.02, k);
+					lePitch = lerpNum(0.16, 0.05, k);
+					rsPitch = lerpNum(2.38, 1.48, k);
+					rsYaw = lerpNum(-0.16, 0.18, k);
+					rsRoll = lerpNum(-0.24, 0.34, k);
+					rePitch = lerpNum(1.52, cfg.rightElbowBase, k);
 				} else {
 					// 第 3 段：穩定開弓拉滿（44~78%）＋滿弓蓄勁微抖動（78~100%）
-					const pullT = easeInOutQuad(math.clamp((alpha - 0.44) / 0.34, 0, 1));
-					const tremorAmt = cfg.fullDrawTremor ?? 0.022;
+					const pullT = smootherstep(math.clamp((alpha - 0.44) / 0.34, 0, 1));
+					const tremorAmt = cfg.fullDrawTremor ?? 0.02;
 					const canTremor = alpha >= 0.78 && !GuiService.ReducedMotionEnabled;
 					const tremorGain = canTremor ? (alpha - 0.78) / 0.22 : 0;
-					const tremor = canTremor ? math.sin(now * 48) * tremorAmt * tremorGain : 0;
+					const tremor = canTremor ? math.sin(now * 46) * tremorAmt * tremorGain : 0;
 
 					waistPitch = waistPitchBase;
 					waistYaw = cfg.waistYaw * (1 + 0.06 * pullT);
-					neckYaw = neckYawBase * (1 + 0.04 * pullT);
-					lsPitch = cfg.leftShoulderPitch + tremor * 0.35;
-					lsYaw = 0.06;
-					lsRoll = 0.08;
-					lePitch = 0.06;
-					rsPitch = lerpNum(1.46, cfg.rightShoulderPitch, pullT) + tremor;
-					rsYaw = lerpNum(-0.22, -0.34, pullT);
-					rsRoll = lerpNum(0.32, 0.62, pullT) + tremor * 0.6;
-					rePitch = cfg.rightElbowBase + cfg.rightElbowDraw * pullT + tremor * 0.8;
+					lsPitch = cfg.leftShoulderPitch + tremor * 0.25;
+					lsYaw = 0;
+					lsRoll = 0.02;
+					lePitch = 0.04;
+					rsPitch = lerpNum(1.48, cfg.rightShoulderPitch, pullT) + tremor;
+					rsYaw = lerpNum(0.18, -0.18, pullT);
+					rsRoll = lerpNum(0.34, 0.68, pullT) + tremor * 0.5;
+					rePitch = cfg.rightElbowBase + cfg.rightElbowDraw * pullT + tremor * 0.6;
 				}
 
-				apply(j.waist, worldRot(basis, inv, waistPitch, waistYaw, 0), w);
-				if (math.abs(neckYaw) > 0.001) {
-					apply(j.neck, worldRot(basis, inv, 0.03, neckYaw, 0), w);
-				}
-				apply(j.leftShoulder, worldRot(basis, inv, lsPitch, lsYaw, lsRoll), w);
+				const waistWorld = worldRot(basis, inv, waistPitch, waistYaw, 0);
+				const waistInv = waistWorld.Inverse();
+				apply(j.waist, waistWorld, w);
+				// 頭部與左右肩皆以角色世界正前方為基準，自動反向抵銷腰部側轉。
+				apply(j.neck, worldRot(basis, inv, 0.02, 0, 0).mul(waistInv), w);
+				apply(j.leftShoulder, worldRot(basis, inv, lsPitch, lsYaw, lsRoll).mul(waistInv), w);
 				apply(j.leftElbow, worldRot(basis, inv, lePitch, 0, 0), w);
-				apply(j.rightShoulder, worldRot(basis, inv, rsPitch, rsYaw, rsRoll), w);
+				apply(j.rightShoulder, worldRot(basis, inv, rsPitch, rsYaw, rsRoll).mul(waistInv), w);
 				apply(j.rightElbow, worldRot(basis, inv, rePitch, 0, 0), w);
 			} else {
 				const w = easeOutCubic(elapsed / math.max(0.08, cfg.enterDuration));
@@ -212,31 +217,31 @@ function evalAimLine(
 	if (t >= 1) return false;
 	if (!skipProcedural) {
 		if (cfg.quiverDraw === true) {
-			// 第 4 段：放箭瞬間左手微揚後座力、右手沿臉側向後下方鬆弦隨揮，再平滑回正
+			// 第 4 段：放箭瞬間左手微揚後座力、右手沿臉側向後下方鬆弦隨揮，再以 smootherstep 平滑回正
 			const recoilKick = cfg.recoilLeftPitch ?? 0.14;
 			const ftRightPitch = cfg.followThroughRightPitch ?? 0.52;
 			const ftRightRoll = cfg.followThroughRightRoll ?? 0.78;
 			const ftRightElbow = cfg.followThroughRightElbow ?? 0.56;
-			if (t < 0.3) {
-				const k = easeOutCubic(t / 0.3);
+			if (t < 0.32) {
+				const k = smootherstep(t / 0.32);
 				const kickCurve = math.sin(k * math.pi);
-				apply(j.waist, worldRot(basis, inv, waistPitchBase * (1 - 0.35 * k), lerpNum(cfg.waistYaw * 1.06, cfg.waistYaw * 0.72, k), 0), 1);
-				if (math.abs(neckYawBase) > 0.001) {
-					apply(j.neck, worldRot(basis, inv, 0.02, lerpNum(neckYawBase * 1.04, neckYawBase * 0.68, k), 0), 1);
-				}
-				apply(j.leftShoulder, worldRot(basis, inv, cfg.leftShoulderPitch + recoilKick * kickCurve, 0.06, 0.08 + 0.06 * kickCurve), 1);
-				apply(j.leftElbow, worldRot(basis, inv, 0.06 + 0.08 * k, 0, 0), 1);
-				apply(j.rightShoulder, worldRot(basis, inv, lerpNum(cfg.rightShoulderPitch, ftRightPitch, k), lerpNum(-0.34, -0.46, k), lerpNum(0.62, ftRightRoll, k)), 1);
+				const waistWorld = worldRot(basis, inv, waistPitchBase * (1 - 0.35 * k), lerpNum(cfg.waistYaw * 1.06, cfg.waistYaw * 0.72, k), 0);
+				const waistInv = waistWorld.Inverse();
+				apply(j.waist, waistWorld, 1);
+				apply(j.neck, worldRot(basis, inv, 0.02, 0, 0).mul(waistInv), 1);
+				apply(j.leftShoulder, worldRot(basis, inv, cfg.leftShoulderPitch + recoilKick * kickCurve, 0, 0.02 + 0.04 * kickCurve).mul(waistInv), 1);
+				apply(j.leftElbow, worldRot(basis, inv, 0.04 + 0.1 * k, 0, 0), 1);
+				apply(j.rightShoulder, worldRot(basis, inv, lerpNum(cfg.rightShoulderPitch, ftRightPitch, k), lerpNum(-0.18, -0.34, k), lerpNum(0.68, ftRightRoll, k)).mul(waistInv), 1);
 				apply(j.rightElbow, worldRot(basis, inv, lerpNum(cfg.rightElbowBase + cfg.rightElbowDraw, ftRightElbow, k), 0, 0), 1);
 			} else {
-				const w = 1 - easeInOutQuad((t - 0.3) / 0.7);
-				apply(j.waist, worldRot(basis, inv, waistPitchBase * 0.65, cfg.waistYaw * 0.72, 0), w);
-				if (math.abs(neckYawBase) > 0.001) {
-					apply(j.neck, worldRot(basis, inv, 0.02, neckYawBase * 0.68, 0), w);
-				}
-				apply(j.leftShoulder, worldRot(basis, inv, cfg.leftShoulderPitch, 0.05, 0.08), w);
+				const w = 1 - smootherstep((t - 0.32) / 0.68);
+				const waistWorld = worldRot(basis, inv, waistPitchBase * 0.65, cfg.waistYaw * 0.72, 0);
+				const waistInv = waistWorld.Inverse();
+				apply(j.waist, waistWorld, w);
+				apply(j.neck, worldRot(basis, inv, 0.02, 0, 0).mul(waistInv), w);
+				apply(j.leftShoulder, worldRot(basis, inv, cfg.leftShoulderPitch, 0, 0.02).mul(waistInv), w);
 				apply(j.leftElbow, worldRot(basis, inv, 0.14, 0, 0), w);
-				apply(j.rightShoulder, worldRot(basis, inv, ftRightPitch, -0.46, ftRightRoll), w);
+				apply(j.rightShoulder, worldRot(basis, inv, ftRightPitch, -0.34, ftRightRoll).mul(waistInv), w);
 				apply(j.rightElbow, worldRot(basis, inv, ftRightElbow, 0, 0), w);
 			}
 		} else {
