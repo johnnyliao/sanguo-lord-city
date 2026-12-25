@@ -48,9 +48,9 @@ if (RunService.IsStudio()) {
 			],
 			spear_infantry: [
 				{ key: "idle", badge: "1/5 待機（右手撐槍垂直・左手垂放）", head: "① 待機：右手撐槍垂直・左手垂放" },
-				{ key: "alert", badge: "2/5 警戒（雙手持槍微側身・槍頭朝前）", head: "② 警戒：雙手持槍・槍頭朝前" },
+				{ key: "alert", badge: "2/5 警戒（寬距雙手持槍・槍頭微挑朝前）", head: "② 警戒：寬距持槍・槍頭微挑朝前" },
 				{ key: "run", badge: "3/5 跑步（輕快前傾・雙手持槍前衝）", head: "③ 跑步：輕快前傾・雙手持槍" },
-				{ key: "thrust", badge: "4/5 普攻（刺槍術：蓄力→前刺→收槍）", head: "④ 普攻：刺槍術爆發前刺" },
+				{ key: "thrust", badge: "4/5 普攻（攔拿扎：滑把前刺→抖槍→急抽）", head: "④ 普攻：攔拿扎（滑把前刺→抖槍→急抽）" },
 				{ key: "flinch", badge: "5/5 受擊（0.18s 後仰・維持雙手持槍）", head: "⑤ 受擊：後仰硬直・維持雙手持槍" },
 			],
 			heavy_elite: [
@@ -414,9 +414,9 @@ if (RunService.IsStudio()) {
 								model.SetAttribute(ENEMY_ALERT_ATTR, true);
 								const seq1 = ((model.GetAttribute(SPEAR_THRUST_SEQ_ATTR) as number | undefined) ?? 0) + 1;
 								model.SetAttribute(SPEAR_THRUST_SEQ_ATTR, seq1);
-								if (waitInterruptible(1.05, token)) {
+								if (waitInterruptible(1.18, token)) {
 									model.SetAttribute(SPEAR_THRUST_SEQ_ATTR, seq1 + 1);
-									waitInterruptible(1.05, token);
+									waitInterruptible(1.18, token);
 								}
 							}
 						}
