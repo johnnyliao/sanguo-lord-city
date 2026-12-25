@@ -95,11 +95,11 @@ game.GetService("RunService").Heartbeat.Connect((dt) => {
 
 	const clampedDt = math.min(dt, 0.1);
 	const step = clampedDt / 1.8;
-	const fieldTargetVol = active === field ? (inDungeon ? (bossEnraged ? 0.115 : 0.088) : 0.057) : 0;
+	const fieldTargetVol = active === field ? (inDungeon ? (bossEnraged ? 0.364 : 0.278) : 0.18) : 0;
 	const fieldTargetSpeed = inDungeon ? (bossEnraged ? 1.18 : 1.08) : 1.0;
 
 	fade(city, active === city ? 0.231 : 0, step * 0.231);
-	fade(field, fieldTargetVol, step * math.max(0.057, math.max(fieldTargetVol, field.Volume)));
+	fade(field, fieldTargetVol, step * math.max(0.18, math.max(fieldTargetVol, field.Volume)));
 
 	if (math.abs(fieldTargetSpeed - field.PlaybackSpeed) > 0.0005) {
 		field.PlaybackSpeed += math.clamp(fieldTargetSpeed - field.PlaybackSpeed, -clampedDt * 0.25, clampedDt * 0.25);
