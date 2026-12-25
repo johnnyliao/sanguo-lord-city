@@ -135,7 +135,7 @@ const YELLOW_TURBAN: DungeonDef = {
 	subtitle: "打倒 3 波黃巾賊，再打敗關主！",
 	tip: "建議先在主城升級裝備再挑戰，死亡越少評分越高",
 	entrance: {
-		position: new Vector3(35, 0, 55),
+		position: new Vector3(30, 0, -40),
 		range: 12,
 		actionText: "挑戰",
 		labelColor: Color3.fromRGB(255, 226, 150),
@@ -226,7 +226,7 @@ const CHIBI_FIRE: DungeonDef = {
 	subtitle: "突破 3 波江東火攻營，挑戰大都督周瑜！",
 	tip: "遠程火弓手密集，善用走位與閃避；死亡越少評分越高",
 	entrance: {
-		position: new Vector3(-35, 0, 55),
+		position: new Vector3(-30, 0, -40),
 		range: 12,
 		actionText: "挑戰",
 		labelColor: Color3.fromRGB(255, 206, 138),

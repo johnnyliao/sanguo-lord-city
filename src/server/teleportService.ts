@@ -451,6 +451,7 @@ function buildPad(folder: Folder, pad: PadDef): void {
 	visuals.set(pad.id, { outer, inner, emitter });
 	// 市集傳送陣（半徑 40、15°）正外側 14 格就是異變祭壇（半徑 54、15°）：星紋之門原本立在傳送陣背向主城的外側邊緣，
 	// 門環背面幾乎貼著祭壇圓盤邊緣，看起來像套在異變祭壇上，所以市集傳送陣不掛星紋之門；只掛在野外傳送陣。
+	// （主城四象限重排後異變祭壇移到西側 r 54、135°，東側傳送樞紐不再有祭壇；市集傳送陣外觀維持不變。）
 	if (pad.kind !== "market") attachStarGate(model, pad.position, pad.radius, false);
 }
 

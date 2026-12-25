@@ -272,9 +272,18 @@ function addWorldLandmark(name: string): boolean {
 }
 let armoryFound = false;
 let itemShopFound = false;
+let altarFound = false;
 function findShops(): void {
 	if (!armoryFound) armoryFound = addWorldLandmark("Armory");
 	if (!itemShopFound) itemShopFound = addWorldLandmark("ItemShop");
+	// 異變祭壇由 merge.server.ts 直接放在 Workspace 底下（不在 World 裡）。
+	if (!altarFound) {
+		const altar = Workspace.FindFirstChild("MutationAltar");
+		if (altar !== undefined && altar.IsA("Model")) {
+			landmarks.push({ pos: altar.GetPivot().Position, important: false });
+			altarFound = true;
+		}
+	}
 }
 findShops();
 
