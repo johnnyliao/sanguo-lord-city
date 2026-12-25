@@ -32,6 +32,7 @@ PhysicsService.CollisionGroupSetCollidable(TUTORIAL_GHOST_GROUP, DEFAULT_GROUP, 
 PhysicsService.CollisionGroupSetCollidable(PLAYER_GROUP, TUTORIAL_GHOST_GROUP, false);
 PhysicsService.CollisionGroupSetCollidable(ESCORT_GROUP, PLAYER_GROUP, false);
 PhysicsService.CollisionGroupSetCollidable(ESCORT_GROUP, CITY_PROPS_GROUP, false);
+PhysicsService.CollisionGroupSetCollidable(ESCORT_GROUP, ENEMY_GROUP, false);
 PhysicsService.CollisionGroupSetCollidable(PLAYER_GROUP, CITY_PROPS_GROUP, true);
 
 function groupCharacter(character: Model): void {

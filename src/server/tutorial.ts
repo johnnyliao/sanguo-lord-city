@@ -54,6 +54,11 @@ const ARENA_WALL_HEIGHT = 12;
 /** Bandit and general spots stay this far inside the platform edge. */
 const ARENA_INSET = 3;
 const ARENA_FOLDER = "TutorialArenas";
+/** Floor thickness (top stays at GROUND_Y): thick enough that nobody pushed into it falls out of the bottom. */
+const ARENA_FLOOR_THICKNESS = 16;
+const STREAM_TIMEOUT = 4;
+/** Seconds the character stays anchored after arriving, so a mobile client can finish loading the arena. */
+const ARRIVE_SETTLE = 0.3;
 
 interface Session {
 	phase: TutorialPhase;
@@ -223,8 +228,8 @@ function buildArenas(): void {
 		const floor = new Instance("Part");
 		floor.Name = string.format("Arena%02d", i + 1);
 		floor.Anchored = true;
-		floor.Size = new Vector3(ARENA_HALF * 2, 2, ARENA_HALF * 2);
-		floor.CFrame = new CFrame(c.X, GROUND_Y - 1, c.Z);
+		floor.Size = new Vector3(ARENA_HALF * 2, ARENA_FLOOR_THICKNESS, ARENA_HALF * 2);
+		floor.CFrame = new CFrame(c.X, GROUND_Y - ARENA_FLOOR_THICKNESS / 2, c.Z);
 		floor.Color = Color3.fromRGB(96, 150, 72);
 		floor.Material = Enum.Material.Grass;
 		floor.TopSurface = Enum.SurfaceType.Smooth;
@@ -268,11 +273,35 @@ function insideArena(index: number, p: Vector3): Vector3 {
 	return new Vector3(math.clamp(p.X, c.X - half, c.X + half), p.Y, math.clamp(p.Z, c.Z - half, c.Z + half));
 }
 
-/** Puts the player's character on the centre of arena `index`, standing on the platform. */
+/**
+ * Puts the player's character on the centre of arena `index`, standing on the platform. The character is anchored first,
+ * the arena is streamed in (mobile clients under StreamingEnabled would otherwise fall through it), then it is moved and
+ * kept still for ARRIVE_SETTLE. The anchor is always released afterwards. Yields while streaming.
+ */
 function moveToArena(player: Player, index: number): void {
-	const root = player.Character?.FindFirstChild("HumanoidRootPart");
-	if (root === undefined || !root.IsA("BasePart")) return;
-	root.CFrame = new CFrame(arenaCenter(index).add(new Vector3(0, 4, 0)));
+	const character = player.Character;
+	const root = character?.FindFirstChild("HumanoidRootPart");
+	if (character === undefined || root === undefined || !root.IsA("BasePart")) return;
+	const target = arenaCenter(index).add(new Vector3(0, 4, 0));
+	// Only release an anchor this function set.
+	const held = !root.Anchored;
+	if (held) root.Anchored = true;
+	const [ok, err] = pcall(() => {
+		root.AssemblyLinearVelocity = Vector3.zero;
+		root.AssemblyAngularVelocity = Vector3.zero;
+		const [streamed, streamErr] = pcall(() => player.RequestStreamAroundAsync(target, STREAM_TIMEOUT));
+		if (!streamed) warn(`[tutorial] stream request failed: ${streamErr}`);
+		if (player.Parent !== Players || player.Character !== character || root.Parent === undefined) return;
+		character.PivotTo(new CFrame(target));
+		root.AssemblyLinearVelocity = Vector3.zero;
+		root.AssemblyAngularVelocity = Vector3.zero;
+		task.wait(ARRIVE_SETTLE);
+	});
+	if (!ok) warn(`[tutorial] arena move failed: ${err}`);
+	if (held && root.Parent !== undefined) {
+		root.AssemblyLinearVelocity = Vector3.zero;
+		root.Anchored = false;
+	}
 }
 
 /** Gives a new tutorial player a free arena and moves the character there. With every arena taken the player stays where they are. */

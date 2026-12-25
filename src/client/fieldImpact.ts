@@ -13,6 +13,7 @@ import { burstFx, oldHitFx } from "./burstFx";
 import { spearLook, type SpearLook } from "./spearLook";
 import { hitAccent, hitMark, hitRing, markColour, THUNDER_ICE, type AccentLook } from "./hitMarks";
 import { armById } from "shared/armory";
+import { hardLockCameraOwns } from "./fieldAim";
 
 const run = game.GetService("RunService");
 const world = game.GetService("Workspace");
@@ -82,7 +83,8 @@ run.BindToRenderStep("FieldImpact", Enum.RenderPriority.Camera.Value + 1, (dt) =
 	const camera = world.CurrentCamera;
 	const age = now - last;
 	// the finisher's kick is the largest, and as short as any
-	if (camera && age < 0.18 && camera.CameraType !== Enum.CameraType.Scriptable) {
+	// 硬鎖鏡頭也是 Scriptable，但受擊震動仍要疊在上面；只有捕捉演出等其他腳本鏡頭才跳過。
+	if (camera && age < 0.18 && (camera.CameraType !== Enum.CameraType.Scriptable || hardLockCameraOwns())) {
 		const kick = amplitude * (1 - age / 0.18) ** 2;
 		const punch = kick * math.cos(age * 45);
 		kickCamera(camera, new CFrame(direction*punch*3,0,-punch*15)
@@ -509,6 +511,45 @@ export function shieldFlash(lord: Model) {
 	play("armor");
 }
 
+const PREDICT_WINDOW = 0.35;
+const predictedHits = new Map<Model, number>();
+
+/** Colours of a basic (combo) hit; the predicted and the confirmed hit share them. */
+function basicLook(id: string | undefined, weapon: LordWeapon, tier: number) {
+	const red = id === "spear_4" ? SPEAR_HITS[spearLook()] : undefined;
+	// The phoenix fan's basic hits are orange-red throughout.
+	const phoenix = weapon === "fan" && armById(id)?.tier === 4;
+	return {
+		tint: phoenix ? markColour("fan", 4) : red?.tint ?? palette[weapon],
+		colour: red === SPEAR_HITS.thunder ? THUNDER_ICE : red?.tint ?? markColour(weapon, tier),
+		// Basic hits keep eyes and clothes visible: a light, short fill, pale warm for the fire weapons.
+		fill: phoenix || red === SPEAR_HITS.fire ? Color3.fromRGB(255,222,185) : red?.flash ?? Color3.fromRGB(255,255,255),
+	};
+}
+
+/** Immediate client-side predicted feedback (flash, flinch, sparks, SFX) before server Hit arrives; the hit mark waits for the server. Server remains 100% authoritative for HP/damage/kills. */
+export function predictImpact(target: Model, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number): void {
+	if (!target.Parent) return;
+	const now = os.clock();
+	if (!predictedHits.has(target)) {
+		target.Destroying.Once(() => predictedHits.delete(target));
+	}
+	predictedHits.set(target, now);
+	const look = basicLook(id, weapon, me.Character ? heldTier(me.Character) : 1);
+	const heavy = isFinisher(weapon, count);
+	if (now - last > 0.1 || (heavy && amplitude < 0.029)) {
+		last = now;
+		direction = count % 2 === 1 ? 1 : -1;
+		amplitude = heavy ? 0.024 : weapon === "spear" ? 0.015 : 0.01;
+		if (oldHitFx()) armImpact(id, point, me.Character);
+		blowSound(weapon, id, count);
+	}
+	flinch(target, heavy, direction, me.Character, 0.9);
+	flashTarget(target, look.fill, heavy ? 0.55 : 0.6, look.tint, 0.16, 0.08);
+	hushTrail(target);
+	sparks(point, oldHitFx() ? look.tint : look.colour, heavy, true);
+}
+
 /** `count`: 0 ultimate, 1..4 combo (spear: stroke 1..5), -10..-29 tick -count-10 of the sword ultimate, -30..-49 tick -count-30 of the fan beam, <= -50 tick -count-50 of the spear array (each gives its own full hit). */
 export function impact(target: Model | undefined, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number, kill: boolean, source?: Model) {
 	const root = count <= -10 && source === undefined ? target?.FindFirstChild("HumanoidRootPart") : undefined;
@@ -521,6 +562,9 @@ let stormAt = 0;
 
 function contact(target: Model | undefined, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number, kill: boolean, source: Model | undefined) {
 	const now = os.clock();
+	const predAt = target !== undefined && source === undefined && count > 0 ? predictedHits.get(target) : undefined;
+	const wasPredicted = predAt !== undefined && now - predAt <= PREDICT_WINDOW;
+	if (wasPredicted && target !== undefined) predictedHits.delete(target);
 	const attacker = source ?? me.Character;
 	const lance = count <= -50 ? -count - 50 : undefined;
 	const beam = count <= -30 && lance === undefined ? -count - 30 : undefined;
@@ -568,7 +612,7 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 			amplitude = finisher ? 0.05 : kill ? 0.029 : 0.01;
 		}
 		armImpact(id, point, attacker);
-	} else if (now - last > 0.1 || (heavy && amplitude < 0.029)) {
+	} else if (!wasPredicted && (now - last > 0.1 || (heavy && amplitude < 0.029))) {
 		last = now;
 		direction = count%2 === 1 ? 1 : -1;
 		amplitude = heavy ? 0.029 : weapon === "spear" ? 0.018 : 0.012;
@@ -582,21 +626,23 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 	}
 	if (target && target.Parent) {
 		freeze(target, resumeAt);
-		flinch(target,heavy,direction,attacker,wave !== undefined && !finisher ? 0.75 + wave * 0.04 : lance !== undefined && !finisher ? 0.8 : 1);
-		const basicHit = count > 0;
-		// Basic hits keep eyes and clothes visible: a light, short fill, pale warm for the fire weapons.
-		const warm = basicHit && (phoenix || red === SPEAR_HITS.fire);
-		const fill = beam !== undefined || lance !== undefined ? Color3.fromRGB(255,240,195) : warm ? Color3.fromRGB(255,222,185) : red?.flash ?? Color3.fromRGB(255,255,255);
-		// Basic finishers and kills keep the target's shape readable.
-		const through = basicHit ? (heavy ? 0.55 : 0.6) : finisher ? (wave === undefined ? 0 : 0.3) : wave !== undefined ? 0.82 : beam !== undefined || lance !== undefined ? 0.15 : red?.fill ?? 0.14;
-		flashTarget(target, fill, through, tint, wave !== undefined ? 0.1 : 0.16, basicHit ? 0.08 : undefined);
+		if (!wasPredicted || kill) {
+			flinch(target,heavy,direction,attacker,wave !== undefined && !finisher ? 0.75 + wave * 0.04 : lance !== undefined && !finisher ? 0.8 : 1);
+			const basicHit = count > 0;
+			// Basic hits keep eyes and clothes visible: a light, short fill, pale warm for the fire weapons.
+			const warm = basicHit && (phoenix || red === SPEAR_HITS.fire);
+			const fill = beam !== undefined || lance !== undefined ? Color3.fromRGB(255,240,195) : warm ? Color3.fromRGB(255,222,185) : red?.flash ?? Color3.fromRGB(255,255,255);
+			// Basic finishers and kills keep the target's shape readable.
+			const through = basicHit ? (heavy ? 0.55 : 0.6) : finisher ? (wave === undefined ? 0 : 0.3) : wave !== undefined ? 0.82 : beam !== undefined || lance !== undefined ? 0.15 : red?.fill ?? 0.14;
+			flashTarget(target, fill, through, tint, wave !== undefined ? 0.1 : 0.16, basicHit ? 0.08 : undefined);
+		}
 		hushTrail(target);
 	}
 	// The beam draws its own bursts and rings.
 	if (beam !== undefined) return;
 	const basic = count > 0;
 	const colour = red === SPEAR_HITS.thunder ? THUNDER_ICE : red?.tint ?? markColour(weapon, tier);
-	if (wave === undefined) sparks(point, basic && !oldHitFx() ? colour : tint, heavy, basic);
+	if (wave === undefined) { if (!wasPredicted || kill) sparks(point, basic && !oldHitFx() ? colour : tint, heavy, basic); }
 	else streaks(point, finisher);
 	// Ultimate hits (count 0) already sit inside the ultimate's own large bursts.
 	if (basic) {

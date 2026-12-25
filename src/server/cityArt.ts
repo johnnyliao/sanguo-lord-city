@@ -20,7 +20,8 @@ export function piece(parent: Instance, cf: CFrame, x: number, y: number, z: num
 	p.CFrame = cf;
 	p.Material = material;
 	p.Color = color;
-	p.CastShadow = y > 0.45;
+	// Only large pieces (buildings, walls, towers) cast shadows; railings, trim, stairs and small props skip ShadowMap cost.
+	p.CastShadow = y > 3;
 	p.Parent = parent;
 	return p;
 }
@@ -116,7 +117,9 @@ function tower(root: Instance) {
 function oval(root: Instance, cf: CFrame, x: number, y: number, z: number, shade: Color3) {
 	const mesh = new Instance("SpecialMesh");
 	mesh.MeshType = Enum.MeshType.Sphere;
-	mesh.Parent = piece(root, cf, x, y, z, shade);
+	const part = piece(root, cf, x, y, z, shade);
+	mesh.Parent = part;
+	return part;
 }
 
 function tree(root: Instance, cf: CFrame, size: number, pink: boolean, existing = false) {
@@ -319,7 +322,8 @@ export function dressCity(world: Folder) {
 			const radius = j === 0 ? 53+22*math.sin(i) : 88;
 			const slope = at(peak,28*j,height*0.2,-j*42).mul(CFrame.Angles(0,0,0.29*math.cos(i+j)));
 			const shade = rgb(93,135,151).Lerp(rgb(51,109,102),j*0.38);
-			oval(peaks,slope,radius*2,height*1.9,120,shade);
+			// Distant backdrop: always streamed in (Persistent), so never spend shadow passes on its 168 giant spheres.
+			oval(peaks,slope,radius*2,height*1.9,120,shade).CastShadow = false;
 		}
 	}
 	peaks.Parent = root;

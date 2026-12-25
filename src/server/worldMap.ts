@@ -400,6 +400,10 @@ export function banditCampCounts(index: number): { normal: number; elite: number
 
 // ---------- build ----------
 
+// Studio preview models (~11,249+ parts, all casting shadows) left in lord-city.rbxl. They sit outside the map but still
+// stream into clients and cost a lot of GPU time on phones, so drop them at runtime only (no-op once removed from the place).
+for (const name of ["LobbyArtPreview", "GearShowcase", "HelmetShowcase"]) Workspace.FindFirstChild(name)?.Destroy();
+
 function buildWorld(): void {
 	const old = Workspace.FindFirstChild("World");
 	if (old !== undefined) old.Destroy();

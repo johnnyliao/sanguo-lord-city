@@ -47,7 +47,7 @@ const ProximityPromptService = game.GetService("ProximityPromptService");
 const remotes = getCityRemotes();
 
 /** Seconds between two checks of the carried generals. */
-const STEAL_TICK = 0.25;
+const STEAL_TICK = 0.1;
 /** Studs the escorted general walks behind the thief. */
 const ESCORT_DISTANCE = 5;
 /** Seconds after the owner leaves that a carried general can still be delivered (the owner's hold on their save). */
@@ -55,7 +55,7 @@ const HOLD_SECONDS = 60;
 // Shorter than both the 120s pending receipt grace period and the 180s profile lease.
 const DELIVERY_TIMEOUT = 90;
 /** Farther than this from the thief, the escorted general is put behind the thief at once (last resort: it normally walks). */
-const ESCORT_MAX_GAP = 20;
+const ESCORT_MAX_GAP = 55;
 /** Studs the general's root sits above the ground when there is no humanoid to measure its height from. */
 const GROUND_LIFT = 3;
 /** Workspace folder of the carried generals. The owner's client reads it for the arrow (stealUi.ts). */
@@ -412,7 +412,7 @@ function escortStep(c: Carry, thiefRoot: BasePart): void {
 	// until the teleport fallback kicks in.
 	const thiefHum = humanoidOf(c.holder);
 	const base = math.max(thiefHum !== undefined ? thiefHum.WalkSpeed : 0, 8);
-	modelHum.WalkSpeed = base * math.clamp(gap.Magnitude / ESCORT_DISTANCE, 1, 2);
+	modelHum.WalkSpeed = base * math.clamp(gap.Magnitude / ESCORT_DISTANCE, 1, 2.8);
 	if (gap.Magnitude > ESCORT_MAX_GAP) {
 		standAt(c.model, root, ground, forwardOf(thiefRoot));
 		return;

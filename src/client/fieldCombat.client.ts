@@ -3,8 +3,9 @@ import { placeControls } from "./mobileControls";
 import { play as cue } from "./sfx";
 import { rechargeTime } from "shared/companionRules";
 import { levelBurst } from "./levelBurst";
-import { assistAttack, assistBeam, clearAim } from "./fieldAim";
-import { impact, shieldFlash } from "./fieldImpact";
+import { assistAttack, assistBeam, clearAim, clearSoftAim } from "./fieldAim";
+import { holdUltimateFacing, mountUltimateAim } from "./ultimateAim";
+import { impact, predictImpact, shieldFlash } from "./fieldImpact";
 import { nextSpearStroke, syncCombo, syncSpearCombo } from "./comboStrokes";
 import { SPEAR_STROKES } from "shared/spearCombo";
 import { armById } from "shared/armory";
@@ -13,7 +14,7 @@ import { OUTLINE, TOY } from "./hudArt";
 // Field combat input + HUD. InputContext / InputAction (not ContextActionService): Attack = left mouse / J / gamepad R2 / touch button,
 // Ultimate = L / gamepad Y / touch button. Basics assist nearby enemies. Ultimates use facing. Visuals play locally at once, then the remote is fired;
 // the server validates and decides hits.
-import { ATTACKS, meleeGap, MELEE_HEIGHT, ULTIMATES } from "shared/fieldCombat";
+import { ATTACKS, attackHits, BODY_RADIUS, FAN_CONTACT, inLine, meleeGap, MELEE_HEIGHT, SPEAR_CONTACT, spearHits, SWORD_CONTACT, type Target, ULTIMATES } from "shared/fieldCombat";
 import { STORM_TIME } from "shared/thousandSlashes";
 import { BEAM_LOCK } from "shared/chargedBeam";
 import { getFieldRemotes } from "shared/fieldNet";
@@ -25,11 +26,14 @@ const Players = game.GetService("Players");
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
 const RunService = game.GetService("RunService");
 const Workspace = game.GetService("Workspace");
+const Debris = game.GetService("Debris");
+const ENEMY_KNOCK_SECONDS = 0.14;
 
 const player = Players.LocalPlayer;
 const remotes = getFieldRemotes();
 const fieldFx = getFieldFx();
 let weapon: LordWeapon = "sword";
+let currentArmId: string | undefined;
 let attackReady = 0;
 let ultReady = 0;
 let ultTotal = ULTIMATES.sword.cooldown;
@@ -64,15 +68,12 @@ RunService.BindToRenderStep("FieldSpacing", Enum.RenderPriority.Input.Value + 5,
 		const flat = new Vector3(delta.X, 0, delta.Z);
 		const dist = flat.Magnitude;
 		if (dist < 0.01) continue;
-		// Account for the enemy running back after a launch, before its stop replicates.
-		const incoming = math.clamp(-other.AssemblyLinearVelocity.Dot(flat.Unit), 0, 20);
 		const gap = meleeGap(model.GetAttribute("EnemyKind"));
-		const room = dist - gap - incoming * 0.15;
-		// Input alone cannot stop residual speed in a head-on chase. Resolve only the
-		// deepest contact and keep jump, sideways motion and outward knockback intact.
-		if (dist < gap && initial.Dot(flat.Unit) > 0 && !root.Anchored) {
-			const push = math.min(14, (gap - dist) * 18 + incoming);
-			const amount = velocity.Dot(flat.Unit) + push;
+		const room = dist - gap;
+		// Gentle damped pushback only when genuinely overlapping; server leads enemy stopping to prevent tug-of-war.
+		if (dist < gap - 0.15 && initial.Dot(flat.Unit) > 0 && !root.Anchored) {
+			const push = math.min(8, (gap - 0.15 - dist) * 10);
+			const amount = (math.max(0, velocity.Dot(flat.Unit)) + push) * math.min(1, dt * 12);
 			if (amount > correction.Magnitude) correction = flat.Unit.mul(amount);
 		}
 		const limit = math.max(0, room / brake);
@@ -108,12 +109,33 @@ function watchEquipment(p: Player) {
 }
 Players.PlayerAdded.Connect(watchEquipment);
 for (const p of Players.GetPlayers()) watchEquipment(p);
+function applyEnemyKnock(char: Model, velocity: Vector3): void {
+	const root = char.FindFirstChild("HumanoidRootPart");
+	if (root === undefined || !root.IsA("BasePart") || root.Anchored) return;
+	const hum = char.FindFirstChildOfClass("Humanoid");
+	if (hum === undefined || hum.Health <= 0 || hum.PlatformStand) return;
+	root.FindFirstChild("EnemyHitKnock")?.Destroy();
+	const att = new Instance("Attachment");
+	att.Name = "EnemyHitKnock";
+	att.Parent = root;
+	const lv = new Instance("LinearVelocity");
+	lv.Attachment0 = att;
+	lv.RelativeTo = Enum.ActuatorRelativeTo.World;
+	lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector;
+	lv.VectorVelocity = new Vector3(velocity.X, 0, velocity.Z);
+	lv.MaxForce = 50000;
+	lv.Parent = att;
+	Debris.AddItem(lv, ENEMY_KNOCK_SECONDS);
+	Debris.AddItem(att, ENEMY_KNOCK_SECONDS);
+}
+
 remotes.Weapon.OnClientEvent.Connect((w: LordWeapon, id: string) => {
 	if (weapon !== w) clearAim();
 	weapon = w;
+	currentArmId = id;
 	if (player.Character) equipFieldWeapon(player.Character, w, id);
 });
-remotes.Hit.OnClientEvent.Connect((target: Model | undefined, damage: number, point: Vector3, id: string | undefined, kind: LordWeapon | undefined, count: number, kill?: boolean, source?: Model, absorbed?: unknown) => {
+remotes.Hit.OnClientEvent.Connect((target: Model | undefined, damage: number, point: Vector3, id: string | undefined, kind: LordWeapon | undefined, count: number, kill?: boolean, source?: Model, absorbed?: unknown, knock?: unknown) => {
 	if (typeIs(absorbed, "number") && absorbed > 0 && absorbed < math.huge) {
 		if (target !== undefined && target === player.Character) shieldFlash(target);
 		// Nothing got through: no hit reaction at all.
@@ -127,6 +149,9 @@ remotes.Hit.OnClientEvent.Connect((target: Model | undefined, damage: number, po
 	if (source !== undefined && source.Name.sub(1, 10) === "Companion_") {
 		companionHit(target, point, kill === true, source);
 		return;
+	}
+	if (target !== undefined && target === player.Character && typeIs(knock, "Vector3") && kill !== true) {
+		applyEnemyKnock(target, knock);
 	}
 	// count <= -10: a tick of the sword ultimate; <= -30: of the fan beam.
 	if (kind && (count >= 0 || count <= -10)) impact(target, point, id, kind, count, kill === true, source);
@@ -163,6 +188,46 @@ function doAttack(): void {
 	const { dir: aim, target } = assistAttack(weapon, root, facing, enemies, stroke);
 	fieldFx.play(player.UserId, "attack", weapon, root.Position, aim, stroke);
 	remotes.Attack.FireServer(aim, target);
+	const swingWeapon = weapon;
+	const swingArm = currentArmId;
+	const swingStroke = stroke;
+	const delay =
+		swingWeapon === "spear"
+			? SPEAR_STROKES[(swingStroke ?? 1) - 1].contacts[0] ?? SPEAR_CONTACT
+			: swingWeapon === "fan"
+				? FAN_CONTACT
+				: SWORD_CONTACT;
+	task.delay(delay, () => {
+		if (player.GetAttribute("Capturing") || player.GetAttribute("FieldStunned")) return;
+		const curRoot = player.Character?.FindFirstChild("HumanoidRootPart");
+		const curHum = player.Character?.FindFirstChildOfClass("Humanoid");
+		if (curRoot === undefined || !curRoot.IsA("BasePart") || curHum === undefined || curHum.Health <= 0) return;
+		const origin = curRoot.Position;
+		const list: Target[] = [];
+		const byId = new Map<number, Model>();
+		let idx = 1;
+		for (const m of enemies) {
+			const part = m.PrimaryPart;
+			const h = m.FindFirstChildOfClass("Humanoid");
+			if (!part || !part.IsDescendantOf(Workspace) || !h || h.Health <= 0) continue;
+			const owner = m.GetAttribute("TutorialOwner") ?? m.GetAttribute("RaidOwner");
+			if (owner !== undefined && owner !== player.UserId) continue;
+			list.push({ id: idx, pos: part.Position, radius: BODY_RADIUS });
+			byId.set(idx, m);
+			idx++;
+		}
+		const hitIds =
+			swingWeapon === "spear"
+				? spearHits(SPEAR_STROKES[(swingStroke ?? 1) - 1], origin, aim, list)
+				: swingWeapon === "fan"
+					? list.filter((t) => new Vector3(t.pos.X - origin.X, 0, t.pos.Z - origin.Z).Dot(aim) >= 0 && inLine(origin, aim, t, 12, ATTACKS.fan.width)).map((t) => t.id)
+					: attackHits(swingWeapon, origin, aim, list);
+		for (const id of hitIds) {
+			const model = byId.get(id);
+			const part = model?.PrimaryPart;
+			if (model && part) predictImpact(model, part.Position, swingArm, swingWeapon, swingStroke ?? 1);
+		}
+	});
 }
 
 // City arrival and level gains share the server's cooldown acknowledgement.
@@ -171,19 +236,24 @@ remotes.Ultimate.OnClientEvent.Connect((level?: number) => {
 	if (level !== undefined) levelBurst(player, level);
 });
 
-function doUltimate(): void {
+/** aimed：按住瞄準後放開時的預覽方向；undefined＝短按，沿用原本面向。 */
+function doUltimate(aimed?: Vector3): void {
 	if (player.GetAttribute("Capturing") || player.GetAttribute("FieldStunned")) return;
 	const now = os.clock();
-	const aim = aimDir();
+	const aim = aimed ?? aimDir();
 	if (aim === undefined || now < ultReady) return;
-	if (weapon !== "fan") clearAim();
+	if (weapon !== "fan" || aimed !== undefined) clearSoftAim();
 	ultTotal = rechargeTime(player, ULTIMATES[weapon].cooldown);
 	ultReady = now + ultTotal;
 	// A held attack key must not break the storm.
 	if (weapon === "sword") attackReady = now + STORM_TIME;
 	if (weapon === "fan") attackReady = now + BEAM_LOCK;
 	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
-	if (weapon === "fan") assistBeam(root, enemies);
+	if (aimed !== undefined) {
+		// 照預覽方向：扇的光束跟著身體面向，所以讓身體面向預覽方向並維持到光束結束；劍、槍只轉一下面向。
+		if (weapon === "fan") holdUltimateFacing(root, aimed, BEAM_LOCK);
+		else if (weapon === "spear") root.CFrame = CFrame.lookAt(root.Position, root.Position.add(aimed));
+	} else if (weapon === "fan") assistBeam(root, enemies);
 	fieldFx.play(player.UserId, "ultimate", weapon, root.Position, aim);
 	remotes.Ultimate.FireServer(aim);
 }
@@ -375,7 +445,18 @@ attackAction.Pressed.Connect(() => {
 attackAction.Released.Connect(() => {
 	attackHeld = false;
 });
-ultAction.Pressed.Connect(doUltimate);
+// 短按＝原本的直接施放；按住＝地上顯示範圍預覽並瞄準，放開才施放（見 ultimateAim.ts）。
+mountUltimateAim({
+	gui,
+	button: ultButton,
+	action: ultAction,
+	weapon: () => weapon,
+	ready: () => {
+		const hum = player.Character?.FindFirstChildOfClass("Humanoid");
+		return hum !== undefined && hum.Health > 0 && os.clock() >= ultReady;
+	},
+	cast: (aimed) => doUltimate(aimed),
+});
 
 // The fitting room owns the mouse while it is open.
 const syncContext = (): void => {

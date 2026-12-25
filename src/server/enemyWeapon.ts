@@ -23,14 +23,14 @@ export function npcSweep(model: Model) {
 
 const field = getFieldRemotes();
 /** `absorbed`: what the victim's shield took out of this blow; sent even when nothing got through, for the shield feedback. */
-export function npcHit(player: Player, attacker: Model, victim: Humanoid, before: number, absorbed = 0) {
+export function npcHit(player: Player, attacker: Model, victim: Humanoid, before: number, absorbed = 0, knock?: Vector3) {
 	const damage = before - math.max(0, victim.Health);
 	const root = victim.RootPart;
 	if ((damage <= 0 && absorbed <= 0) || !root || !player.Parent) return;
 	const id = attacker.GetAttribute("CharId");
 	const kind = typeIs(id, "string") ? weaponTypeOf(id) : "polearm";
 	const weapon = kind === "fan" || kind === "sword" ? kind : "spear";
-	field.Hit.FireClient(player, victim.Parent, math.max(0, damage), root.Position, undefined, weapon, 1, victim.Health <= 0, attacker, absorbed);
+	field.Hit.FireClient(player, victim.Parent, math.max(0, damage), root.Position, undefined, weapon, 1, victim.Health <= 0, attacker, absorbed, knock);
 }
 
 const ServerStorage = game.GetService("ServerStorage");
