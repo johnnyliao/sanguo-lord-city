@@ -1,4 +1,4 @@
-import { polarAt, MARKET_PAD_RADIUS, MARKET_PAD_DEG } from "shared/mapLayout";
+import { MUTATION_ALTAR_SITE } from "shared/mapLayout";
 import { merge, salvage, quote, type Quote } from "shared/merge";
 import { canShop, getProfile, isCarried, updateProfile, saveProfile } from "./profile";
 import { pushRoster } from "./displayService";
@@ -69,7 +69,7 @@ remote.Parent = game.GetService("ReplicatedStorage");
 
 const altar = new Instance("Model");
 altar.Name = "MutationAltar";
-const center = polarAt(MARKET_PAD_RADIUS + 14, MARKET_PAD_DEG);
+const center = MUTATION_ALTAR_SITE;
 function disc(radius: number, height: number, y: number, color: string, glow = false) {
 	const part = new Instance("Part");
 	part.Shape = Enum.PartType.Cylinder;

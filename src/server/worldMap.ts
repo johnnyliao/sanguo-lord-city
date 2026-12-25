@@ -35,6 +35,7 @@ import {
 } from "shared/mapLayout";
 import { spawnBandit, type EnemyKind } from "./enemies";
 import { CITY_PROPS_GROUP } from "./collisionGroups";
+import { buildPlotWalls } from "./plotWalls";
 
 const Workspace = game.GetService("Workspace");
 
@@ -183,6 +184,7 @@ function buildPlot(world: Folder, index: number): void {
 
 	makePart(model, "Floor", new Vector3(PLOT_WIDTH, 0.6, PLOT_DEPTH), cf, COLOR.dirt);
 	gateFrame(model, "Gate", cf.mul(new CFrame(0, 0, -PLOT_DEPTH / 2)), GATE_WIDTH, GATE_HEIGHT, COLOR.gate);
+	buildPlotWalls(model, index);
 
 	makePart(model, "FlagPole", new Vector3(0.6, 22, 0.6), cf.mul(new CFrame(-28, 11, 32)), COLOR.wood);
 	makePart(model, "Flag", new Vector3(10, 6, 0.2), cf.mul(new CFrame(-22.7, 19, 32)), COLOR.flag);

@@ -681,8 +681,12 @@ function applyBossTransformMutation(e: SkillHost): void {
 	const beforeScale = math.max(e.model.GetScale(), 0.05);
 	const footDrop = e.humanoid.HipHeight + e.root.Size.Y * 0.5;
 	// 先卸掉舊武器再放大，避免 ScaleTo 造成雙重縮放或握點偏移，再以最終 1.7x 重新掛載。
+	const rawPhase2Scale = e.model.GetAttribute("BossPhase2Scale");
+	const targetScale = typeIs(rawPhase2Scale, "number") && rawPhase2Scale > 0 ? rawPhase2Scale : BOSS_PHASE2_SCALE;
+	const rawPhase2Mut = e.model.GetAttribute("BossPhase2MutationId");
+	const targetMut = typeIs(rawPhase2Mut, "string") && rawPhase2Mut !== "" ? rawPhase2Mut : "demon";
 	e.model.FindFirstChild("Weapon")?.Destroy();
-	e.model.ScaleTo(BOSS_PHASE2_SCALE);
+	e.model.ScaleTo(targetScale);
 	const afterScale = e.model.GetScale();
 	const liftY = footDrop * (afterScale / beforeScale - 1);
 	if (liftY > 0) {
@@ -691,13 +695,13 @@ function applyBossTransformMutation(e: SkillHost): void {
 	const charId = e.model.GetAttribute("CharId");
 	if (typeIs(charId, "string")) attachEnemyWeapon(e.model, charId);
 	updateEnemyPlateScale(e.model);
-	e.model.SetAttribute("MutationId", "demon");
+	e.model.SetAttribute("MutationId", targetMut);
 	CollectionService.AddTag(e.model, "MutationFx");
 }
 
 function broadcastTransformBurst(e: SkillHost): void {
 	const origin = e.root.Position;
-	const label = "關主 張遼 魔化狂暴！";
+	const label = `${e.model.Name} 魔化狂暴！`;
 	for (const p of Players.GetPlayers()) {
 		if (!visibleTo(e.model, p)) continue;
 		const ch = p.Character;
