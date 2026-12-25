@@ -87,9 +87,6 @@ export const FAN_COMBO: BladeStroke[] = [
 	},
 ];
 
-/** Tilt (radians) of the travelling wave of each cut, on top of armoryStrike's own. */
-export const SWORD_WAVE_ROLL = [0.24, 0.12, -0.18, 1.3];
-
 /** A new chain starts when the last cut is this long ago (s); same window as the server's comboStep. */
 const CHAIN_GAP = 1.05;
 const chains = new Map<Model, { n: number; at: number; weapon: LordWeapon }>();

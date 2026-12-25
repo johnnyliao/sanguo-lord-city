@@ -62,7 +62,7 @@ function message(id: GuideTip): [string, string] {
 		case "second": return ["有新夥伴了！", "點「武將」打開。「駐城」能賺錢，「隨行」幫你打怪，但不賺錢。"];
 		case "duplicate": return ["有同名同階的武將！", "在武將庫點「異變/拆」。可用重複武將升階或拆成碎片。先看會用掉誰！"];
 		case "full": return ["駐城滿了！", `在武將庫選「駐城」，再點「替換」。想多放一位，也能花 ${FOURTH_SLOT_COST} 金開第 4 格。`];
-		case "weapon": return ["可以換更強的兵器了！", `${upgrade}。去市集找張飛比一比，買了再到背包按「換上」。`];
+		case "weapon": return ["可以換更強的兵器了！", `${upgrade}。去市集的兵器部（張飛）比一比，買了再到背包按「換上」。`];
 	}
 }
 
@@ -148,6 +148,8 @@ export function createGuideTips(parent: Instance) {
 	});
 	return {
 		visible: () => gui.Enabled,
+		/** Fires as the hint box opens or closes. */
+		changed: gui.GetPropertyChangedSignal("Enabled"),
 		setCountry: (value?: Profile["country"]) => {
 			country = value;
 			gui.Enabled = false;

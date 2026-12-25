@@ -13,8 +13,8 @@ function track(name: string, id: number) {
 	return s;
 }
 
-// APM Music. Keep both assets warm, pause the silent one at its current position.
-const city = track("City_Guzheng", 1837116223);
+// City: DistroKid, field: APM Music. Keep both assets warm, pause the silent one at its current position.
+const city = track("City_GhostProtocol", 140658568629873);
 const field = track("Field_WarDrums", 1843011412);
 const started = os.clock();
 let outside = false;
@@ -45,6 +45,6 @@ game.GetService("RunService").Heartbeat.Connect((dt) => {
 	if (desired.IsLoaded) active = desired;
 	else if (!active && os.clock() - started > 6) active = city.IsLoaded ? city : field.IsLoaded ? field : undefined;
 	const step = math.min(dt, 0.1) / 1.8;
-	fade(city, active === city ? 0.13 : 0, step * 0.13);
+	fade(city, active === city ? 0.073 : 0, step * 0.073);
 	fade(field, active === field ? 0.057 : 0, step * 0.057);
 });

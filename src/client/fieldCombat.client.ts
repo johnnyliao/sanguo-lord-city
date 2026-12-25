@@ -4,7 +4,7 @@ import { play as cue } from "./sfx";
 import { rechargeTime } from "shared/companionRules";
 import { levelBurst } from "./levelBurst";
 import { assistAttack, assistBeam, clearAim } from "./fieldAim";
-import { impact } from "./fieldImpact";
+import { impact, shieldFlash } from "./fieldImpact";
 import { nextSpearStroke, syncCombo, syncSpearCombo } from "./comboStrokes";
 import { SPEAR_STROKES } from "shared/spearCombo";
 import { armById } from "shared/armory";
@@ -113,7 +113,12 @@ remotes.Weapon.OnClientEvent.Connect((w: LordWeapon, id: string) => {
 	weapon = w;
 	if (player.Character) equipFieldWeapon(player.Character, w, id);
 });
-remotes.Hit.OnClientEvent.Connect((target: Model | undefined, _damage: number, point: Vector3, id: string | undefined, kind: LordWeapon | undefined, count: number, kill?: boolean, source?: Model) => {
+remotes.Hit.OnClientEvent.Connect((target: Model | undefined, damage: number, point: Vector3, id: string | undefined, kind: LordWeapon | undefined, count: number, kill?: boolean, source?: Model, absorbed?: unknown) => {
+	if (typeIs(absorbed, "number") && absorbed > 0 && absorbed < math.huge) {
+		if (target !== undefined && target === player.Character) shieldFlash(target);
+		// Nothing got through: no hit reaction at all.
+		if (damage <= 0) return;
+	}
 	if (kind === "spear" && count > 0 && source === undefined) {
 		// The cooldown follows the corrected stroke, or the server would refuse the next swing.
 		const began = syncSpearCombo(player.Character, count);
@@ -316,6 +321,8 @@ RunService.RenderStepped.Connect(() => {
 	cdText.Text = left > 0 ? tostring(math.ceil(left)) : "";
 	if (wasReady !== (left <= 0)) {
 		wasReady = left <= 0;
+		// The tutorial banner follows the button.
+		player.SetAttribute("UltimateReady", wasReady);
 		for (const name of ["RingLeft", "RingRight"]) {
 			const half = ultButton.FindFirstChild(name);
 			if (half?.IsA("Frame")) half.Visible = !wasReady;

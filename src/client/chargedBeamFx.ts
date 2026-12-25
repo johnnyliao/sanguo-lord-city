@@ -2,6 +2,7 @@
 // tools/make-beam-textures.mjs. Timing and reach come from shared/chargedBeam. One rig per lord, pooled: out of the DataModel when idle.
 import { BEAM_CHARGE, BEAM_FADE, BEAM_HEIGHT, BEAM_HITS, BEAM_LENGTH, BEAM_LOCK, BEAM_START, BEAM_TIME, beamTickAt } from "shared/chargedBeam";
 import { beamSound } from "./armoryFx";
+import { kickCamera } from "./cameraKick";
 import { ultimateLook } from "./ultimateTier";
 
 const RunService = game.GetService("RunService");
@@ -348,8 +349,8 @@ function cameraKicks() {
 		camera.FieldOfView += fov - applied;
 		applied = fov;
 		const rumble = done || reduced ? 0 : 0.0025;
-		camera.CFrame = camera.CFrame.mul(new CFrame(0, 0, k * 22 * math.cos(age * 30)))
-			.mul(CFrame.Angles(k * math.cos(age * 55) * 0.7 + rumble * math.noise(age * 31, 0), rumble * math.noise(0, age * 27), 0));
+		kickCamera(camera, new CFrame(0, 0, k * 22 * math.cos(age * 30))
+			.mul(CFrame.Angles(k * math.cos(age * 55) * 0.7 + rumble * math.noise(age * 31, 0), rumble * math.noise(0, age * 27), 0)));
 		if (done && k === 0) RunService.UnbindFromRenderStep(name);
 	});
 	return {

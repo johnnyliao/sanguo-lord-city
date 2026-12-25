@@ -6,7 +6,7 @@ import { FAN_OFFSET, FAN_CONTACT, SWORD_CONTACT, spearFacing, spearHits, inLine,
 import { STORM_HITS, STORM_RADIUS, STORM_TIME, stormTickAt } from "shared/thousandSlashes";
 import { LANCE_AHEAD, LANCE_HITS, LANCE_PUSH, LANCE_RADIUS, lanceDamage, lanceTickAt } from "shared/thunderLances";
 import { BEAM_FINISH_PUSH, BEAM_HITS, BEAM_LOCK, beamDamage, beamTickAt } from "shared/chargedBeam";
-import { armById, armDamage } from "shared/armory";
+import { armById, armDamage, type Arm } from "shared/armory";
 import { getFieldRemotes } from "shared/fieldNet";
 import { SPEAR_STROKES, isFinisher, spearStep } from "shared/spearCombo";
 import type { LordWeapon } from "shared/net";
@@ -64,19 +64,34 @@ function isConnected(player: Player): boolean {
 	return (player as unknown as { Presence: EnumItem }).Presence === (Enum as unknown as { PlayerPresence: { Connected: EnumItem } }).PlayerPresence.Connected;
 }
 
+/** Tutorial only: a borrowed weapon that overrides the saved one. It lives in memory and never reaches the profile. */
+const trialArms = new Map<Player, Arm>();
+export interface TrialListener {
+	/** A hit of this player did damage. */
+	hit: (player: Player, weapon: LordWeapon, ultimate: boolean) => void;
+	/** The server accepted an ultimate. */
+	ultimate: (player: Player, weapon: LordWeapon) => void;
+}
+let trialListener: TrialListener | undefined;
+export function onTrial(listener: TrialListener): void {
+	trialListener = listener;
+}
+
 /** The weapon the server uses for a player: Studio dev override, else the profile loadout. */
 export function weaponOf(player: Player): LordWeapon {
 	if (RunService.IsStudio()) {
 		const dev = player.GetAttribute("DebugFieldWeapon");
 		if (dev === "sword" || dev === "spear" || dev === "fan") return dev;
 	}
+	const trial = trialArms.get(player);
+	if (trial !== undefined) return trial.kind;
 	const p = getProfile(player);
 	if (p === undefined || p.lordClass === undefined) return "sword";
 	return armById(p.armory.equipped)?.kind ?? attackFor(effectiveWeapon(p.lordClass, p.loadout.weapon), p.lordClass);
 }
 
 function activeArm(player: Player, kind: LordWeapon) {
-	const item = armById(getProfile(player)?.armory.equipped);
+	const item = trialArms.get(player) ?? armById(getProfile(player)?.armory.equipped);
 	return item?.kind === kind ? item : undefined;
 }
 
@@ -128,7 +143,8 @@ function stealHit(player: Player, t: ReturnType<typeof targets>, id: number, fro
 	const guard = t.guards.get(id);
 	const hum = guard?.FindFirstChildOfClass("Humanoid");
 	const at = guard?.PrimaryPart?.Position;
-	const before = hum?.Health ?? 0;
+	// The arrow tower has no Humanoid.
+	const before = hum?.Health ?? (guard?.GetAttribute("TowerHp") as number | undefined) ?? 0;
 	land(from, look, damage);
 	if (guard && at && before > 0) remotes.Hit.FireClient(player, guard, math.min(before, damage), at, armId, weapon, count(), damage >= before);
 }
@@ -142,6 +158,8 @@ function hit(player: Player, model: Model, damage: number, knock: number, from: 
 	const finisher = isFinisher(weapon, count);
 	damageEnemy(model, finisher && buddy === "guanyu" ? damage * 1.2 : damage, player);
 	if (hum && position && before > hum.Health && player.Parent === Players) {
+		// Ultimates pass count 0.
+		if (trialArms.has(player)) trialListener?.hit(player, weapon, count === 0);
 		if (hum.Health > 0) {
 			focusEnemy(player, model);
 			if (buddy === "zhouyu" && count > 0) task.delay(1, () => {
@@ -399,6 +417,7 @@ remotes.Ultimate.OnServerEvent.Connect((player, aim) => {
 	const origin = root.Position;
 	combos.delete(player);
 	spearChains.delete(player);
+	if (trialArms.has(player)) trialListener?.ultimate(player, weapon);
 	if (weapon === "sword") {
 		swordStorm(player, dir, damage, def.knockback, item?.id);
 		broadcast(player, "ultimate", weapon, origin, dir);
@@ -467,6 +486,19 @@ export function sendWeapon(player: Player): void {
 	player.SetAttribute("FieldArm", id);
 	remotes.Weapon.FireClient(player, kind, id);
 }
+
+/** Puts a borrowed weapon in the player's hand (tutorial), or takes it back with undefined. */
+export function setTrialArm(player: Player, armId: string | undefined): void {
+	const arm = armById(armId);
+	if (arm !== undefined) trialArms.set(player, arm);
+	else trialArms.delete(player);
+	combos.delete(player);
+	spearChains.delete(player);
+	nextAttack.delete(player);
+	// Fan waves still in the air belong to the weapon that just left the hand.
+	for (let i = shots.size() - 1; i >= 0; i--) if (shots[i].owner === player) shots.remove(i);
+	sendWeapon(player);
+}
 Players.PlayerAdded.Connect((p) => {
 	task.spawn(() => {
 		while (!isConnected(p) && p.Parent === Players) task.wait(0.2);
@@ -477,6 +509,7 @@ Players.PlayerAdded.Connect((p) => {
 	});
 });
 Players.PlayerRemoving.Connect((p) => {
+	trialArms.delete(p);
 	nextAttack.delete(p);
 	combos.delete(p);
 	spearChains.delete(p);

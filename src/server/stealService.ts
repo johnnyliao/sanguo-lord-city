@@ -1,6 +1,7 @@
 import { startWalkPose, type Pose } from "./walkPose";
 import { cities, troop, type NpcCity } from "./npcCities";
-import { askGarrison, garrisonDuels, garrisonReleased, garrisonTaken, garrisonTargets } from "./garrisonService";
+import { aimTower, towerTarget } from "./towerService";
+import { askGarrison, besiegedBy, garrisonDuels, garrisonReleased, garrisonTaken, garrisonTargets } from "./garrisonService";
 import { beginRaid, raidTarget, stopRaid } from "./npcRaid";
 // Server: stealing and escorting (偷竊、押送、掙脫). A thief holds the 綁走 prompt on a general standing in a city (built by
 // displayService.ts) for STEAL_HOLD_SECONDS: the general leaves the stand and walks on the ground behind the thief
@@ -15,6 +16,7 @@ import { generalModel } from "./generalModel";
 import { recordDeparture, TheftObservation } from "./retention";
 import { getCityRemotes } from "shared/cityNet";
 import { setBanter } from "shared/banter";
+import { TOWER } from "shared/defenseRules";
 import { CARRY_SPEED_MULT, MAX_GENERALS, OWNER_STUN_SECONDS, STRUGGLE_HITS } from "shared/city";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import { BODY_RADIUS, type Target } from "shared/fieldCombat";
@@ -125,6 +127,8 @@ export type StealHit = (from: Vector3, look: Vector3, damage: number) => void;
 const carries = new Map<string, Carry>();
 /** Owners who are stunned right now. */
 const stuns = new Map<Player, Stun>();
+/** Thieves slowed by an arrow of the tower -> the arrow (the newest one counts). */
+const slows = new Map<Player, object>();
 /** Players whose walking and jumping are changed by an effect here, with the values to restore. */
 const plainMoves = new Map<Player, PlainMove>();
 
@@ -246,7 +250,7 @@ function refreshMove(player: Player): void {
 		plain = { walk: hum.WalkSpeed, jumpPower: hum.JumpPower, jumpHeight: hum.JumpHeight };
 		plainMoves.set(player, plain);
 	}
-	hum.WalkSpeed = stunned ? 0 : carrying ? plain.walk * CARRY_SPEED_MULT : plain.walk;
+	hum.WalkSpeed = stunned ? 0 : carrying ? plain.walk * CARRY_SPEED_MULT * (slows.has(player) ? TOWER.slow : 1) : plain.walk;
 	// Both jump properties are zeroed, whichever one UseJumpPower selects.
 	hum.JumpPower = carrying ? 0 : plain.jumpPower;
 	hum.JumpHeight = carrying ? 0 : plain.jumpHeight;
@@ -688,6 +692,20 @@ function tryPick(model: Model, thief: Player): void {
 	if (owner && ownerProfile) c.observation = new TheftObservation(owner, ownerProfile.generals);
 }
 
+/** An arrow of the tower landed on the thief: a push back into the city and a short slow. Health and struggle cells stay. */
+function arrowHit(c: Carry, knock: Vector3): void {
+	const thief = c.holder;
+	remotes.StealHit.FireAllClients(thief.UserId, "arrow", knock);
+	const arrow = {};
+	slows.set(thief, arrow);
+	refreshMove(thief);
+	task.delay(TOWER.slowSeconds, () => {
+		if (slows.get(thief) !== arrow) return;
+		slows.delete(thief);
+		if (thief.Parent === Players) refreshMove(thief);
+	});
+}
+
 /** One check of a carry: lost owner (hold runs out), lost or dead thief, delivery, escort follow. */
 function stepCarry(c: Carry): void {
 	if (c.delivering || carries.get(c.uid) !== c) return;
@@ -716,6 +734,8 @@ function stepCarry(c: Carry): void {
 		if (c.delivering || carries.get(c.uid) !== c) return;
 	}
 	escortStep(c, thiefRoot);
+	// A lord who takes their own general back is no thief.
+	if (c.owner && !c.reclaim) aimTower(c.owner, c.holder, () => carries.get(c.uid) === c && !c.delivering, (knock) => arrowHit(c, knock));
 }
 
 /** Checks every carry. An error in one must not keep the ones after it from being checked. */
@@ -760,6 +780,17 @@ export function stealTargets(attacker: Player): { list: Target[]; hits: Map<numb
 		list.push(g.target);
 		hits.set(g.target.id, g.hit);
 		guards.set(g.target.id, g.model);
+	}
+	const raided = new Set<number>();
+	const besieged = besiegedBy(attacker);
+	if (besieged !== undefined) raided.add(besieged);
+	for (const c of carriesList()) if (c.holder === attacker && c.owner && !c.reclaim) raided.add(c.owner.UserId);
+	for (const ownerId of raided) {
+		const tower = towerTarget(attacker, ownerId);
+		if (!tower) continue;
+		list.push(tower.target);
+		hits.set(tower.target.id, tower.hit);
+		guards.set(tower.target.id, tower.model);
 	}
 	for (const d of garrisonDuels(attacker)) {
 		const foeRoot = aliveRootOf(d.foe);
@@ -828,6 +859,7 @@ function onRelease(player: Player, checkpoint: () => boolean): void {
 		}
 	}
 	stuns.delete(player);
+	slows.delete(player);
 	plainMoves.delete(player);
 }
 

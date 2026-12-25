@@ -119,7 +119,7 @@ function meter(fill: Frame, tint: Color3) {
 
 // Stagger simultaneous damage labels for clustered targets.
 const recent: { x: number; y: number; at: number }[] = [];
-function floating(root: Instance, amount: number, position?: Vector3): void {
+function floating(root: Instance, amount: number, position?: Vector3, shield = false): void {
 	const cam = world.CurrentCamera;
 	let pos = UDim2.fromScale(0.42, 0.64);
 	if (position && cam) {
@@ -135,7 +135,8 @@ function floating(root: Instance, amount: number, position?: Vector3): void {
 		recent.push({ x, y, at: now });
 		pos = UDim2.fromOffset(x, y);
 	}
-	const label = outlined(root, `−${math.ceil(amount)}`, 24, UDim2.fromOffset(94, 30), pos, position ? YELLOW : red);
+	const label = outlined(root, shield ? `護盾 -${math.ceil(amount)}` : `−${math.ceil(amount)}`, shield ? 21 : 24,
+		UDim2.fromOffset(shield ? 124 : 94, 30), pos, shield ? Color3.fromRGB(184, 228, 255) : position ? YELLOW : red);
 	label.AnchorPoint = new Vector2(0.5, 0.5);
 	label.ZIndex = 9;
 	const rise = tweens.Create(label, new TweenInfo(0.76, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
@@ -245,7 +246,8 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 		const spot = targetPlace(size);
 		enemy.Position = UDim2.fromOffset(spot.x, spot.y);
 		enemyName.TextSize = compact ? 18 : 21;
-		enemy.Visible = target !== undefined;
+		// The banner of the trial lessons sits in the same place; the name plate over the enemy shows its health.
+		enemy.Visible = target !== undefined && me.GetAttribute("TutorialFight") !== true;
 		const model = target?.Parent;
 		const fraction = model?.GetAttribute("EnemyKind") === "general" ? progress.get(model as Model) ?? 0 : 0;
 		capture.Visible = fraction >= CAPTURE_HINT;
@@ -280,7 +282,10 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 		if (target === hum) layout();
 		else focus(hum);
 	});
-	remotes.Hit.OnClientEvent.Connect((model: Model | undefined, damage: number, point: Vector3) => {
+	remotes.Hit.OnClientEvent.Connect((model: Model | undefined, damage: number, point: Vector3, ...rest: unknown[]) => {
+		// rest[5] is the amount the lord's shield absorbed (enemyWeapon.ts npcHit).
+		const absorbed = rest[5];
+		if (gui.Enabled && model && model === me.Character && typeIs(absorbed, "number") && absorbed > 0 && absorbed < math.huge) floating(root, absorbed, point, true);
 		if (!gui.Enabled || (model && model === me.Character)) return; // HealthChanged already shows incoming damage.
 		if (damage <= 0) return; // A sword wave on a thief: feedback only.
 		floating(root, damage, point);

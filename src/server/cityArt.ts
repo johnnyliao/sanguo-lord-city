@@ -11,7 +11,7 @@ const sides = [-1, 1];
 const turn = (angle: number) => CFrame.Angles(0, math.rad(angle), 0);
 const at = (cf: CFrame, x: number, y: number, z: number) => cf.mul(new CFrame(x, y, z));
 
-function piece(parent: Instance, cf: CFrame, x: number, y: number, z: number, color: Color3, material: Enum.Material = mat.SmoothPlastic) {
+export function piece(parent: Instance, cf: CFrame, x: number, y: number, z: number, color: Color3, material: Enum.Material = mat.SmoothPlastic) {
 	const p = new Instance("Part");
 	p.Name = "Detail";
 	p.Anchored = true;
@@ -25,7 +25,7 @@ function piece(parent: Instance, cf: CFrame, x: number, y: number, z: number, co
 	return p;
 }
 
-function plaque(root: Instance, cf: CFrame, width: number, height: number, title: string) {
+export function plaque(root: Instance, cf: CFrame, width: number, height: number, title: string) {
 	piece(root, cf, width + 0.4, height + 0.4, 0.32, gold);
 	const panel = piece(root, at(cf, 0, 0, -0.15), width, height, 0.25, ink, mat.Wood);
 	const gui = new Instance("SurfaceGui");
@@ -191,7 +191,8 @@ function avenue(root: Instance, index: number) {
 			piece(root,at(wall,x,3,0),0.86,2.5,0.86,timber,mat.Wood);
 			piece(root,at(wall,x,4.36,0),1.1,0.4,1.1,gold);
 		}
-		tree(root,at(cf,s*28,0,-23),10,index%2 === 0);
+		// The tree on the tower's side stands further out, so it does not hide the arrow tower.
+		tree(root,at(cf,s < 0 ? -33 : 28,0,s < 0 ? -15 : -23),10,index%2 === 0);
 	}
 	const garden = new CFrame(polarAt(98,index*30+15));
 	tree(root, garden, 12+index%3, index%3 !== 1);

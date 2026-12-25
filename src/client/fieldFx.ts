@@ -1,4 +1,5 @@
 import { sweep } from "shared/strikeTrail";
+import { thunderStrike } from "./spearLook";
 import { combatClock, holdFlow } from "./fieldImpact";
 import { startStorm, stormPreload } from "./thousandSlashesFx";
 import { BEAM_TEXTURES, beamPreload, startBeam } from "./chargedBeamFx";
@@ -16,7 +17,7 @@ import { armById } from "shared/armory";
 import { createFanProjectile } from "./fanProjectile";
 import { armSwing, barrageSoundPreload, beamSoundPreload, lanceSoundPreload, spearLead, playUltimateScore } from "./armoryFx";
 import { createLordAttackFx } from "./lordAttackFx";
-import { advanceCombo, resetSpearCombo, SWORD_WAVE_ROLL } from "./comboStrokes";
+import { advanceCombo, resetSpearCombo } from "./comboStrokes";
 import { LordFx } from "./lordFx";
 import { createWeaponSwing, equipFieldWeapon } from "./fieldWeapon";
 import type { MatchCtx } from "./fxUtil";
@@ -161,14 +162,14 @@ export function createFieldFx(): FieldFx {
 		const entry = {
 			kind: weapon, held, barrage: swing.barrage, channel: swing.channel,
 			play: (cut: number, lance?: boolean) => {
-				// The wave leaves the blade in the plane of the cut, when the blade is half way.
-				if (weapon === "sword") strokes.play(SWORD_WAVE_ROLL[cut - 1], 0.06);
+				// The sword draws the smear of its blade and nothing else (swordSmear.ts).
+				if (weapon === "sword") strokes.cancel();
 				else if (weapon === "spear") {
 					// The strokes are all sweeps and draw the blade's own trail; the forward lance belongs to the ultimate.
 					if (lance) strokes.play(0, 0.15 - SPEAR_CONTACT);
 					else strokes.cancel();
 				} else strokes.play();
-				swing.play(cut);
+				swing.play(cut, lance);
 			},
 		};
 		attackFx.set(model, entry);
@@ -279,7 +280,10 @@ export function createFieldFx(): FieldFx {
 			const attack = attackOf(model, weapon);
 			const tip = model.FindFirstChild("Weapon")?.FindFirstChild("StrikeTrail", true);
 			// The basic attack's trail is gated by the spear motion itself.
-			if (tip?.IsA("Trail") && kind === "ultimate" && weapon === "spear") sweep(tip, 0.58);
+			if (tip?.IsA("Trail") && kind === "ultimate" && weapon === "spear") {
+				if (model.GetAttribute("FieldWeapon") === "spear_4") thunderStrike(tip, 0.6);
+				sweep(tip, 0.58);
+			}
 			const cut = kind === "attack" ? advanceCombo(model, weapon, stroke) : 1;
 			// A spear stroke is heard as the blade arrives, not at the request.
 			if (kind === "attack" && weapon === "spear") {

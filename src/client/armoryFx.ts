@@ -1,4 +1,5 @@
 import { BEAM_CHARGE, BEAM_HITS, BEAM_TIME } from "shared/chargedBeam";
+import { spearLook } from "./spearLook";
 import type { LordWeapon } from "shared/net";
 import { STORM_AUTO_AT, STORM_CUTS, STORM_HITS } from "shared/thousandSlashes";
 import { LANCE_ERUPT, LANCE_HITS, LANCE_IMPACTS, lanceTickAt } from "shared/thunderLances";
@@ -10,10 +11,12 @@ const audio = game.GetService("SoundService");
 const debris = game.GetService("Debris");
 const tween = game.GetService("TweenService");
 const rng = new Random();
+// Hit colour of the tier-4 spear in its lightning look (palette.spear is its fire colour).
+const THUNDER_SPEAR = Color3.fromRGB(153, 105, 255);
 const localPlayer = game.GetService("Players").LocalPlayer;
 const palette = {
 	sword: Color3.fromRGB(255, 57, 14),
-	spear: Color3.fromRGB(153, 105, 255),
+	spear: Color3.fromRGB(255, 82, 18),
 	fan: Color3.fromRGB(255, 143, 32),
 };
 const layers = {
@@ -445,6 +448,7 @@ export function armReady(item: Arm, part: BasePart) {
 	if (item.tier >= 3) soundTemplate("heavy");
 	if (item.tier !== 4) return;
 	soundTemplate(bank.cut[2]);
+	if (item.kind === "spear" && spearLook() === "fire") return; // The fire look burns silently; thunder hums.
 	const idle = soundTemplate(bank.idle)?.Clone();
 	if (!idle) return;
 	idle.Name = "ArmIdle";
@@ -465,9 +469,11 @@ export function armSwing(model: Model, special: boolean, count = 1) {
 	if (item.tier !== 4 || item.kind === "spear" || (item.kind === "sword" && !special)) return;
 	const held = model.FindFirstChild("Weapon");
 	if (!held) return;
+	// The fan's basic cuts draw their own sweep (fieldWeapon.ts): the wide ribbon is the ultimate's.
+	const wide = special || item.kind !== "fan";
 	for (const fx of held.GetDescendants()) {
 		if (fx.IsA("ParticleEmitter") && fx.Name === "ArmBurst") fx.Emit(special ? 14 : 7);
-		if (fx.IsA("Trail") && fx.Name === "ArmTrail") {
+		if (wide && fx.IsA("Trail") && fx.Name === "ArmTrail") {
 			fx.Enabled = true;
 			task.delay(special ? 0.85 : 0.31, () => {
 				if (fx.Parent) fx.Enabled = false;
@@ -483,7 +489,8 @@ export function blowSound(weapon: LordWeapon, id: string | undefined, count: num
 	mix(weapon, armById(id), true, count);
 }
 
-export function armImpact(id: string | undefined, point: Vector3) {
+/** `from`: the attacker, whose facing points the forward flame of the spear burst. */
+export function armImpact(id: string | undefined, point: Vector3, from?: Model) {
 	const item = armById(id);
 	if (!item) return;
 	if (item.tier !== 4) return;
@@ -495,7 +502,9 @@ export function armImpact(id: string | undefined, point: Vector3) {
 	bursts++;
 	if (bursts > 5) return;
 	const kind = item.kind;
-	const color = palette[kind];
+	const thunder = kind === "spear" && spearLook() === "thunder";
+	const fire = kind === "spear" && !thunder;
+	const color = thunder ? THUNDER_SPEAR : palette[kind];
 	const flash = new Instance("Part");
 	flash.Name = "ArmImpact_" + kind;
 	flash.Anchored = true;
@@ -507,12 +516,12 @@ export function armImpact(id: string | undefined, point: Vector3) {
 	debris.AddItem(flash, 0.65);
 	const sparks = new Instance("ParticleEmitter");
 	sparks.Rate = 0;
-	sparks.Texture = kind === "spear" ? "rbxasset://textures/particles/sparkles_main.dds" : "rbxasset://textures/particles/fire_main.dds";
-	sparks.Color = new ColorSequence(Color3.fromRGB(255, 240, 186), color);
-	sparks.LightEmission = 0.8;
+	sparks.Texture = thunder ? "rbxasset://textures/particles/sparkles_main.dds" : "rbxasset://textures/particles/fire_main.dds";
+	sparks.Color = new ColorSequence(fire ? Color3.fromRGB(255, 170, 60) : Color3.fromRGB(255, 240, 186), color);
+	sparks.LightEmission = fire ? 0.45 : 0.8;
 	sparks.Size = new NumberSequence(0.95, 0);
 	sparks.Transparency = new NumberSequence(0.05, 1);
-	sparks.Lifetime = new NumberRange(0.23, 0.47);
+	sparks.Lifetime = fire ? new NumberRange(0.25, 0.35) : new NumberRange(0.23, 0.47);
 	sparks.Speed = new NumberRange(5, 12);
 	sparks.SpreadAngle = new Vector2(180, 180);
 	sparks.Drag = 3;
@@ -523,36 +532,117 @@ export function armImpact(id: string | undefined, point: Vector3) {
 	const view = game.Workspace.CurrentCamera?.CFrame ?? CFrame.identity;
 	const plane = new CFrame(point).mul(view.Rotation).mul(new CFrame(0, 0, 1.65));
 	flash.Position = plane.Position;
-	const count = kind === "fan" ? 7 : kind === "sword" ? 2 : 5;
+	if (fire) {
+		spearBurst(flash, view, from);
+		return;
+	}
+	if (thunder) {
+		arcBurst(flash, plane, color);
+		return;
+	}
+	const count = kind === "fan" ? 7 : 2;
 	for (let i = 0; i < count; i++) {
-		const angle = kind === "fan" ? (i - 3) * 23 : kind === "sword" ? (i === 0 ? 51 : -51) : i * 72 + rng.NextNumber(-14, 14);
+		const angle = kind === "fan" ? (i - 3) * 23 : i === 0 ? 51 : -51;
 		const axis = plane.mul(CFrame.Angles(0, 0, math.rad(angle)));
-		const segments = kind === "spear" ? 3 : 1;
-		let start = new Instance("Attachment");
-		start.Position = axis.UpVector.mul(kind === "sword" ? -2.15 : kind === "fan" ? 0.44 : 0);
+		const start = new Instance("Attachment");
+		start.Position = axis.UpVector.mul(kind === "sword" ? -2.15 : 0.44);
 		start.Parent = flash;
-		for (let j = 1; j <= segments; j++) {
-			const offset = segments > 1 ? (j % 2 === 0 ? -0.27 : 0.27) : 0;
+		const finish = new Instance("Attachment");
+		finish.Position = axis.VectorToWorldSpace(new Vector3(0, 2.35, 0));
+		finish.Parent = flash;
+		const ray = new Instance("Beam");
+		ray.Attachment0 = start;
+		ray.Attachment1 = finish;
+		ray.FaceCamera = true;
+		ray.Width0 = kind === "fan" ? 0.32 : 0.29;
+		ray.Width1 = 0.018;
+		ray.Color = new ColorSequence(color, Color3.fromRGB(255, 241, 208));
+		ray.LightEmission = 0.68;
+		ray.LightInfluence = 0;
+		ray.Transparency = new NumberSequence(0.06);
+		ray.Parent = flash;
+		const life = new TweenInfo(kind === "fan" ? 0.39 : 0.25, Enum.EasingStyle.Sine, Enum.EasingDirection.In);
+		tween.Create(ray, life, { Width0: 0, Width1: 0 }).Play();
+		if (kind === "fan") {
+			for (const tip of [start, finish]) tween.Create(tip, life, { Position: tip.Position.add(axis.UpVector.mul(1.6)) }).Play();
+		}
+	}
+}
+
+/** Tier-4 spear, lightning look: five jointed arcs around the hit. */
+function arcBurst(flash: BasePart, plane: CFrame, color: Color3) {
+	for (let i = 0; i < 5; i++) {
+		const axis = plane.mul(CFrame.Angles(0, 0, math.rad(i * 72 + rng.NextNumber(-14, 14))));
+		let start = new Instance("Attachment");
+		start.Parent = flash;
+		for (let j = 1; j <= 3; j++) {
 			const finish = new Instance("Attachment");
-			finish.Position = axis.VectorToWorldSpace(new Vector3(offset, 2.35 * j / segments, 0));
+			finish.Position = axis.VectorToWorldSpace(new Vector3(j % 2 === 0 ? -0.27 : 0.27, 2.35 * j / 3, 0));
 			finish.Parent = flash;
 			const ray = new Instance("Beam");
 			ray.Attachment0 = start;
 			ray.Attachment1 = finish;
 			ray.FaceCamera = true;
-			ray.Width0 = kind === "fan" ? 0.32 : kind === "sword" ? 0.29 : 0.13;
-			ray.Width1 = j === segments ? 0.018 : 0.11;
+			ray.Width0 = 0.13;
+			ray.Width1 = j === 3 ? 0.018 : 0.11;
 			ray.Color = new ColorSequence(color, Color3.fromRGB(255, 241, 208));
 			ray.LightEmission = 0.68;
 			ray.LightInfluence = 0;
 			ray.Transparency = new NumberSequence(0.06);
 			ray.Parent = flash;
-			const life = new TweenInfo(kind === "fan" ? 0.39 : 0.25, Enum.EasingStyle.Sine, Enum.EasingDirection.In);
-			tween.Create(ray, life, { Width0: 0, Width1: 0 }).Play();
-			if (kind === "fan") {
-				for (const tip of [start, finish]) tween.Create(tip, life, { Position: tip.Position.add(axis.UpVector.mul(1.6)) }).Play();
-			}
+			tween.Create(ray, new TweenInfo(0.25, Enum.EasingStyle.Sine, Enum.EasingDirection.In), { Width0: 0, Width1: 0 }).Play();
 			start = finish;
 		}
+	}
+}
+
+/** Tier-4 spear, fire look: a short flame driven along the thrust and five uneven tongues fanning out around it. */
+function spearBurst(flash: BasePart, view: CFrame, from: Model | undefined) {
+	const root = from?.FindFirstChild("HumanoidRootPart");
+	const ahead = root?.IsA("BasePart") ? root.CFrame.LookVector : view.LookVector;
+	// The thrust as seen on screen; straight up when it points at or away from the camera.
+	const seen = view.VectorToObjectSpace(ahead);
+	const heading = math.abs(seen.X) + math.abs(seen.Y) > 0.35 ? math.atan2(-seen.X, seen.Y) : 0;
+	function tongue(start: Vector3, dir: Vector3, bend: Vector3, length: number, width: number, life: number) {
+		const a = new Instance("Attachment");
+		a.Position = start;
+		a.Axis = dir;
+		a.Parent = flash;
+		const b = new Instance("Attachment");
+		b.Position = start.add(dir.mul(length * 0.9)).add(bend.mul(length * 0.22));
+		b.Axis = dir.add(bend.mul(0.7)).Unit;
+		b.Parent = flash;
+		const beam = new Instance("Beam");
+		beam.Attachment0 = a;
+		beam.Attachment1 = b;
+		beam.FaceCamera = true;
+		beam.Segments = 10;
+		beam.CurveSize0 = length * 0.35;
+		beam.CurveSize1 = length * 0.3;
+		beam.Width0 = width;
+		beam.Width1 = 0.015;
+		beam.Color = new ColorSequence([
+			new ColorSequenceKeypoint(0, Color3.fromRGB(255, 226, 130)),
+			new ColorSequenceKeypoint(0.35, Color3.fromRGB(255, 120, 20)),
+			new ColorSequenceKeypoint(1, Color3.fromRGB(214, 22, 8)),
+		]);
+		beam.LightEmission = 0.6;
+		beam.LightInfluence = 0;
+		beam.Brightness = 1.5;
+		// Fades in from the root, or the flat end of a wide beam shows as a pale block.
+		beam.Transparency = new NumberSequence([
+			new NumberSequenceKeypoint(0, 1), new NumberSequenceKeypoint(0.2, 0.05), new NumberSequenceKeypoint(1, 0.3),
+		]);
+		beam.Parent = flash;
+		const info = new TweenInfo(life, Enum.EasingStyle.Sine, Enum.EasingDirection.In);
+		tween.Create(beam, info, { Width0: 0, Width1: 0 }).Play();
+		tween.Create(b, info, { Position: b.Position.add(dir.mul(0.45)) }).Play();
+	}
+	tongue(ahead.mul(-0.5), ahead, view.UpVector.mul(0.08), 2.6, 0.62, 0.26);
+	for (const [degrees, length] of [[-86, 1.45], [-41, 2.15], [6, 2.4], [47, 1.75], [94, 1.25]]) {
+		const angle = heading + math.rad(degrees + rng.NextNumber(-9, 9));
+		const dir = view.VectorToWorldSpace(new Vector3(-math.sin(angle), math.cos(angle), 0));
+		const side = view.VectorToWorldSpace(new Vector3(-math.cos(angle), -math.sin(angle), 0)).mul(degrees < 0 ? -1 : 1);
+		tongue(Vector3.zero, dir, side, length, 0.34 + 0.07 * length, rng.NextNumber(0.25, 0.35));
 	}
 }

@@ -1,7 +1,7 @@
 // Sword attack of collectible gear: the procedural forehand slash of bladePose.ts on the lord's own body. The blade weld never
 // moves (the sword stays in the fist as held at rest); the arm, wrist and body carry it. An earlier version turned the blade
 // inside the fist over the stock clip, which ended in a reversed grip.
-import { createBladePose, type BladeStroke } from "./bladePose";
+import { createBladePose, type BladeStroke, type BladeTrace } from "./bladePose";
 import { getTimeScale } from "./fx";
 import type { AvatarView } from "./avatars";
 import { createLegendSlash } from "./gearLegendFx";
@@ -30,9 +30,11 @@ const DEFAULTS = new Map<string, AttributeValue>([
 export interface GearSwing {
 	/** Basic attacks cut twice. Tackles and special swings retain their single cut. */
 	attack(single?: boolean): void;
-	/** One cut of a field combo. */
-	stroke(cut: BladeStroke): void;
+	/** One cut of a field combo. `quiet`: without the legendary crescent (the caller draws its own). */
+	stroke(cut: BladeStroke, quiet?: boolean): void;
 	prepare(cut: BladeStroke): void;
+	/** The blade's path through the cut `stroke` just started. */
+	trace(): BladeTrace | undefined;
 	cancel(): void;
 }
 
@@ -80,10 +82,11 @@ export function createGearSwing(v: AvatarView, gear: GearDef, trails: Trail[], o
 	}
 	// Legendary: the crescent takes the place of the ribbon.
 	const slash = gear.tier === 4 ? createLegendSlash(v.model, blade, weld.C1.Position) : undefined;
+	let muted = false;
 	const pose = createBladePose(v.model, blade, weld, blade, {
 		onSlash: (active) => {
 			for (const t of trails) t.Enabled = active && slash === undefined;
-			if (active) slash?.begin();
+			if (active && !muted) slash?.begin();
 			else slash?.stop();
 			onSlash?.(active);
 		},
@@ -109,16 +112,22 @@ export function createGearSwing(v: AvatarView, gear: GearDef, trails: Trail[], o
 	return {
 		attack(single = false) {
 			if (clock !== undefined) last = clock.time;
+			muted = false;
 			for (const t of trails) t.Lifetime = (single ? 0.22 : 0.11) / (clock?.speed ?? 1);
 			if (single) pose.play();
 			else pose.playCombo();
 		},
-		stroke(cut) {
+		stroke(cut, quiet) {
 			if (clock !== undefined) last = clock.time;
+			muted = quiet === true;
+			if (muted) slash?.cancel();
 			pose.playStroke(cut);
 		},
 		prepare(cut) {
 			pose.prepare(cut);
+		},
+		trace() {
+			return pose.trace();
 		},
 		cancel() {
 			if (!pose.isPlaying()) return;

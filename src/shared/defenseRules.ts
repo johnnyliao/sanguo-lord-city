@@ -85,6 +85,60 @@ export function siegeOver(s: Siege, now: number, alive: boolean, outsideSince: n
 	return undefined;
 }
 
+/** The arrow tower (防禦塔) inside a lord's gate. It shoots only a thief who leads a general of that city away, inside the city. */
+export const TOWER = {
+	cost: 2000,
+	repair: 200,
+	hp: 350,
+	/** Seconds between two arrows, and from the first sight of the thief to the first arrow. */
+	interval: 2,
+	firstShot: 0.8,
+	/** Seconds an arrow flies. */
+	flight: 0.4,
+	/** The thief walks at this share of their speed for slowSeconds. */
+	slow: 0.8,
+	slowSeconds: 1,
+	knock: 15,
+};
+/** Place on the plot (local to plotCFrame): inside the gate beside the carpet, so an arrow never throws a thief out of the gate. */
+export const TOWER_SPOT = new Vector3(-16, 0, -29);
+/** Footprint and height of the collision box. */
+export const TOWER_SIZE = new Vector3(6, 16, 6);
+export const TOWER_PROMPT = "TowerPrompt";
+/** CollectionService tag of the tower model. Attributes: TowerState (site / whole / broken), TowerHp, OwnerUserId. */
+export const TOWER_TAG = "ArrowTower";
+export type TowerState = "site" | "whole" | "broken";
+
+export function towerState(hp: number | undefined): TowerState {
+	return hp === undefined ? "site" : hp > 0 ? "whole" : "broken";
+}
+
+/** What the lord pays next: the tower, a repair, or nothing. */
+export function towerPrice(hp: number | undefined): number | undefined {
+	if (hp === undefined) return TOWER.cost;
+	return hp < TOWER.hp ? TOWER.repair : undefined;
+}
+
+/** The new gold and health after paying, or the reason why not. */
+export function payTower(hp: number | undefined, coins: number, busy: boolean): { coins: number; hp: number } | string {
+	const price = towerPrice(hp);
+	if (price === undefined) return "防禦塔完好，不用修理";
+	if (busy) return "交戰中不能施工";
+	if (coins < price) return `金幣不夠，還差 ${math.ceil(price - coins)}`;
+	return { coins: coins - price, hp: TOWER.hp };
+}
+
+export function hurtTower(hp: number, damage: number): number {
+	return math.clamp(hp - math.max(0, damage), 0, TOWER.hp);
+}
+
+/** Flat velocity of an arrow hit: away from the tower, never out through the gate. `out` is the flat unit direction to the gate. */
+export function towerKnock(from: Vector3, victim: Vector3, out: Vector3): Vector3 {
+	const away = new Vector3(victim.X - from.X, 0, victim.Z - from.Z);
+	const kept = away.sub(out.mul(math.max(0, away.Dot(out))));
+	return (kept.Magnitude > 0.05 ? kept.Unit : out.mul(-1)).mul(TOWER.knock);
+}
+
 /** Returns one message per failed check (an empty array means all passed). */
 export function selfTestDefense(): string[] {
 	const fails: string[] = [];
@@ -115,6 +169,17 @@ export function selfTestDefense(): string[] {
 	expect(siegeOver(two, 90, true, undefined) === "time", "over: 90 s");
 	expect(siegeOver(two, 1, false, undefined) === "down", "over: invader down");
 	expect(siegeOver(two, 19, true, 10) === undefined && siegeOver(two, 20, true, 10) === "left", "over: 10 s outside");
+	expect(towerState(undefined) === "site" && towerState(0) === "broken" && towerState(1) === "whole", "tower: states");
+	const built = payTower(undefined, 2000, false);
+	expect(!typeIs(built, "string") && built.coins === 0 && built.hp === TOWER.hp, "tower: exact price");
+	expect(typeIs(payTower(undefined, 1999, false), "string") && typeIs(payTower(0, 199, false), "string"), "tower: too little gold");
+	expect(typeIs(payTower(0, 5000, true), "string") && typeIs(payTower(TOWER.hp, 5000, false), "string"), "tower: at war or whole");
+	const fixed = payTower(0, 250, false);
+	expect(!typeIs(fixed, "string") && fixed.coins === 50 && fixed.hp === TOWER.hp, "tower: repair");
+	expect(hurtTower(200, 30) === 170 && hurtTower(5, 30) === 0 && hurtTower(5, -9) === 5, "tower: damage");
+	const gateward = new Vector3(0, 0, -1);
+	expect(towerKnock(Vector3.zero, new Vector3(5, 0, -8), gateward).Z >= 0 && towerKnock(Vector3.zero, new Vector3(5, 0, 8), gateward).Z > 0
+		&& towerKnock(Vector3.zero, new Vector3(0, 0, -8), gateward).Z > 0, "tower: never knocks out of the gate");
 	expect(siegeOver({ kind: "carry" }, 999, false, 0) === undefined, "over: a carry is judged by the escort");
 	return fails;
 }

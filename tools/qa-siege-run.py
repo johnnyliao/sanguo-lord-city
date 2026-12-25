@@ -1,11 +1,11 @@
 """python -B tools/qa-siege-run.py <phase>...  drives the running Studio (Play) for the siege QA."""
-import json, subprocess, sys, threading, time
+import json, os, subprocess, sys, threading, time
 from collections import Counter
 from pathlib import Path
 from qa_studio import Studio
 
 ROOT = Path(__file__).resolve().parent.parent
-SID = "ec5ee30b-701f-4ebf-b791-968088e48219"
+SID = os.environ.get("QA_STUDIO_ID", "ec5ee30b-701f-4ebf-b791-968088e48219")
 LIB = (ROOT / "tools/qa-siege-lib.luau").read_text(encoding="utf-8")
 studio = Studio(timeout=110)
 studio.connect()

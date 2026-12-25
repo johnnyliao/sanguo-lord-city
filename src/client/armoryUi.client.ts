@@ -92,7 +92,7 @@ let selected = 0;
 let confirm = false;
 let anchor = Vector3.zero;
 let sent = -1;
-const fxNames = { sword: "焚天劍焰", spear: "雷火雙弧", fan: "鳳羽流火" };
+const fxNames = { sword: "焚天劍焰", spear: "龍焰穿雲", fan: "鳳羽流火" };
 
 function render(note = "") {
 	for (const b of cards) b.Destroy();

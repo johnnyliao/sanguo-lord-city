@@ -65,7 +65,9 @@ export function buildRecruitCard(root: Frame, charId: string, country: Country, 
 	}
 	const lineLabel = text(card, line, UDim2.fromScale(0.9, 0.13), UDim2.fromScale(0.05, 0.82));
 	lineLabel.TextColor3 = Color3.fromRGB(235, 225, 200);
-	const title = text(root, "收服！", UDim2.fromScale(0.5, 0.22), UDim2.fromScale(0.25, -0.02));
+	// Phones: about 10% smaller and a little higher, clear of the card's frame.
+	const phone = (game.GetService("Workspace").CurrentCamera as Camera).ViewportSize.Y < 440;
+	const title = text(root, "收服！", UDim2.fromScale(phone ? 0.45 : 0.5, phone ? 0.18 : 0.22), UDim2.fromScale(phone ? 0.275 : 0.25, phone ? -0.015 : -0.02));
 	title.TextColor3 = GOLD;
 	title.Name = "RecruitTitle";
 	const pop = new Instance("UIScale");

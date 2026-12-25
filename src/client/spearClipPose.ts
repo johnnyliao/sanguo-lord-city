@@ -4,6 +4,10 @@
 import { SPEAR_STROKES } from "shared/spearCombo";
 import { CLIP_FPS, CLIP_FRAMES, CLIP_GRIP, CLIP_JOINTS, CLIP_SUB } from "./spearClip";
 import { CARRY_JOINTS, carryGrip, overlayWeapon, type WeaponOverlay } from "./weaponPose";
+import { spearLook, strikeColour, type SpearLook } from "./spearLook";
+import { DASH } from "./galeWind";
+import { arcTint, swingArc } from "./hitMarks";
+import { armById } from "shared/armory";
 
 const ContentProvider = game.GetService("ContentProvider");
 const RunService = game.GetService("RunService");
@@ -19,7 +23,7 @@ const FINISH_OUT = 0.15;
 const BLEND_IN = 0.08;
 /** Limits of the pace that brings a chained stroke onto its contact. */
 const RATE_MIN = 0.75;
-const RATE_MAX = 1.6;
+const RATE_MAX = 2.3; // stroke 4 follows the hit-stop of 3 and has 0.12 s to its contact: 1.6 came late and was frozen before its arc
 const RUN_SPEED = 2; // studs/s above which the legs belong to the run animation
 /** How fast the legs pass between the clip and the run animation (share per second). */
 const GATE_RATE = 10;
@@ -30,11 +34,41 @@ const TRAILS: { from: number; to: number; alpha: number; inner: number; last?: b
 	{ from: 18.5, to: 23, alpha: 0.05, inner: 0.5 },
 	{ from: 26.4, to: 30, alpha: 0.05, inner: 0.5 },
 	{ from: 34.5, to: 38.5, alpha: 0.05, inner: 0.5 },
-	{ from: 39, to: 49, alpha: 0.3, inner: 0.7, last: true },
-	{ from: 50.5, to: 55, alpha: 0, inner: 0.35, last: true },
-	{ from: 62, to: 66, alpha: 0.3, inner: 0.6, last: true },
+	// Stroke 5. The gaps are where the tip's path turns more than some 40 degrees within a step (worked out from spearClip.ts):
+	// the double turn overhead (41..51), the bounce off the ground (53..) and the start of the draw back (62). A ribbon there is
+	// a hard-cornered polygon. Its ribbon is also short, and cleared at each gap, so that nothing stays on the ground.
+	{ from: 39, to: 41, alpha: 0.3, inner: 0.7, last: true },
+	{ from: 51, to: 52.8, alpha: 0, inner: 0.35, last: true },
+	{ from: 62.5, to: 66, alpha: 0.3, inner: 0.6, last: true },
 ];
 const TRAIL_LIFE = 0.13;
+const FINISH_LIFE = 0.06;
+/**
+ * Strokes 1..4 draw a wide crescent round the lord instead of the blade's ribbon (the first four TRAILS serve the ultimate only).
+ * The head runs from clip frame `at` to `done`; azimuths in degrees (+ right); heights as SwingShape.
+ */
+const ARCS = [
+	{ at: 8.7, done: 11.3, from: 80, to: -80, lift: 0.5, front: 1.1, roll: -0.7 },
+	{ at: 18.6, done: 21.2, from: -80, to: 80, lift: 0.2, front: 1.3, roll: 0.7 },
+	{ at: 24.6, done: 27.5, from: 85, to: -75, lift: -0.5, front: 1.4, roll: -0.4 },
+	{ at: 34.7, done: 37.2, from: -80, to: 85, lift: 0.5, front: 1, roll: 1.1 },
+];
+const ARC_RADIUS = 8.6;
+/** The red spear's flame ribbon runs this much past the tip, so that it reaches what the 13-stud hit reaches. Looks only. */
+const FLAME_REACH = 1.53;
+function ribbonColors(head: string, middle: string, tail: string) {
+	return new ColorSequence([
+		new ColorSequenceKeypoint(0, Color3.fromHex(head)),
+		new ColorSequenceKeypoint(0.45, Color3.fromHex(middle)),
+		new ColorSequenceKeypoint(1, Color3.fromHex(tail)),
+	]);
+}
+/** Ribbon colours of the red spear by look, from the newest part of the ribbon to the oldest. */
+const RED_RIBBON: Record<SpearLook, ColorSequence> = {
+	fire: ribbonColors("FFB02E", "FF6410", "C41206"),
+	thunder: ribbonColors("8FDCFF", "3C8CFF", "5A28E0"),
+};
+
 
 const LAST_FRAME = (CLIP_FRAMES.size() - 1) / CLIP_SUB;
 const SPEAR_JOINT = 3 + CLIP_JOINTS.size() * 4;
@@ -84,6 +118,8 @@ interface Shown {
 
 interface Playing {
 	n: number;
+	/** The lance thrust of the ultimate: thunder ribbon whatever the look. */
+	ultimate: boolean;
 	frame: number;
 	rate: number;
 	clock: () => number;
@@ -93,6 +129,8 @@ interface Playing {
 	/** Seconds the clip has been held at its end (undefined: still running). */
 	held: number | undefined;
 	from: Shown | undefined;
+	/** Stroke whose crescent is already started. */
+	arced?: number;
 	/** Seconds into the clip clock: weight of the clip over the live animation. */
 	weight: number;
 	/** Axis of the turn from the carry to the clip while easing out, so that it does not change sides midway. */
@@ -101,7 +139,7 @@ interface Playing {
 
 export interface SpearClipPose {
 	/** Stroke `n` (1..5). `clock` is the swing's own time in seconds, so that a hit stop holds the clip. */
-	play(n: number, clock: () => number): void;
+	play(n: number, clock: () => number, ultimate?: boolean): void;
 	destroy(): void;
 }
 
@@ -117,9 +155,10 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 	const ribbon = held?.FindFirstChild("StrikeTrail", true);
 	const trail = ribbon?.IsA("Trail") ? ribbon : undefined;
 	const [inner, outer] = [trail?.Attachment0, trail?.Attachment1];
-	const home = trail !== undefined && inner !== undefined
+	const home = trail !== undefined && inner !== undefined && outer !== undefined
 		? {
 			at: inner.Position,
+			tip: outer.Position,
 			life: trail.Lifetime,
 			texture: trail.Texture,
 			mode: trail.TextureMode,
@@ -133,13 +172,20 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 			width: trail.WidthScale,
 		}
 		: undefined;
+	// The ribbon's end is stretched during a swing: where the tip really is stays readable on it (fieldImpact.ts).
+	if (home !== undefined && trail?.GetAttribute("Tip") === undefined) trail?.SetAttribute("Tip", home.tip);
 	// Fetched ahead, so that the first swing already shows the lines.
 	task.spawn(() => {
-		const probe = new Instance("Decal");
-		probe.Texture = LINES;
-		ContentProvider.PreloadAsync([probe]);
-		probe.Destroy();
+		const probes = [LINES, DASH].map((texture) => {
+			const probe = new Instance("Decal");
+			probe.Texture = texture;
+			return probe;
+		});
+		ContentProvider.PreloadAsync(probes);
+		for (const probe of probes) probe.Destroy();
 	});
+	const red = model.GetAttribute("FieldWeapon") === "spear_4";
+	const reach = red ? FLAME_REACH : 1;
 	let slideBy = 0;
 	const grip = held?.FindFirstChild("RightGrip", true);
 	const shaft = grip?.Parent;
@@ -169,47 +215,78 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 
 	const drawRibbon = (index: number | undefined): void => {
 		if (trail === undefined || inner === undefined || outer === undefined || home === undefined || index === ribbonOn) return;
+		const finishing = ribbonOn !== undefined && TRAILS[ribbonOn].last === true;
 		ribbonOn = index;
 		if (index === undefined) {
 			trail.Enabled = false;
+			if (finishing) trail.Clear();
 			return;
 		}
 		const look = TRAILS[index];
-		trail.Lifetime = TRAIL_LIFE;
-		trail.Texture = LINES;
+		trail.Lifetime = look.last ? FINISH_LIFE : TRAIL_LIFE;
+		// The red spear's is one soft streak, faded toward both its edges; the lines of the others read as a comb on it.
+		trail.Texture = red ? DASH : LINES;
 		trail.TextureMode = Enum.TextureMode.Stretch;
 		trail.TextureLength = 1;
-		trail.Color = new ColorSequence(Color3.fromRGB(255, 255, 255));
-		trail.LightEmission = 0.3;
+		// The ultimate is thunder in both looks.
+		trail.Color = red ? RED_RIBBON[playing?.ultimate ? "thunder" : spearLook()] : new ColorSequence(Color3.fromRGB(255, 255, 255));
+		trail.LightEmission = red ? 0.85 : 0.3;
 		trail.LightInfluence = 0;
-		trail.Brightness = 1;
+		trail.Brightness = red ? 2.2 : 1;
 		trail.FaceCamera = false;
 		// The texture thins its lines out itself; the ribbon only narrows a little and fades over its older half.
 		trail.WidthScale = new NumberSequence(1, 0.7);
+		// Stroke 5 in thunder: half as opaque, or its old end hangs behind the butt as a blue clump.
+		const dim = red && look.last === true && !playing?.ultimate && spearLook() === "thunder" ? 0.5 : 1;
+		const veil = (t: number) => 1 - (1 - t) * dim;
 		trail.Transparency = new NumberSequence([
-			new NumberSequenceKeypoint(0, look.alpha),
-			new NumberSequenceKeypoint(0.5, look.alpha),
+			new NumberSequenceKeypoint(0, veil(red ? math.max(look.alpha, 0.1) : look.alpha)),
+			// The red ribbon starts to fade sooner, so that its long outer end has no hard edge.
+			new NumberSequenceKeypoint(0.5, veil(red ? look.alpha + (1 - look.alpha) * 0.35 : look.alpha)),
 			new NumberSequenceKeypoint(1, 1),
 		]);
-		inner.Position = outer.Position.mul(look.inner);
+		inner.Position = home.tip.mul(red ? math.min(look.inner, 0.25) : look.inner);
+		outer.Position = home.tip.mul(reach);
 		trail.Enabled = true;
 	};
 
 	const resetRibbon = (): void => {
 		drawRibbon(undefined);
-		if (trail === undefined || inner === undefined || home === undefined) return;
+		if (trail === undefined || inner === undefined || outer === undefined || home === undefined) return;
+		outer.Position = home.tip;
 		trail.Lifetime = home.life;
 		trail.Texture = home.texture;
 		trail.TextureMode = home.mode;
 		trail.TextureLength = home.length;
 		trail.Transparency = home.seen;
-		trail.Color = home.color;
+		const ends = trail.GetAttribute("ThunderUntil");
+		trail.Color = typeIs(ends, "number") && os.clock() < ends ? strikeColour("thunder") : home.color;
 		trail.LightEmission = home.glow;
 		trail.LightInfluence = home.lit;
 		trail.Brightness = home.bright;
 		trail.FaceCamera = home.faces;
 		trail.WidthScale = home.width;
 		inner.Position = home.at;
+	};
+
+	const startArc = (p: Playing, root: BasePart): void => {
+		const n = p.n;
+		const arc = ARCS[n - 1];
+		if (arc === undefined || p.ultimate || p.arced === n || p.held !== undefined || p.frame < arc.at) return;
+		p.arced = n;
+		const tier = armById(model.GetAttribute("FieldWeapon"))?.tier ?? 1;
+		const size = model.GetScale();
+		swingArc(
+			root,
+			{ from: arc.from, to: arc.to, radius: ARC_RADIUS * size, lift: arc.lift, front: arc.front, roll: arc.roll, width: tier >= 3 ? 1.1 : 1 },
+			arcTint("spear", tier, red ? spearLook() : undefined),
+			model === game.GetService("Players").LocalPlayer.Character,
+			// Eased out: the blade is fastest at first. Gone (another stroke, or let go) leaves the sweep where it is.
+			() => playing === p && p.n === n && p.held === undefined
+				? 1 - (1 - math.clamp((p.frame - arc.at) / (arc.done - arc.at), 0, 1)) ** 1.7
+				: undefined,
+			() => p.clock(),
+		);
 	};
 
 	/** Share of the blend from the shown pose into the slice. */
@@ -328,11 +405,12 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 
 		const last = p.n === SPEAR_STROKES.size();
 		const window = TRAILS.findIndex((t) => p.frame >= t.from && p.frame <= t.to && (t.last !== true || last));
-		drawRibbon(p.held === undefined && window >= 0 ? window : undefined);
+		startArc(p, root);
+		drawRibbon(p.held === undefined && window >= 0 && (p.ultimate || TRAILS[window].last === true) ? window : undefined);
 	});
 
 	return {
-		play(n, clock) {
+		play(n, clock, ultimate) {
 			const stroke = SPEAR_STROKES[n - 1];
 			const p = playing;
 			if (p !== undefined) {
@@ -343,6 +421,7 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 				// The clip simply goes on; only its pace changes so that the contact comes on time.
 				const contact = stroke.startFrame + stroke.contacts[0] * CLIP_FPS;
 				p.n = n;
+				p.ultimate = ultimate === true;
 				p.rate = p.frame < contact ? math.clamp((contact - p.frame) / (contact - stroke.startFrame), RATE_MIN, RATE_MAX) : 1;
 				return;
 			}
@@ -350,7 +429,7 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 			// A stroke that interrupts keeps the share of the legs it had; a new one takes it from the movement.
 			if (p === undefined) gate = 1;
 			drawRibbon(undefined);
-			playing = { n, frame: stroke.startFrame, rate: 1, clock, last: clock(), age: 0, held: undefined, from, weight: 1, arc: undefined };
+			playing = { n, ultimate: ultimate === true, frame: stroke.startFrame, rate: 1, clock, last: clock(), age: 0, held: undefined, from, weight: 1, arc: undefined };
 			overlayWeapon(model, overlay);
 		},
 		destroy() {

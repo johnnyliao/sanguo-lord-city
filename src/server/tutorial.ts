@@ -1,5 +1,5 @@
 import { equipStarterArm } from "shared/armory";
-// Server side of the first-minute tutorial: faction -> weapon -> one bandit -> recruit the first general (bound) -> own city.
+// Server side of the first-minute tutorial: faction -> try the three red-tier weapons -> choose the starter weapon -> recruit the first general (bound) -> own city.
 // A "new" player has no country or no generals. Every choice is validated here and saved through profile.ts.
 import { addGeneral, placeInSlot, TUTORIAL_GOLD, type CitySlot } from "shared/city";
 import { RAW_CHARACTERS, COUNTRY_INFO } from "shared/combat/data";
@@ -7,10 +7,10 @@ import { chooseClassGear } from "shared/loadout";
 import type { Country, LordWeapon } from "shared/net";
 import { START_GENERAL } from "shared/generals";
 import { clearedKey, TUTORIAL_STAGE_ID } from "shared/story";
-import { ADVISORS, getTutorialRemotes, isCountry, isLordWeapon, type TutorialPhase, type TutorialState } from "shared/tutorialNet";
-import { EnemyDefeated, spawnBandit } from "./enemies";
+import { ADVISORS, getTutorialRemotes, isCountry, isLordWeapon, nextTrial, trialArmId, type TrialState, type TutorialPhase, type TutorialState } from "shared/tutorialNet";
+import { spawnBandit, withdrawGuard } from "./enemies";
 import { generalModel } from "./generalModel";
-import { resetCityUltimate, sendWeapon } from "./fieldCombatService";
+import { onTrial, resetCityUltimate, setTrialArm } from "./fieldCombatService";
 import { getPlotOf, refreshPlotFaction } from "./plotService";
 import { refreshCity } from "./displayService";
 import { loadProfile, updateProfile } from "./profile";
@@ -22,8 +22,20 @@ const HttpService = game.GetService("HttpService");
 const RunService = game.GetService("RunService");
 
 const remotes = getTutorialRemotes();
-const TUTORIAL_BANDIT_HP = 40;
+/** Enough for a few red-tier hits, so that a combo can be felt before the bandit falls. */
+const TUTORIAL_BANDIT_HP = 120;
+/** Seconds between looks for a missing bandit. */
+const BANDIT_RESPAWN = 1;
+/** Seconds from finishing a weapon to the next one, and the time an ultimate gets to play out (the longest, the spear's, is 3.9). */
+const TRIAL_NEXT = 1.5;
+const TRIAL_ULTIMATE = 4.2;
+/** A missed trial ultimate is ready again after this long: once its own show is over (spear last hit about 3.4 s). */
+const MISS_REFILL: Record<LordWeapon, number> = { sword: 2.6, spear: 3.9, fan: 3 };
 const BANDIT_DISTANCE = 15;
+/** The trial bandit stands this many degrees off the lord's facing, so that the lord's body does not hide it. */
+const BANDIT_ANGLE = 30;
+/** During the trial the lord's health never drops below this share of the maximum. */
+const TRIAL_HEALTH_FLOOR = 0.3;
 const CLASS_OF_WEAPON: Record<LordWeapon, "tiebi" | "mengjiang" | "junshi"> = { sword: "tiebi", spear: "mengjiang", fan: "junshi" };
 /** The tutorial general appears this far from its owner (studs, flat distance), at a random angle. */
 const GENERAL_RING_MIN = 6;
@@ -48,10 +60,19 @@ interface Session {
 	country: Country | undefined;
 	bandit: Model | undefined;
 	npc: Model | undefined;
+	trial: TrialState | undefined;
+	/** Weapons whose attack and ultimate have both hit. Memory only: leaving mid-tutorial starts over. */
+	done: LordWeapon[];
+	/** Goes up with every change of trial or screen; delayed work of an older run stops. */
+	run: number;
+	ultimateAt: number;
 	/** The tutorial arena this player plays in; undefined after the tutorial ends, or when every arena was taken. */
 	arenaIndex: number | undefined;
 }
 const sessions = new Map<Player, Session>();
+function newSession(): Session {
+	return { phase: "faction", country: undefined, bandit: undefined, npc: undefined, trial: undefined, done: [], run: 0, ultimateAt: 0, arenaIndex: undefined };
+}
 
 /** The first general of a country: START_GENERAL (魏 張遼 / 蜀 趙雲 / 吳 孫策). */
 export function firstGeneralOf(country: Country): string {
@@ -264,12 +285,30 @@ function assignArena(player: Player, s: Session): void {
 	moveToArena(player, s.arenaIndex);
 }
 
+/** While the player is in the trial phase, a hit never takes this character below TRIAL_HEALTH_FLOOR. */
+function holdHealth(player: Player, ch: Model): void {
+	const hum = ch.FindFirstChildOfClass("Humanoid");
+	if (hum === undefined || hum.GetAttribute("TrialFloor") === true) return;
+	hum.SetAttribute("TrialFloor", true);
+	hum.HealthChanged.Connect((health) => {
+		const floor = hum.MaxHealth * TRIAL_HEALTH_FLOOR;
+		if (sessions.get(player)?.phase === "trial" && health > 0 && health < floor) hum.Health = floor;
+	});
+}
+
+function refillHealth(player: Player): void {
+	const hum = player.Character?.FindFirstChildOfClass("Humanoid");
+	if (hum !== undefined && hum.Health > 0) hum.Health = hum.MaxHealth;
+}
+
 /** Every respawn of a player still in the tutorial goes back to that player's arena. */
 function onCharacterSpawned(player: Player, ch: Model): void {
 	task.spawn(() => {
 		while (player.Parent === Players && player.Character === ch && ch.FindFirstChild("HumanoidRootPart") === undefined) task.wait(0.2);
 		const s = sessions.get(player);
-		if (s === undefined || s.arenaIndex === undefined || player.Character !== ch) return;
+		if (s === undefined || player.Character !== ch) return;
+		holdHealth(player, ch);
+		if (s.arenaIndex === undefined) return;
 		moveToArena(player, s.arenaIndex);
 	});
 }
@@ -312,8 +351,16 @@ function waitReady(player: Player): Session | undefined {
 	if (player.Parent !== Players) return undefined;
 	let s = sessions.get(player);
 	if (s === undefined) {
-		s = { phase: "faction", country: undefined, bandit: undefined, npc: undefined, arenaIndex: undefined };
+		s = newSession();
 		sessions.set(player, s);
+		// Studio quick start goes straight to the lobby. DevResetTutorial still opens the tutorial.
+		if (RunService.IsStudio() && typeIs(Workspace.GetAttribute("DebugQuickStart"), "number")) {
+			const quick = loadProfile(player);
+			if (quick.country !== undefined && quick.generals.size() === 0) {
+				grantStart(player, "sword", quick.country);
+				setTrialArm(player, undefined);
+			}
+		}
 		const p = loadProfile(player);
 		if (isNewPlayer(p)) {
 			s.phase = "faction";
@@ -335,7 +382,11 @@ function firstGeneralCharId(player: Player): string | undefined {
 
 function stateOf(player: Player, s: Session): TutorialState {
 	const withGeneral = s.phase === "recruit" || s.phase === "cityPrompt" || s.phase === "city";
-	return { phase: s.phase, plot: s.phase === "city" ? getPlotOf(player.UserId) : undefined, country: s.country, charId: withGeneral ? firstGeneralCharId(player) : undefined };
+	return {
+		trial: s.trial !== undefined ? { ...s.trial } : undefined,
+		done: [...s.done],
+		phase: s.phase, plot: s.phase === "city" ? getPlotOf(player.UserId) : undefined, country: s.country, charId: withGeneral ? firstGeneralCharId(player) : undefined,
+	};
 }
 
 remotes.Ready.OnServerEvent.Connect((player) => {
@@ -347,63 +398,146 @@ remotes.Ready.OnServerEvent.Connect((player) => {
 
 remotes.PickFaction.OnServerEvent.Connect((player, country) => {
 	const s = sessions.get(player);
-	if (s === undefined || (s.phase !== "faction" && s.phase !== "weapon")) return;
+	if (s === undefined || s.phase !== "faction") return;
 	if (!isCountry(country)) return;
 	s.country = country;
-	s.phase = "weapon";
 	updateProfile(player, (p) => {
 		p.country = country;
 		p.starter = firstGeneralOf(country);
 	});
 	refreshPlotFaction(player.UserId, country);
-	send(player, stateOf(player, s));
+	startTrial(player, s, nextTrial(s.done) ?? "sword");
 });
 
-remotes.ConfirmWeapon.OnServerEvent.Connect((player, weapon) => {
+// ---------- trying the three red-tier weapons ----------
+
+function banditAlive(s: Session): boolean {
+	const b = s.bandit;
+	return b !== undefined && b.Parent !== undefined && (b.FindFirstChildOfClass("Humanoid")?.Health ?? 0) > 0;
+}
+
+function removeBandit(s: Session): void {
+	// Also takes it off the enemy list; a plain Destroy would leave it there.
+	if (s.bandit !== undefined) withdrawGuard(s.bandit);
+	s.bandit = undefined;
+}
+
+/** Keeps one bandit in front of the player for as long as this trial run lasts: a beaten or lost one is replaced. */
+function keepBandit(player: Player, s: Session, run: number): void {
+	const current = () => sessions.get(player) === s && s.phase === "trial" && s.run === run;
+	task.spawn(() => {
+		while (current()) {
+			const root = player.Character?.FindFirstChild("HumanoidRootPart");
+			if (!banditAlive(s) && root !== undefined && root.IsA("BasePart")) {
+				const look = root.CFrame.LookVector;
+				const flat = new Vector3(look.X, 0, look.Z);
+				const ahead = flat.Magnitude > 0.01 ? flat.Unit : new Vector3(0, 0, -1);
+				const dir = CFrame.Angles(0, math.rad(BANDIT_ANGLE), 0).VectorToWorldSpace(ahead);
+				let at = root.Position.add(dir.mul(BANDIT_DISTANCE));
+				if (s.arenaIndex !== undefined) {
+					at = insideArena(s.arenaIndex, at);
+					// Facing a wall: the other side has room.
+					if (flatDistance(at, root.Position) < BANDIT_DISTANCE / 2) at = insideArena(s.arenaIndex, root.Position.sub(dir.mul(BANDIT_DISTANCE)));
+				}
+				const bandit = spawnBandit(at.add(new Vector3(0, 1, 0)), undefined, player.UserId);
+				const hum = bandit.FindFirstChildOfClass("Humanoid");
+				if (hum !== undefined) {
+					hum.MaxHealth = TUTORIAL_BANDIT_HP;
+					hum.Health = TUTORIAL_BANDIT_HP;
+				}
+				// The rig build yields: nothing of an ended run stays in the arena.
+				if (!current()) {
+					withdrawGuard(bandit);
+					return;
+				}
+				s.bandit = bandit;
+			}
+			task.wait(BANDIT_RESPAWN);
+		}
+	});
+}
+
+function startTrial(player: Player, s: Session, weapon: LordWeapon): void {
+	removeBandit(s);
+	s.phase = "trial";
+	s.run += 1;
+	s.trial = { weapon, arm: trialArmId(weapon), attack: false, ultimate: false, retry: nextTrial(s.done) === undefined };
+	s.ultimateAt = 0;
+	setTrialArm(player, s.trial.arm);
+	resetCityUltimate(player);
+	if (player.Character !== undefined) holdHealth(player, player.Character);
+	refillHealth(player);
+	send(player, stateOf(player, s));
+	keepBandit(player, s, s.run);
+}
+
+function openChoice(player: Player, s: Session): void {
+	s.phase = "choose";
+	s.run += 1;
+	s.trial = undefined;
+	removeBandit(s);
+	send(player, stateOf(player, s));
+}
+
+onTrial({
+	hit: (player, weapon, ultimate) => {
+		const s = sessions.get(player);
+		const trial = s?.trial;
+		if (s === undefined || trial === undefined || s.phase !== "trial" || trial.weapon !== weapon) return;
+		if (ultimate ? trial.ultimate : trial.attack) return;
+		if (ultimate) trial.ultimate = true;
+		else trial.attack = true;
+		if (trial.attack && trial.ultimate && !s.done.includes(weapon)) {
+			s.done.push(weapon);
+			// Leave time to see the end of the ultimate before the weapon changes.
+			const run = s.run;
+			task.delay(math.max(TRIAL_NEXT, s.ultimateAt + TRIAL_ULTIMATE - os.clock()), () => {
+				if (sessions.get(player) !== s || s.phase !== "trial" || s.run !== run) return;
+				const following = nextTrial(s.done);
+				if (following !== undefined) startTrial(player, s, following);
+				else openChoice(player, s);
+			});
+		}
+		send(player, stateOf(player, s));
+	},
+	// A trial ultimate is ready again as soon as it is over, whether it hit or not; a miss does not wait for TRIAL_ULTIMATE.
+	ultimate: (player, weapon) => {
+		const s = sessions.get(player);
+		if (s === undefined || s.phase !== "trial") return;
+		s.ultimateAt = os.clock();
+		const run = s.run;
+		const current = () => sessions.get(player) === s && s.phase === "trial" && s.run === run;
+		const wait = MISS_REFILL[weapon];
+		task.delay(wait, () => {
+			if (!current()) return;
+			if (s.trial?.ultimate !== true) resetCityUltimate(player);
+			else task.delay(TRIAL_ULTIMATE - wait, () => {
+				if (current()) resetCityUltimate(player);
+			});
+		});
+	},
+});
+
+remotes.TryWeapon.OnServerEvent.Connect((player, weapon) => {
 	const s = sessions.get(player);
-	if (s === undefined || s.phase !== "weapon" || s.country === undefined) return;
-	if (!isLordWeapon(weapon)) return;
+	if (s === undefined || s.phase !== "choose" || !isLordWeapon(weapon)) return;
+	startTrial(player, s, weapon);
+});
+
+remotes.OpenChoice.OnServerEvent.Connect((player) => {
+	const s = sessions.get(player);
+	if (s === undefined || s.phase !== "trial" || s.trial?.retry !== true) return;
+	openChoice(player, s);
+});
+
+/** The starter weapon and the first general go into the save together, so a disconnect never leaves one without the other. */
+function grantStart(player: Player, weapon: LordWeapon, country: Country): void {
 	updateProfile(player, (p) => {
 		chooseClassGear(p, CLASS_OF_WEAPON[weapon]);
 		equipStarterArm(p.armory, weapon);
-	});
-	sendWeapon(player);
-	const root = player.Character?.FindFirstChild("HumanoidRootPart");
-	if (root === undefined || !root.IsA("BasePart")) return;
-	const look = root.CFrame.LookVector;
-	const flat = new Vector3(look.X, 0, look.Z);
-	const dir = flat.Magnitude > 0.01 ? flat.Unit : new Vector3(0, 0, -1);
-	s.phase = "fight";
-	send(player, stateOf(player, s));
-	const ahead = root.Position.add(dir.mul(BANDIT_DISTANCE));
-	const at = s.arenaIndex !== undefined ? insideArena(s.arenaIndex, ahead) : ahead;
-	task.spawn(() => {
-		const bandit = spawnBandit(at.add(new Vector3(0, 1, 0)), undefined, player.UserId);
-		const hum = bandit.FindFirstChildOfClass("Humanoid");
-		if (hum !== undefined) {
-			hum.MaxHealth = TUTORIAL_BANDIT_HP;
-			hum.Health = TUTORIAL_BANDIT_HP;
-		}
-		// The player may have left or been dev-reset while the rig was building: nothing of an ended session stays in the arena.
-		if (sessions.get(player) !== s) {
-			bandit.Destroy();
-			return;
-		}
-		s.bandit = bandit;
-	});
-});
-
-EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
-	if (killer === undefined) return;
-	const s = sessions.get(killer);
-	if (s === undefined || s.phase !== "fight" || s.bandit !== model || s.country === undefined) return;
-	s.phase = "recruit";
-	const country = s.country;
-	const charId = firstGeneralOf(country);
-	updateProfile(killer, (p) => {
 		const now = os.time();
 		const uid = HttpService.GenerateGUID(false);
-		const list = addGeneral(p.generals, charId, uid, now, true);
+		const list = addGeneral(p.generals, firstGeneralOf(country), uid, now, true);
 		if (list === undefined) return;
 		const change = placeInSlot(p.city, list, uid, 0, now);
 		if (change === undefined) return;
@@ -411,9 +545,22 @@ EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
 		p.city = change.city;
 		p.coins += change.gold;
 	});
-	refreshCity(killer.UserId);
-	showRecruitInArena(killer, s, charId, country);
-	send(killer, stateOf(killer, s));
+	refreshCity(player.UserId);
+}
+
+remotes.ConfirmWeapon.OnServerEvent.Connect((player, weapon) => {
+	const s = sessions.get(player);
+	if (s === undefined || s.phase !== "choose" || s.country === undefined) return;
+	if (!isLordWeapon(weapon) || nextTrial(s.done) !== undefined) return;
+	const country = s.country;
+	s.phase = "recruit";
+	s.run += 1;
+	grantStart(player, weapon, country);
+	// The borrowed weapon goes back only after the save holds the chosen one: this puts the chosen one in the hand.
+	setTrialArm(player, undefined);
+	resetCityUltimate(player);
+	showRecruitInArena(player, s, firstGeneralOf(country), country);
+	send(player, stateOf(player, s));
 });
 
 /** Finishing the tutorial pays TUTORIAL_GOLD once. profile.tutorialGoldPaid marks it as paid; the tutorial stage is also marked cleared. */
@@ -467,10 +614,10 @@ remotes.CityGo.OnServerEvent.Connect((player) => {
 		: new CFrame(generalSpotBeside(player, plazaTop(), plazaTop().Y).add(new Vector3(0, 4, 0)));
 	s.phase = "city";
 	// The tutorial field is left behind: its bandit and the arena general go, the private advisor replaces them.
-	s.bandit?.Destroy();
-	s.bandit = undefined;
+	removeBandit(s);
 	s.arenaIndex = undefined;
 	root.CFrame = landing;
+	refillHealth(player);
 	resetCityUltimate(player);
 	s.npc?.Destroy();
 	s.npc = undefined;
@@ -499,11 +646,11 @@ remotes.CityGo.OnServerEvent.Connect((player) => {
 Players.PlayerRemoving.Connect((p) => {
 	const s = sessions.get(p);
 	s?.npc?.Destroy();
-	s?.bandit?.Destroy();
+	if (s !== undefined) removeBandit(s);
 	sessions.delete(p);
 });
 
-// Dev hook (Studio, Play only): player attribute DevResetTutorial = true clears country, class, generals and city in memory.
+// Dev hook (Studio, Play only): player attribute DevResetTutorial = true clears country, class, generals, city and weapons in memory.
 function devReset(player: Player): void {
 	if (!RunService.IsStudio() || !RunService.IsRunning()) return;
 	if (player.GetAttribute("DevResetTutorial") !== true) return;
@@ -515,12 +662,15 @@ function devReset(player: Player): void {
 		p.loadout = {};
 		p.generals = [];
 		p.city = { slots: [] };
+		p.armory.owned = [];
+		p.armory.equipped = undefined;
 	});
+	setTrialArm(player, undefined);
 	const s = sessions.get(player);
 	s?.npc?.Destroy();
-	s?.bandit?.Destroy();
+	if (s !== undefined) removeBandit(s);
 	// The old session (and its arena) is replaced first, so the new session can take a free arena again.
-	const fresh: Session = { phase: "faction", country: undefined, bandit: undefined, npc: undefined, arenaIndex: undefined };
+	const fresh = newSession();
 	sessions.set(player, fresh);
 	const root = player.Character?.FindFirstChild("HumanoidRootPart");
 	const spawn = Workspace.FindFirstChildOfClass("SpawnLocation");

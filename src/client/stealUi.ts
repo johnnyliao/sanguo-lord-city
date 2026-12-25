@@ -5,6 +5,7 @@ import { play as cue } from "./sfx";
 // so the owner's screen is the place to hide it.
 import { getCityRemotes } from "shared/cityNet";
 import { PLOT_COUNT, plotGatePosition } from "shared/mapLayout";
+import { TOWER_PROMPT } from "shared/defenseRules";
 import { STEAL_PROMPT } from "shared/stealRules";
 import { hudIcon, outlined, toy, TOY } from "./hudArt";
 import { onHudMoved, reportBottom, REVENGE_HEIGHT, REVENGE_WIDTH, revengePlace } from "./hudLayout";
@@ -31,6 +32,8 @@ const remotes = getCityRemotes();
 
 // The owner of a general never gets its 抱走 prompt: hidden on their own screen as soon as it is shown.
 ProximityPromptService.PromptShown.Connect((prompt) => {
+	// Only the lord builds and repairs the tower.
+	if (prompt.Name === TOWER_PROMPT && prompt.FindFirstAncestorOfClass("Model")?.GetAttribute("OwnerUserId") !== player.UserId) prompt.Enabled = false;
 	if (prompt.Name !== STEAL_PROMPT) return;
 	const model = prompt.Parent?.Parent;
 	if (game.GetService("Workspace").GetAttribute("DebugSelfSteal") === true) return; // Studio-only visual test, see stealService

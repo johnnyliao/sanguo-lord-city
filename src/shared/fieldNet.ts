@@ -8,7 +8,7 @@ export const FIELD_NET_FOLDER = "FieldNet";
 export type FieldFxKind = "attack" | "ultimate";
 
 export interface FieldRemotes {
-	Hit: RemoteEvent; // server -> involved player (target, actual damage, position, arm id, weapon, combo (0 ultimate, -1 damage number only), lethal, optional NPC attacker)
+	Hit: RemoteEvent; // server -> involved player (target, actual damage, position, arm id, weapon, combo (0 ultimate, -1 damage number only), lethal, optional NPC attacker, optional shield-absorbed amount)
 	Attack: RemoteEvent; // client -> server: (aimDir: Vector3, spearFocus?: Model)
 	Ultimate: RemoteEvent; // client -> server: (aim). Server -> client: clear cooldown on city arrival or level up (new level).
 	Fx: RemoteEvent; // server -> client: (userId: number, kind: FieldFxKind, weapon: LordWeapon, origin: Vector3, aimDir: Vector3, stroke?: number for a spear attack)

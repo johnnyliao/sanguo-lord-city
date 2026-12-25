@@ -75,6 +75,8 @@ export interface Profile {
 	/** The lord city: up to 3 general slots that produce gold. */
 	slotCapacity: number;
 	city: CitySave;
+	/** The arrow tower (防禦塔): its health, 0 = broken. Undefined = not built (also every older save). */
+	tower?: { hp: number };
 	/** Legacy counters, read only to migrate old saves. */
 	mutationBars: Record<string, number>;
 	/** Fragments per charId: duplicates of a thunder or higher general (mutationRules.ts). */

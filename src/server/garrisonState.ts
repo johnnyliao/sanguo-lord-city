@@ -9,6 +9,9 @@ export const sieges = new Map<number, Siege["kind"]>();
 /** Uids of generals that left their stand to fight: the stand stays empty. */
 export const offStand = new Set<string>();
 
+/** Name of the arrow tower's model in the plot (towerService.ts). */
+export const TOWER_MODEL = "ArrowTower";
+
 /** Cities whose garrison must be beaten first: every player's and the strong NPC ones. Weak and middle ones stay practice targets. */
 export function guarded(ownerId: number): boolean {
 	const npc = cities.get(ownerId);

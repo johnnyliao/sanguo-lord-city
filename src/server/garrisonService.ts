@@ -21,7 +21,7 @@ import { buildStealPrompt, refreshCity } from "./displayService";
 import { blowLord, playMoveAnims } from "./enemies";
 import { attachEnemyPlate } from "./enemyPlate";
 import { attachEnemyWeapon } from "./enemyWeapon";
-import { dressPrompt, embattled, guarded, offStand, sieges } from "./garrisonState";
+import { dressPrompt, embattled, guarded, offStand, sieges, TOWER_MODEL } from "./garrisonState";
 import { generalModel } from "./generalModel";
 import { cities, type NpcCity } from "./npcCities";
 import { getPlotOf } from "./plotService";
@@ -39,9 +39,15 @@ const KNOCKDOWN_HOLD = 0.94;
 /** The generals stay this far inside the city's edge. */
 const EDGE = 4;
 /** Room between a general and a stand: the escort group walks through stands, so the body would end up inside. */
-const STAND_ROOM = 2.5;
-/** The same for a beaten one, who lies stretched out. */
-const DOWN_ROOM = 4;
+const STAND_ROOM = 3.5;
+/** Closer to a stand than this, the body or the blade is still in it: step out first, then swing. */
+const SWING_ROOM = 3;
+/** A general that cannot get clear of a stand for this long swings anyway, so a boxed-in invader is never safe. */
+const CRAMPED_SECONDS = 1.5;
+/** The same for a beaten one, who lies stretched out. The stands are 12 apart, so stay below 6. */
+const DOWN_ROOM = 5.5;
+/** Never this close to the invader: a spot pushed out of a stand may land on the invader, who then blocks the way to it. */
+const FOE_ROOM = 3.5;
 /** Two generals closer than this step apart. */
 const SPREAD = 5;
 
@@ -56,6 +62,8 @@ interface Guard {
 	fall?: AnimationTrack;
 	ready: number;
 	swingUntil: number;
+	/** os.clock since when it stands too close to a stand. */
+	crampedAt?: number;
 	down: boolean;
 }
 
@@ -320,8 +328,9 @@ export function garrisonReleased(uid: string): void {
 
 /** Moves a point that is on or right beside a stand out over the nearest side, `room` studs clear of it. */
 function clearOfStands(plot: number, point: Vector3, room: number): Vector3 {
-	for (let i = 1; i <= 4; i++) {
-		const stand = plotModel(plot)?.FindFirstChild(`Stand${i}`);
+	for (let i = 1; i <= 5; i++) {
+		// The arrow tower is in the way like a stand.
+		const stand = i === 5 ? plotModel(plot)?.FindFirstChild(TOWER_MODEL)?.FindFirstChild("Base") : plotModel(plot)?.FindFirstChild(`Stand${i}`);
 		if (!stand?.IsA("BasePart")) continue;
 		// The stands are upright blocks or cylinders: the footprint is taken from the world directions of their axes.
 		const at = point.sub(stand.Position);
@@ -415,6 +424,12 @@ export function garrisonTargets(attacker: Player): { target: Target; model: Mode
 	return list;
 }
 
+/** The city this player is besieging, a general on the chain included. */
+export function besiegedBy(player: Player): number | undefined {
+	for (const [, b] of battles) if (b.invader === player) return b.ownerId;
+	return undefined;
+}
+
 /** The lord of the city and the invader against each other, until a general is taken: then the escort rules of stealService.ts apply. */
 export interface Duel {
 	foe: Player;
@@ -477,7 +492,8 @@ function fightingSpot(plot: number, foe: Vector3, side: Vector3): Vector3 {
 	for (const turn of DETOURS) {
 		const dir = CFrame.Angles(0, math.rad(turn), 0).VectorToWorldSpace(side);
 		const spot = insideCity(plot, clearOfStands(plot, foe.add(dir.mul(GARRISON.reach - 1)), STAND_ROOM));
-		if (flat(spot.sub(foe)).Magnitude <= GARRISON.reach - 0.5) return spot;
+		const away = flat(spot.sub(foe)).Magnitude;
+		if (away >= FOE_ROOM && away <= GARRISON.reach - 0.5) return spot;
 	}
 	// Boxed in: better inside a stand than a corner where the invader is safe.
 	return insideCity(plot, wanted);
@@ -493,7 +509,11 @@ function moveGuard(b: Battle, g: Guard, foe: BasePart, now: number): void {
 	const to = flat(foe.Position.sub(pos));
 	const near = to.Magnitude <= GARRISON.reach && math.abs(foe.Position.Y - pos.Y) <= MELEE_HEIGHT;
 	const facing = to.Magnitude > 0.1 ? to.Unit : flat(g.root.CFrame.LookVector).Unit;
-	if (near && now >= g.ready && !b.invader.GetAttribute("Capturing")) {
+	const cramped = clearOfStands(b.plot, pos, SWING_ROOM) !== pos;
+	if (!cramped) g.crampedAt = undefined;
+	else if (g.crampedAt === undefined) g.crampedAt = now;
+	const free = g.crampedAt === undefined || now - g.crampedAt > CRAMPED_SECONDS;
+	if (near && free && now >= g.ready && !b.invader.GetAttribute("Capturing")) {
 		const speed = buddySpeed(g.general.mutationId);
 		g.ready = now + GARRISON.cooldown;
 		g.swingUntil = now + BUDDY_SWING.follow / speed;
@@ -516,7 +536,7 @@ function moveGuard(b: Battle, g: Guard, foe: BasePart, now: number): void {
 	}
 	const goal = fightingSpot(b.plot, foe.Position, side);
 	const gap = flat(goal.sub(pos)).Magnitude;
-	if (gap > (near ? 2 : 0.4)) {
+	if (gap > (near && !cramped ? 2 : 0.4)) {
 		g.hum.MoveTo(goal);
 		if (!g.anim.run?.IsPlaying) g.anim.run?.Play();
 		return;

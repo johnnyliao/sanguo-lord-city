@@ -20,16 +20,19 @@ const colors = {
 	],
 	spear: [
 		["D8FBF5", "55ADC6", "3C799C"], ["96FFF6", "0FCAA7", "1278CE"],
-		["FFEBA6", "FF9D25", "D54419"], ["73F6FF", "3878FF", "9345FF"],
+		["FFEBA6", "FF9D25", "D54419"], ["FFE08A", "FF6A10", "D81A08"],
 	],
 };
+/** The tier-4 spear in its lightning look (the table above holds its fire colours). */
+const THUNDER_SPEAR = ["73F6FF", "3878FF", "9345FF"];
 
 /** One reusable set per equipped weapon. Local attachments follow movement and turns without a one-frame camera lag. */
 export function createArmoryStrike(root: BasePart, item: Arm, clock?: PreviewAttackClock) {
 	const tier = item.tier;
 	const sword = item.kind === "sword";
 	const range = ATTACKS[item.kind].range;
-	const [edge, body, accent] = colors[sword ? "sword" : "spear"][tier - 1].map((hex) => rgb(hex));
+	const thunder = !sword && tier === 4; // in the field these strokes only go with the ultimate, which is lightning in both looks
+	const [edge, body, accent] = (thunder ? THUNDER_SPEAR : colors[sword ? "sword" : "spear"][tier - 1]).map((hex) => rgb(hex));
 	const host = new Instance("Attachment");
 	host.Name = "ArmStrike_" + item.id;
 	const steps: ((age: number) => void)[] = [];
@@ -178,9 +181,13 @@ export function createArmoryStrike(root: BasePart, item: Arm, clock?: PreviewAtt
 			for (let i = 0; i < forks.size(); i++) {
 				const j = i % 5;
 				const side = i < 5 ? -1 : 1;
+				// Fire: two smooth swirling tongues, thick at the root and thin at the end. Thunder: two jagged forks.
+				const swing = (n: number) => thunder
+					? (n === 5 ? 0 : n % 2 === 0 ? 1.54 : 0.84)
+					: 1.25 * math.sin(math.pi * n / 5);
 				const pos = (n: number) => start.Lerp(point, n / 5).add(
-					radial(0.5 + t * 4 + n * 0.23).mul(side * (n === 5 ? 0 : n % 2 === 0 ? 1.54 : 0.84) * pulse));
-				forks[i](pos(j), pos(j + 1), w * 0.16, w * 0.07);
+					radial(0.5 + t * 4 + n * (thunder ? 0.23 : 0.6)).mul(side * swing(n) * pulse));
+				forks[i](pos(j), pos(j + 1), thunder ? w * 0.16 : w * 0.3 * (1 - j / 6), thunder ? w * 0.07 : w * 0.3 * (1 - (j + 1) / 6));
 			}
 		});
 		shockRing(0.078, 0, body, 1.18);

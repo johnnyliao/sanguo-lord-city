@@ -1,6 +1,8 @@
 // Who may write on the middle of the screen: speech bubble > interaction prompt > names > places.
 // A lower line that would sit under a higher one is hidden; among equals the nearest wins. Places also fade with distance.
 // Only `Visible` of an inner frame and text transparency change here: other files own BillboardGui.Enabled and MaxDistance.
+import { promptBoxes } from "./promptBoxes";
+
 const Workspace = game.GetService("Workspace");
 const tags = game.GetService("CollectionService");
 const prompts = game.GetService("ProximityPromptService");
@@ -106,6 +108,11 @@ function update(camera: Camera): void {
 	}
 
 	for (const prompt of shownPrompts) {
+		const box = promptBoxes.get(prompt);
+		if (box) {
+			taken.push(box);
+			continue;
+		}
 		const parent = prompt.Parent;
 		const at = parent?.IsA("Attachment") ? parent.WorldPosition : parent?.IsA("PVInstance") ? parent.GetPivot().Position : undefined;
 		if (!at) continue;

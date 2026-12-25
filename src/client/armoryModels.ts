@@ -3,6 +3,9 @@ import { mountArmIdle } from "./armoryIdle";
 import { armReady } from "./armoryFx";
 import type { Arm } from "shared/armory";
 import { gearWeaponTemplate } from "./gearWear";
+import { dragonSpearMeshes } from "./dragonSpear";
+import { DRAGON_SPEAR_TIP } from "./dragonSpearData";
+import { spearLook } from "./spearLook";
 
 const rgb = Color3.fromHex;
 const metal = Enum.Material.Metal;
@@ -56,7 +59,7 @@ function legendary(root: BasePart, item: Arm, tips: Vector3[], base: Vector3) {
 		const flame = new Instance("ParticleEmitter");
 		flame.Name = "ArmBurst";
 		flame.Texture = "rbxasset://textures/particles/fire_main.dds";
-		flame.Color = new ColorSequence(bone, color);
+		flame.Color = new ColorSequence(item.kind === "fan" ? rgb("FFB347") : bone, item.kind === "fan" ? rgb("FF5A1E") : color);
 		flame.LightEmission = 0.85;
 		flame.Lifetime = new NumberRange(0.22, 0.45);
 		flame.Rate = 0; // Manually emitted by armSwing only.
@@ -108,6 +111,7 @@ export function makeArm(item: Arm, preview = false): Model {
 	let main: BasePart;
 	let gripY = 0;
 	const mesh = item.kind === "sword" ? gearWeaponTemplate("tortoise_" + t) : undefined;
+	const dragon = item.kind === "spear" && red ? dragonSpearMeshes(spearLook()) : undefined;
 	if (item.kind === "sword") {
 		main = mesh?.Clone() ?? piece("Blade", V(0.3, 4.5, 0.1), at(0, 0), trim);
 		main.CFrame = at(0, 0);
@@ -141,6 +145,13 @@ export function makeArm(item: Arm, preview = false): Model {
 				piece("RubyCut", V(0.067, 0.22, 0.038), at(0, -1.04, sign * 0.396), ember, neon, true);
 			}
 		}
+	} else if (dragon !== undefined) {
+		// The visible shaft is off centre, so an invisible root at the weapon origin carries the grip and the effects.
+		main = piece("Shaft", V(0.135, 5.25, 0.12), at(0, 0), lacquer);
+		main.Transparency = 1;
+		gripY = -1.05;
+		for (const part of dragon) part.Parent = model;
+		tips.push(V(0, DRAGON_SPEAR_TIP, 0));
 	} else if (item.kind === "spear") {
 		main = piece("Shaft", V(0.135, 5.25, 0.12), at(0, 0), lacquer, t === 1 ? Enum.Material.Wood : metal);
 		gripY = -1.05;
@@ -217,7 +228,7 @@ export function makeArm(item: Arm, preview = false): Model {
 	}
 	if (!preview) {
 		const tip = tips[math.floor(tips.size() / 2)];
-		const tint = item.kind === "spear" ? rgb("63BCFF") : item.kind === "fan" ? rgb("3EFFCA") : rgb("FF972D");
+		const tint = item.kind === "spear" ? rgb(red && spearLook() === "fire" ? "FF6A14" : "63BCFF") : item.kind === "fan" ? rgb("3EFFCA") : rgb("FF972D");
 		strikeTrail(main, tip.mul(0.72), tip, tint);
 	}
 	if (red && !preview) legendary(main, item, tips, base);

@@ -1,7 +1,7 @@
 import { createGuideTips } from "./guideTips";
 import { getCityRemotes } from "shared/cityNet";
 import type { CaptureOffer } from "shared/captureRules";
-import { createGuideMarker } from "./guideMarker";
+import { createGuideMarker, enemyPlates, type MarkerArea, type MarkerRect } from "./guideMarker";
 import { BANDIT_GOLD, ELITE_GOLD } from "shared/city";
 import { GUIDE_HEIGHT, placeGuideCard } from "./hudLayout";
 import { styleMenu } from "./battleHud";
@@ -38,7 +38,37 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 	new Instance("UICorner", card);
 	const edge = new Instance("UIStroke", card);
 	edge.Color = GOLD;
-	const marker = createGuideMarker(gui, card);
+	/** The screen minus the card, the menu and fight controls and the enemies' plates, with the lord's whole body. */
+	function cityArea(): MarkerArea {
+		const size = gui.AbsoluteSize;
+		const origin = gui.AbsolutePosition;
+		const blocked: MarkerRect[] = enemyPlates(origin);
+		const add = (item: Instance | undefined) => {
+			if (item === undefined || !item.IsA("GuiObject") || !item.Visible) return;
+			const at = item.AbsolutePosition.sub(origin);
+			blocked.push({ x0: at.X - 4, y0: at.Y - 4, x1: at.X + item.AbsoluteSize.X + 4, y1: at.Y + item.AbsoluteSize.Y + 4 });
+		};
+		add(card);
+		const screens = gui.Parent;
+		for (const item of screens?.FindFirstChild("CityMenu")?.GetChildren() ?? []) if (item.IsA("GuiButton")) add(item);
+		const hud = screens?.FindFirstChild("FieldCombatHud");
+		add(hud?.FindFirstChild("Status")?.FindFirstChild("Lord"));
+		add(hud?.FindFirstChild("AttackButton"));
+		add(hud?.FindFirstChild("UltimateButton"));
+		add(screens?.FindFirstChild("TouchGui")?.FindFirstChild("JumpButton", true));
+		add(screens?.FindFirstChild("InventoryGui")?.FindFirstChild("QuickSlots"));
+		add(screens?.FindFirstChild("WorldEvents")?.FindFirstChild("Pill"));
+		add(screens?.FindFirstChild("NoticeUi")?.FindFirstChild("Notice"));
+		if (touch) blocked.push({ x0: 0, y0: size.Y - 170, x1: 170, y1: size.Y });
+		const head = player.Character?.FindFirstChild("Head");
+		const root = player.Character?.FindFirstChild("HumanoidRootPart");
+		return {
+			x0: 8, y0: 4 - origin.Y, x1: size.X - 8, y1: size.Y - 8, blocked,
+			lord: head?.IsA("BasePart") ? head.Position : undefined,
+			feet: root?.IsA("BasePart") ? root.Position.sub(Vector3.yAxis.mul(3)) : undefined,
+		};
+	}
+	const marker = createGuideMarker(gui, card, cityArea, true);
 	const title = text(card, "", new UDim2(1, -26, 0, 18), UDim2.fromOffset(13, 4));
 	title.TextXAlignment = Enum.TextXAlignment.Left;
 	const line = text(card, "", new UDim2(1, -26, 0, 34), UDim2.fromOffset(13, 23));
@@ -214,6 +244,8 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 		const root = rootPart();
 		if (root && gui.Enabled) render(root);
 	}
+	// One advisor box at a time: ours steps aside the moment a hint opens, and returns when it closes.
+	tips.changed.Connect(refresh);
 
 	skip.Activated.Connect(close);
 	chat.Activated.Connect(() => {

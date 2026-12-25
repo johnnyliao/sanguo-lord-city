@@ -17,6 +17,16 @@ export function strikeTrail(part: BasePart, from: Vector3, to: Vector3, color: C
 	ribbon.Transparency = new NumberSequence(0.32, 1);
 	ribbon.WidthScale = new NumberSequence(1, 0);
 	ribbon.Lifetime = 0.15;
+	// A wild enemy's ribbon is narrow and faint: the player's own effects are what should read.
+	let owner = part.Parent;
+	while (owner !== undefined && owner.GetAttribute("EnemyKind") === undefined) owner = owner.Parent;
+	if (owner !== undefined) {
+		ribbon.Attachment0.Position = from.Lerp(to, 0.5);
+		ribbon.Color = new ColorSequence(color);
+		ribbon.LightEmission = 0.35;
+		ribbon.Transparency = new NumberSequence(0.65, 1);
+		ribbon.Lifetime = 0.03;
+	}
 	ribbon.Parent = part;
 	return ribbon;
 }

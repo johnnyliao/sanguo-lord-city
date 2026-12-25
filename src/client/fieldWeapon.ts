@@ -10,6 +10,8 @@ import { FAN_COMBO, SWORD_COMBO } from "./comboStrokes";
 import { STORM_STROKES } from "./stormStrokes";
 import { createSpearClipPose } from "./spearClipPose";
 import { getTimeScale } from "./fx";
+import { arcTint, swingArc } from "./hitMarks";
+import { createSwordSmear } from "./swordSmear";
 import type { AvatarView } from "./avatars";
 
 
@@ -32,9 +34,22 @@ export function equipFieldWeapon(model: Model, weapon: LordWeapon, id?: string):
 	setSpearCarry(model);
 }
 
+// Studio comparison of the two looks of the red spear (spearLook.ts): whoever holds one gets a fresh copy. Destroying the
+// old model takes its effects, hum, swing pose and strike effects with it.
+game.GetService("Workspace").GetAttributeChangedSignal("SpearLook").Connect(() => {
+	for (const player of game.GetService("Players").GetPlayers()) {
+		const model = player.Character;
+		if (model?.GetAttribute("FieldWeapon") !== "spear_4") continue;
+		const held = model.FindFirstChild("Weapon");
+		if (held === undefined) continue;
+		held.Destroy();
+		equipFieldWeapon(model, "spear", "spear_4");
+	}
+});
+
 export interface WeaponSwing {
-	/** Plays cut `n` (1..4) of the combo. */
-	play: (n: number) => void;
+	/** Plays cut `n` (1..4) of the combo. `ultimate` (spear): the lance thrust. */
+	play: (n: number, ultimate?: boolean) => void;
 	/** Sword only: plays entry `index` of STORM_STROKES (the ultimate). */
 	barrage?: (index: number) => void;
 	/** Fan only: thrusts the fan forward and holds it for the beam. Returns the early release. */
@@ -53,24 +68,22 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 		const body = createSpearClipPose(model);
 		const now = () => clock?.time ?? os.clock();
 		return {
-			play: (n) => body.play(n, now),
+			play: (n, ultimate) => body.play(n, now, ultimate),
 			destroy: () => body.destroy(),
 		};
 	}
 
 	// The narrow ribbon at the tip follows the cut itself, not the wind-up.
 	const tip = held.FindFirstChild("StrikeTrail", true);
-	// The ultimate draws its own arc instead (createCutArc): at its pace the Trail turns into a hard-cornered polygon.
-	let barraging = false;
 	const ribbon = (active: boolean) => {
-		if (tip?.IsA("Trail") && tip.Parent) tip.Enabled = active && !barraging;
+		if (tip?.IsA("Trail") && tip.Parent) tip.Enabled = active;
 	};
 	if (weapon === "sword") {
 		const item = armById(model.GetAttribute("FieldWeapon"));
 		const gear = gearById(item ? "tortoise_" + item.tier : SWORD_GEAR);
 		if (gear === undefined) return idle;
 		const view = { model, root, noAttackClip: false, previewAttackClock: clock, lordWeapon: "sword" } as unknown as AvatarView;
-		const swing: GearSwing | undefined = createGearSwing(view, gear, [], ribbon);
+		const swing: GearSwing | undefined = createGearSwing(view, gear, []);
 		if (swing === undefined) return idle;
 		// The four combo cuts first, then those of the ultimate.
 		// A pose does not solve while it plays: a key set asked for during a swing is asked for again later.
@@ -79,14 +92,23 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 		const weld = held.FindFirstChild("WeaponGrip", true);
 		const blade = weld?.Parent;
 		const arc = blade?.IsA("BasePart") ? createCutArc(model, root, blade, clock) : undefined;
+		// Basic cuts draw the smear (swordSmear.ts), the ultimate its own arc (createCutArc). The Trail stays off: at this pace it has corners.
+		const smear = blade?.IsA("BasePart") && weld?.IsA("Weld") && tip?.IsA("Trail") && tip.Attachment1
+			? createSwordSmear(root, blade, item?.tier ?? 1, weld.C1.Position, tip.Attachment1.Position) : undefined;
+		let last = clock?.time ?? 0;
+		const step = run.RenderStepped.Connect((dt) => {
+			const elapsed = clock !== undefined ? clock.time - last : dt * getTimeScale();
+			if (clock !== undefined) last = clock.time;
+			smear?.step(elapsed);
+		});
 		return {
 			play: (n) => {
-				barraging = false;
 				busyUntil = os.clock() + 1.5;
-				swing.stroke(SWORD_COMBO[n - 1]);
+				swing.stroke(SWORD_COMBO[n - 1], true);
+				smear?.play(swing.trace());
 			},
 			barrage: (index) => {
-				barraging = true;
+				smear?.stop();
 				busyUntil = os.clock() + 1.5;
 				const entry = STORM_STROKES[index];
 				swing.stroke(entry.stroke);
@@ -97,6 +119,8 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 				if (entry.arc) arc?.play(time[0], time[2], heavy ? time[2] + 0.05 : time[3] + 0.02, heavy);
 			},
 			destroy: () => {
+				step.Disconnect();
+				smear?.destroy();
 				swing.cancel();
 				arc?.destroy();
 			},
@@ -109,7 +133,28 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 	fan.SetAttribute("BladeDir", Vector3.yAxis);
 	fan.SetAttribute("EdgeDir", Vector3.zAxis);
 	fan.SetAttribute("BladeEnd", new Vector3(0, 1.4, 0));
-	const pose = createBladePose(model, fan, weld, fan, { onSlash: ribbon });
+	// Basic cuts draw a curved sweep of their own; the Trail (straight kinks at this speed) is left to the beam.
+	let basic = false;
+	let swingNo = 0;
+	let swingAge = 0;
+	const pose = createBladePose(model, fan, weld, fan, { onSlash: (active) => ribbon(active && !basic) });
+	const sweepFan = (n: number) => {
+		const arc = FAN_ARCS[n - 1];
+		const [, mid, contact] = FAN_COMBO[n - 1].time;
+		const [from, to] = [mid * 0.9, contact + 0.08];
+		const mine = ++swingNo;
+		swingAge = 0;
+		ribbon(false);
+		task.delay(from, () => {
+			if (swingNo !== mine || !root.Parent) return;
+			const tier = armById(model.GetAttribute("FieldWeapon"))?.tier ?? 1;
+			swingArc(
+				root, arc, arcTint("fan", tier), model === game.GetService("Players").LocalPlayer.Character,
+				() => swingNo === mine ? 1 - (1 - math.clamp((swingAge - from) / (to - from), 0, 1)) ** 1.7 : undefined,
+				() => clock?.time ?? os.clock(),
+			);
+		});
+	};
 	let last = clock?.time ?? 0;
 	/** The beam's held thrust: when it began and how far into the stroke the pose has played. */
 	let held3: { began: number; played: number } | undefined;
@@ -127,6 +172,7 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 				held3.played += elapsed;
 			}
 		}
+		swingAge += elapsed;
 		pose.update(elapsed);
 	});
 	prepareAll(held, 4, (i) => pose.prepare(FAN_COMBO[i]));
@@ -135,10 +181,14 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 			if (clock !== undefined) last = clock.time;
 			held3 = undefined;
 			pose.setStrain(undefined);
+			basic = true;
 			pose.playStroke(FAN_COMBO[n - 1]);
+			sweepFan(n);
 		},
 		channel: () => {
 			if (clock !== undefined) last = clock.time;
+			basic = false;
+			swingNo++;
 			pose.playStroke(FAN_COMBO[3]);
 			const mine = { began: os.clock(), played: 0 };
 			held3 = mine;
@@ -163,12 +213,20 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 			};
 		},
 		destroy: () => {
+			swingNo++;
 			step.Disconnect();
 			pose.destroy();
 		},
 	};
 }
 
+/** The sweeps of the fan's four cuts (SwingShape); the last is one large crescent. */
+const FAN_ARCS = [
+	{ from: 75, to: -75, radius: 5, lift: 0.4, front: 0.7, roll: -0.5, width: 0.65 },
+	{ from: -75, to: 75, radius: 5, lift: 0.2, front: 0.8, roll: 0.5, width: 0.65 },
+	{ from: 80, to: -70, radius: 5, lift: 0.3, front: 0.8, roll: 0.7, width: 0.65 },
+	{ from: -85, to: 85, radius: 6, lift: 0.5, front: 0.7, roll: 0.2, width: 0.95 },
+];
 /** Seconds the arc of a cut takes to vanish once the cut is over. */
 const ARC_FADE = 0.1;
 /** An arc still showing when the following arc starts to draw is gone this fast: nothing is left at the old place. */

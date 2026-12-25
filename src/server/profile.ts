@@ -1,6 +1,7 @@
 import { settleOnJoin } from "./transferLedger";
 import { openStore, SIMULATED } from "./stores";
 // Server-side save data for player profiles. Studio runs the same code on the simulated store of stores.ts.
+import { TOWER } from "shared/defenseRules";
 import { rarityOf } from "shared/mutationRules";
 import { ARMS, ITEM_IDS, itemCount, sanitizeArmory } from "shared/armory";
 import { sanitizeDaily } from "shared/daily";
@@ -117,6 +118,7 @@ function copyProfile(p: Profile): Profile {
 		gear: { owned: [...p.gear.owned], pieces: p.gear.pieces === undefined ? undefined : { ...p.gear.pieces } },
 		generals: p.generals.map((g) => ({ ...g })),
 		city: { slots: p.city.slots.map((s) => ({ ...s })) },
+		tower: p.tower && { ...p.tower },
 		revenge: p.revenge.map((t) => ({ ...t })),
 		raids: p.raids.map((e) => ({ ...e })),
 		outfits: {
@@ -303,6 +305,12 @@ function sanitizeRaids(raw: unknown): RaidEntry[] {
 	return keepLatest(out, MAX_RAIDS);
 }
 
+/** Undefined when there is none. Clamped, so a later change of TOWER.hp keeps the tower. */
+function sanitizeTower(raw: unknown): { hp: number } | undefined {
+	const hp = typeIs(raw, "table") ? (raw as { hp?: unknown }).hp : undefined;
+	return typeIs(hp, "number") && hp === hp ? { hp: math.clamp(hp, 0, TOWER.hp) } : undefined;
+}
+
 /** Fills missing fields from defaults and replaces invalid ones, then settles the lord's class and loadout (old saves
  *  are migrated here). Never throws. */
 function sanitizeProfile(raw: unknown): Profile {
@@ -355,6 +363,7 @@ function sanitizeProfile(raw: unknown): Profile {
 		generals,
 		slotCapacity,
 		city,
+		tower: sanitizeTower(r.tower),
 		mutationBars: sanitizeCounts(r.mutationBars),
 		fragments: sanitizeCounts(r.fragments),
 		playSeconds: asNumber(r.playSeconds, d.playSeconds, 0),
@@ -508,6 +517,7 @@ export function checkedProfile(key: string, raw: unknown): Profile {
 		for (const [, count] of pairs(sanitizeCounts(data.mutationBars))) converted += count;
 		assert(typeIs(data.generals, "table") && p.generals.size() === data.generals.size() + converted, "invalid generals");
 		assert(typeIs(data.city?.slots, "table") && p.city.slots.size() === data.city.slots.size(), "invalid city slots");
+		assert((data.tower === undefined) === (p.tower === undefined), "invalid tower");
 		assert(typeIs(data.armory?.owned, "table") && p.armory.owned.size() === data.armory.owned.size(), "invalid armory");
 		for (const id of ITEM_IDS) assert(itemCount(p.armory, id) === itemCount(data.armory, id), "invalid item count " + id);
 		assert(typeIs(data.gear?.owned, "table") && p.gear.owned.size() === data.gear.owned.size(), "invalid gear");
@@ -1187,6 +1197,10 @@ export function selfTestMigrate(): string[] {
 	upgraded.capturePity.rare = 8;
 	upgraded.dailyStealCount = 2;
 	upgraded.starterPack = true;
+	expect(upgraded.tower === undefined, "tower: an older save has none");
+	upgraded.tower = { hp: 0 };
+	expect(checkedProfile("test", copyProfile(upgraded)).tower?.hp === 0, "tower: a broken one stays broken");
+	upgraded.tower = { hp: 73.5 };
 	upgraded.companionId = "other";
 	upgraded.nextLegendaryCaptureAt = 10000;
 	upgraded.generals[1] = { ...upgraded.generals[1], acquiredSource: "steal", previousOwnerId: 5,

@@ -9,9 +9,12 @@ import {
 } from "shared/combat/constants";
 import { TICK_RATE, type LordWeapon } from "shared/net";
 import { createArmoryStrike } from "./armoryStrike";
+import { spearLook } from "./spearLook";
 import { armById } from "shared/armory";
 import { getTimeScale } from "./fx";
 import type { PreviewAttackClock } from "./avatars";
+
+import { DASH } from "./galeWind";
 
 const RunService = game.GetService("RunService");
 const firstCut = (LORD_SWORD_ACTIVE_FROM + LORD_SWORD_ACTIVE_TO) / 2;
@@ -34,10 +37,45 @@ for (let i = 0; i <= 8; i++) {
 	]));
 }
 
+/** The legendary sword wave's crimson layer read as a hard pink band: gold-red like the blade, and soft. */
+function softenCrimson(host: Instance) {
+	for (const beam of host.GetChildren()) {
+		if (!beam.IsA("Beam")) continue;
+		let found = false;
+		const points = beam.Color.Keypoints.map((k) => {
+			if (k.Value.R < 0.85 || k.Value.G > 0.12 || k.Value.B < 0.25) return k;
+			found = true;
+			return new ColorSequenceKeypoint(k.Time, Color3.fromHex("D8300A"));
+		});
+		if (!found) continue;
+		beam.Color = new ColorSequence(points);
+		if (beam.Texture !== "") continue;
+		beam.Texture = DASH;
+		beam.TextureMode = Enum.TextureMode.Stretch;
+		beam.TextureLength = 1;
+		beam.Transparency = new NumberSequence(0.12, 0.65);
+	}
+}
+
 export function createLordAttackFx(model: Model, kind: LordWeapon, clock?: PreviewAttackClock) {
 	const root = model.FindFirstChild("HumanoidRootPart");
 	const item = armById(model.GetAttribute("FieldWeapon"));
-	if (root?.IsA("BasePart") && item?.kind === kind && kind !== "fan") return createArmoryStrike(root, item, clock);
+	if (root?.IsA("BasePart") && item?.kind === kind && kind !== "fan") {
+		const made = createArmoryStrike(root, item, clock);
+		if (kind !== "sword" || item.tier !== 4) return made;
+		let softened = false;
+		return {
+			play(roll?: number, lead?: number) {
+				made.play(roll, lead);
+				const host = softened ? undefined : root.FindFirstChild("ArmStrike_" + item.id);
+				if (host === undefined) return;
+				softened = true;
+				softenCrimson(host);
+			},
+			cancel() { made.cancel(); },
+			destroy() { made.destroy(); },
+		};
+	}
 	const strokes: { from: Attachment; to: Attachment; beam: Beam }[] = [];
 	let conn: RBXScriptConnection | undefined;
 	let destroyed = false;
@@ -53,6 +91,8 @@ export function createLordAttackFx(model: Model, kind: LordWeapon, clock?: Previ
 		cancel();
 		// The legendary blade already traces its own crescent on the root.
 		if (kind === "sword" && root.FindFirstChild("LegendSlash") !== undefined) return;
+		// The tier-4 field fan is drawn by its sweep (fieldWeapon.ts): these thin bows read as a stray bent line.
+		if (kind === "fan" && item?.kind === "fan" && item.tier === 4) return;
 		const k = root.Size.Y / 2;
 		const spear = kind === "spear";
 		const sword = kind === "sword";
@@ -74,7 +114,7 @@ export function createLordAttackFx(model: Model, kind: LordWeapon, clock?: Previ
 			beam.LightEmission = 0.65;
 			beam.Segments = spear ? 5 : 14;
 			const red = model.GetAttribute("FieldWeapon") === kind + "_4";
-			const element = kind === "spear" ? Color3.fromHex("BE80FF") : Color3.fromHex("FF571D");
+			const element = kind === "spear" ? Color3.fromHex(spearLook() === "thunder" ? "BE80FF" : "FF6A14") : Color3.fromHex("FF571D");
 			beam.Color = new ColorSequence(red ? element : tint[kind], Color3.fromRGB(248, 255, 244));
 
 			beam.Parent = from;

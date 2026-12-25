@@ -6,7 +6,7 @@ export const ARMORY_KINDS: LordWeapon[] = ["sword", "spear", "fan"];
 export const KIND_NAME = { sword: "劍", spear: "槍", fan: "扇" };
 const names = {
 	sword: ["玄鐵劍", "寒泉劍", "鎏金玄武劍", "赤霄焚天劍"],
-	spear: ["白蠟槍", "碧海銀槍", "金麟破陣槍", "雷火龍牙槍"],
+	spear: ["白蠟槍", "碧海銀槍", "金麟破陣槍", "龍焰穿雲槍"],
 	fan: ["素羽扇", "青嵐扇", "金翎孔雀扇", "朱雀鳳凰扇"],
 };
 const tiers = [

@@ -6,7 +6,7 @@ import {
 import { getProfileRemotes, type Profile } from "shared/profileTypes";
 import { hudIcon, OUTLINE, outlined, toy, TOY, WHITE, YELLOW } from "./hudArt";
 import { giftArt, linesOf, packOffered, shardArt } from "./giftArt";
-import { giftRect } from "./hudLayout";
+import { giftRect, isCompact } from "./hudLayout";
 import { menuGui } from "./hudMenu";
 import { notify } from "./notice";
 import { play as cue } from "./sfx";
@@ -61,7 +61,9 @@ toy(panel, TOY.violet, new UDim(0, 20), 4);
 panel.Parent = gui;
 const scale = new Instance("UIScale", panel);
 outlined(panel, "每日簽到", 28, UDim2.fromOffset(200, 40), UDim2.fromOffset(16, 8), YELLOW).TextXAlignment = Enum.TextXAlignment.Left;
-outlined(panel, "漏簽不會重來，下次接著領", 16, UDim2.fromOffset(250, 40), UDim2.fromOffset(200, 9));
+const note = outlined(panel, "漏簽不會重來，下次接著領", 16, UDim2.fromOffset(250, 40), UDim2.fromOffset(200, 9));
+const noteLimit = new Instance("UITextSizeConstraint", note);
+noteLimit.MaxTextSize = 16;
 const close = new Instance("TextButton");
 close.Name = "Close";
 close.Text = "";
@@ -108,7 +110,9 @@ function drawCard(p: Profile, index: number): void {
 	toy(card, ticked ? TOY.grey : today ? YELLOW : last ? TOY.orange : TOY.blue, new UDim(0, 14), today ? 5 : 3);
 	outlined(card, today ? "今天" : "第 " + (index + 1) + " 天", 17, new UDim2(1, 0, 0, 24), UDim2.fromOffset(0, 4));
 	const lines = linesOf(DAILY_GIFTS[index]);
-	const art = last ? 76 : lines.size() > 1 ? 48 : 58;
+	// Phones: the pictures shrink a little to make room for bigger item names.
+	const small = isCompact(menuGui.AbsoluteSize);
+	const art = last ? (small ? 70 : 76) : lines.size() > 1 ? 48 : small ? 52 : 58;
 	lines.forEach((line, i) => {
 		// Day 7 stacks its two gifts; the small cards put them side by side.
 		const x = last ? 0.5 : (i + 0.5) / lines.size();
@@ -119,8 +123,16 @@ function drawCard(p: Profile, index: number): void {
 		const wide = last ? 1 : 1 / lines.size();
 		const left = last ? 0 : i / lines.size();
 		const below = last ? y + art : 88;
-		outlined(card, line.name, lines.size() > 1 && !last ? 13 : 15, new UDim2(wide, 0, 0, 16), new UDim2(left, 0, 0, below - (last ? 2 : 6)));
-		outlined(card, "×" + line.amount, 16, new UDim2(wide, 0, 0, 18), new UDim2(left, 0, 0, below + (last ? 14 : 9)), YELLOW);
+		const nameSize = lines.size() > 1 && !last ? 13 : 15;
+		const nameTop = below - (last ? (small ? 0 : 2) : small ? 8 : 6);
+		const word = outlined(card, line.name, nameSize, new UDim2(wide, small ? -4 : 0, 0, small ? 22 : 16), new UDim2(left, small ? 2 : 0, 0, nameTop));
+		if (small) {
+			// As large as 1.5 times, smaller only when the name would not fit its share of the card.
+			word.TextScaled = true;
+			new Instance("UITextSizeConstraint", word).MaxTextSize = math.floor(nameSize * 1.5);
+		}
+		const amountTop = small ? nameTop + 21 : below + (last ? 14 : 9);
+		outlined(card, "×" + line.amount, 16, new UDim2(wide, 0, 0, 18), new UDim2(left, 0, 0, amountTop), YELLOW);
 	});
 	if (ticked) {
 		const veil = new Instance("Frame");
@@ -188,6 +200,12 @@ function layout(): void {
 	gift.Size = UDim2.fromOffset(side, side);
 	giftWord.TextSize = side < 56 ? 15 : 17;
 	scale.Scale = math.min(1.25, (size.X - 20) / WIDTH, (size.Y - 16) / HEIGHT);
+	// Phones: a wider box for the description, which ends before the pack button.
+	const small = isCompact(size);
+	note.Size = UDim2.fromOffset(small ? 320 : 250, 40);
+	note.Position = UDim2.fromOffset(small ? 134 : 200, 9);
+	note.TextScaled = small;
+	noteLimit.MaxTextSize = small ? 24 : 16;
 }
 
 function take(): void {

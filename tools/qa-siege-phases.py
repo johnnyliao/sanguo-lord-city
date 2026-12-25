@@ -834,3 +834,384 @@ finally:
     time.sleep(3)
     dev, ori = prev.strip().split("|")[0].split()[-1], prev.strip().split("|")[1].split()[0]
     say("restored", D(f'pcall(function() sv:SetOrientationAsync(Enum.ScreenOrientation.{ori}) end) ' + ('sv:StopSimulationAsync()' if dev == "default" else f'sv:SetDeviceAsync("{dev}")') + ' task.wait(1) return tostring(sv:GetDeviceAsync()).."|"..sv:GetOrientationAsync().Name'))
+#== close5
+def enter(n):
+    S(f'local g=plot({n}).Gate:GetPivot().Position local c=plot({n}).Floor.Position ch():PivotTo(CFrame.new(g+flat(g-c).Unit*25+Vector3.new(0,4,0))) return 1')
+    say("enter", S(f'''local t0=os.clock() local function k() return plot({n}):GetAttribute("GateKind") end
+while k()~="locked" and os.clock()-t0<40 do task.wait(0.1) end while k()=="locked" and os.clock()-t0<80 do task.wait(0.1) end
+local m=stands({n})[1] ch():PivotTo(front(m,6)+Vector3.new(0,0.5,0)) workspace:SetAttribute("QaGen",m:GetAttribute("GeneralUid")) return J({{gate=k(),t=os.clock()-t0}})'''))
+KIT = r'''local function q6set(i,k,v) local r=_G.q6 or {} _G.q6=r table.insert(r,{i,k,i[k]}) i[k]=v end
+local function q6undo() local r=_G.q6 or {} for j=#r,1,-1 do local e=r[j] pcall(function() e[1][e[2]]=e[3] end) end _G.q6={} return #r end
+local function q6thaw() if _G.q6fz then _G.q6fz:Disconnect() _G.q6fz=nil end end
+local function q6parts(m) local t={} for _,d in ipairs(m:GetDescendants()) do if d:IsA("BasePart") and d.Transparency<0.9 then table.insert(t,d) end end return t end
+local function q6pts(p) local o={p.Position} for _,a in ipairs({-1,1}) do for _,b in ipairs({-1,1}) do for _,c in ipairs({-1,1}) do table.insert(o,p.CFrame:PointToWorldSpace(p.Size/2*Vector3.new(a,b,c))) end end end return o end
+local function q6isW(d) return d.Name=="Weapon" or d:FindFirstAncestor("Weapon")~=nil end
+local function q6quiet(m,eff)
+	if eff then for _,d in ipairs(m:GetDescendants()) do if (d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") or d:IsA("Highlight")) and d.Enabled then q6set(d,"Enabled",false) end end end
+	for _,sg in ipairs(P.PlayerGui:GetChildren()) do if sg:IsA("ScreenGui") and sg.Enabled then q6set(sg,"Enabled",false) end end
+	for _,d in ipairs(ch():GetDescendants()) do if d:IsA("BasePart") or d:IsA("Decal") then q6set(d,"LocalTransparencyModifier",1) end end
+end
+local function q6freeze(m)
+	local root=m:FindFirstChild("HumanoidRootPart") local cf=m:GetPivot()
+	q6thaw() q6set(root,"Anchored",true)
+	_G.q6fz=RunService.RenderStepped:Connect(function() m:PivotTo(cf) end)
+end
+local function q6stands() local t={} for _,q in ipairs(plot(10):GetChildren()) do if q.Name:match("^Stand%d") and q:IsA("BasePart") then table.insert(t,q) end end return t end
+local function q6depth(sts,m)
+	local o={body=0,weapon=0,bodyWho="",weaponWho=""}
+	for _,d in ipairs(q6parts(m)) do local w=q6isW(d)
+		for _,p in ipairs(q6pts(d)) do for _,s in ipairs(sts) do
+			local q=s.CFrame:PointToObjectSpace(p) local hx,hy,hz=s.Size.X/2,s.Size.Y/2,s.Size.Z/2
+			if math.abs(q.X)<=hx and math.abs(q.Y)<=hy and math.abs(q.Z)<=hz then
+				local dep=math.min(hx-math.abs(q.X),hy-math.abs(q.Y),hz-math.abs(q.Z))
+				if w and dep>o.weapon then o.weapon=dep o.weaponWho=s.Name..">"..d.Name
+				elseif (not w) and dep>o.body then o.body=dep o.bodyWho=s.Name..">"..d.Name end
+			end
+		end end
+	end
+	return {body=math.floor(o.body*100)/100,weapon=math.floor(o.weapon*100)/100,bodyWho=o.bodyWho,weaponWho=o.weaponWho}
+end
+local function q6near(m,sts) local b=math.huge for _,s in ipairs(sts) do b=math.min(b,flat(m.HumanoidRootPart.Position-s.Position).Magnitude) end return math.floor(b*10)/10 end
+local function q6box(m) local lo,hi=Vector3.new(1e9,1e9,1e9),Vector3.new(-1e9,-1e9,-1e9)
+	for _,p in ipairs(q6parts(m)) do for _,w in ipairs(q6pts(p)) do lo=lo:Min(w) hi=hi:Max(w) end end
+	return (lo+hi)/2 end
+local function q6hit(from,to,ex)
+	local list={} for _,e in ipairs(ex) do table.insert(list,e) end
+	local params=RaycastParams.new() params.FilterType=Enum.RaycastFilterType.Exclude
+	for _=1,12 do params.FilterDescendantsInstances=list
+		local h=workspace:Raycast(from,to-from,params) if not h then return nil end if (h.Position-to).Magnitude<0.6 then return nil end
+		if h.Instance.Transparency>0.7 or h.Instance.Name:lower():find('helmet') then table.insert(list,h.Instance) else return h.Instance.Name end
+	end return nil end
+local function q6fit(m,cam)
+	local vp=cam.ViewportSize local x0,y0,x1,y1=1e9,1e9,-1e9,-1e9 local behind=false local nw=0
+	local ex={m,ch()}
+	for _,p in ipairs(q6parts(m)) do for _,w in ipairs(q6pts(p)) do local v=cam:WorldToViewportPoint(w)
+		if v.Z<=0 then behind=true end
+		x0=math.min(x0,v.X) y0=math.min(y0,v.Y) x1=math.max(x1,v.X) y1=math.max(y1,v.Y) end end
+	local inside=(not behind) and x0>=0 and y0>=0 and x1<=vp.X and y1<=vp.Y
+	local probes={}
+	local hd=m:FindFirstChild("Head") if hd then table.insert(probes,hd.Position) end
+	for _,n in ipairs({"LeftFoot","RightFoot"}) do local f=m:FindFirstChild(n) if f then table.insert(probes,f.Position-Vector3.new(0,f.Size.Y/2,0)) end end
+	for _,p in ipairs(q6parts(m)) do if q6isW(p) then nw+=1 for _,w in ipairs(q6pts(p)) do table.insert(probes,w) end end end
+	local blk={} local nb=0
+	for _,q in ipairs(probes) do local r=q6hit(cam.CFrame.Position,q,ex) if r then nb+=1 blk[r]=true end end
+	local bl={} for k in pairs(blk) do table.insert(bl,k) end
+	return {ok=inside and nb==0,inside=inside,nb=nb,blk=bl,box={math.floor(x0),math.floor(y0),math.floor(x1),math.floor(y1)},vp={vp.X,vp.Y},weaponParts=nw}
+end
+local function q6shoot(m,dirv,elev,dist)
+	local cam=workspace.CurrentCamera cam.CameraType=Enum.CameraType.Scriptable
+	local c=q6box(m) local e=math.rad(elev) local last local lr
+	for _,fov in ipairs({50,60,70,80,90}) do cam.FieldOfView=fov
+		for _,yaw in ipairs({0,15,-15,30,-30,45,-45}) do
+			local d=CFrame.Angles(0,math.rad(yaw),0):VectorToWorldSpace(dirv)
+			local cf=CFrame.lookAt(c+d*(dist*math.cos(e))+Vector3.new(0,dist*math.sin(e),0),c)
+			cam.CFrame=cf
+			local r=q6fit(m,cam) r.fov=fov r.yaw=yaw r.elev=elev
+			if r.ok then hold(cf) return r end
+			last=cf lr=r
+		end
+	end
+	hold(last) return lr
+end
+if not _G.q6rule then _G.q6rule=RunService.RenderStepped:Connect(function() for _,n in ipairs({"TutorialUi","DailyUi"}) do local g=P.PlayerGui:FindFirstChild(n) if g then g.Enabled=false end end end) end
+'''
+RULE = "local t=P.PlayerGui:FindFirstChild(\"TutorialUi\") local d=P.PlayerGui:FindFirstChild(\"DailyUi\") return J({tut=t and t.Enabled,daily=d and d.Enabled,rule=_G.q6rule~=nil})"
+UNDO = "q6thaw() local n=q6undo() freeCam() return J({undone=n})"
+FRONT = "flat(m.HumanoidRootPart.CFrame.LookVector).Unit"
+SIDE = "flat(m.HumanoidRootPart.CFrame.RightVector).Unit"
+SHOT = r'''local i=@I@ local m=garr()[i] q6thaw() q6quiet(m,@EFF@) if @FZ@ then q6freeze(m) end
+local r=q6shoot(m,@DIR@,@ELEV@,8) task.wait(0.35)
+local tg=P.PlayerGui:FindFirstChild("TutorialUi") local dg=P.PlayerGui:FindFirstChild("DailyUi")
+return J({n=m.Name,fit=r,tut=tg and tg.Enabled,daily=dg and dg.Enabled,ev=evidence({m}),st=q6depth(q6stands(),m),near=q6near(m,q6stands())})'''
+SAMPLEB = r'''local i=@I@ local sts=q6stands() local best={body=0,weapon=0} local n=0 local t0=os.clock() local nearMin=1e9
+while os.clock()-t0<3 do local m=garr()[i] if m and m:FindFirstChild("HumanoidRootPart") then n+=1 local d=q6depth(sts,m) if d.body>best.body then best.body=d.body best.bodyWho=d.bodyWho end if d.weapon>best.weapon then best.weapon=d.weapon best.weaponWho=d.weaponWho end nearMin=math.min(nearMin,q6near(m,sts)) end task.wait(0.15) end
+return J({samples=n,maxBody=best.body,maxBodyWho=best.bodyWho,maxWeapon=best.weapon,maxWeaponWho=best.weaponWho,nearMin=nearMin})'''
+DSHOT = r'''local CS=game:GetService("CollectionService") local m for _,g in ipairs(garr()) do if CS:HasTag(g,"GarrisonDown") then m=g break end end
+if not m then return J({err="no down"}) end
+q6thaw() q6quiet(m,false)
+local dz=m.Head:FindFirstChild("StealDizzy") local ns=0 if dz then ns=#dz:GetDescendants() end
+local r=q6shoot(m,flat(m.HumanoidRootPart.CFrame.LookVector).Unit,@ELEV@,8) task.wait(0.35)
+local tg=P.PlayerGui:FindFirstChild("TutorialUi") local dg=P.PlayerGui:FindFirstChild("DailyUi")
+return J({n=m.Name,fit=r,stars=ns,tut=tg and tg.Enabled,daily=dg and dg.Enabled,ev=evidence({m}),st=q6depth(q6stands(),m)})'''
+CLOSE = r'''local m=garr()[1] q6thaw() q6undo() freeCam() ch():PivotTo(front(m,8)+Vector3.new(0,0.5,0)) task.wait(0.8) q6freeze(m) task.wait(0.8)
+local cam=workspace.CurrentCamera local bbs={}
+for _,b in ipairs(m:GetDescendants()) do if b:IsA("BillboardGui") and b.Enabled then
+	local ad=b.Adornee local base=(ad and ad:IsA("BasePart")) and ad.CFrame or m:GetPivot()
+	local sc=cam:WorldToViewportPoint(base:PointToWorldSpace(b.StudsOffset))
+	local x0,y0,x1,y1=1e9,1e9,-1e9,-1e9
+	for _,g in ipairs(b:GetDescendants()) do if g:IsA("GuiObject") and g.Visible then
+		local px,py=g.Position.X.Offset,g.Position.Y.Offset
+		x0=math.min(x0,px) y0=math.min(y0,py) x1=math.max(x1,px+g.Size.X.Offset) y1=math.max(y1,py+g.Size.Y.Offset) end end
+	local w,h=x1-x0,y1-y0
+	table.insert(bbs,{n=b.Name,x=math.floor(sc.X-w/2),y=math.floor(sc.Y-h/2),w=math.floor(w),h=math.floor(h),z=math.floor(sc.Z)})
+end end
+local sg=P.PlayerGui:FindFirstChild("SiegeUi") local pill=sg and sg:FindFirstChild("Siege") local pr=nil
+if pill then pr={x=pill.AbsolutePosition.X,y=pill.AbsolutePosition.Y,w=pill.AbsoluteSize.X,h=pill.AbsoluteSize.Y,vis=pill.Visible} local l=pill:FindFirstChildWhichIsA("TextLabel",true) pr.t=l and l.Text end
+local tg=P.PlayerGui:FindFirstChild("TutorialUi") local dg=P.PlayerGui:FindFirstChild("DailyUi")
+return J({bb=bbs,pill=pr,tut=tg and tg.Enabled,daily=dg and dg.Enabled,ev=evidence({m})})'''
+DOWN = r'''local CS=game:GetService("CollectionService") local atk=remote("Attack") local t0=os.clock() local got
+while os.clock()-t0<40 do
+	for _,g in ipairs(garr()) do if CS:HasTag(g,"GarrisonDown") then got=g.Name break end end
+	if got then break end
+	local r=hrp() local best,bd
+	for _,m in ipairs(CS:GetTagged("FieldEnemy")) do if m.Name:sub(1,9)=="Garrison_" and m:FindFirstChild("HumanoidRootPart") then local d=(m.HumanoidRootPart.Position-r.Position).Magnitude if not bd or d<bd then best,bd=m,d end end end
+	if not best then break end
+	local dir=flat(best.HumanoidRootPart.Position-r.Position).Unit
+	if bd>7 then r.CFrame=CFrame.lookAt(best.HumanoidRootPart.Position-dir*5,best.HumanoidRootPart.Position-dir*5+dir) else r.CFrame=CFrame.lookAt(r.Position,r.Position+dir) end
+	atk:FireServer(dir) task.wait(0.45)
+end
+return J({down=got,t=os.clock()-t0})'''
+def C2(code): return tool("execute_luau", datamodel_type="Client", code=LIB + "\n" + KIT + "\n" + code)
+def J2(text):
+    i, j = text.find("{"), text.rfind("}")
+    return json.loads(text[i:j + 1]) if i >= 0 else {"raw": text[:300]}
+def shoot(tag, tmpl, i, dirv, elev, fz, eff):
+    code0 = tmpl.replace("@I@", str(i)).replace("@DIR@", dirv).replace("@FZ@", "true" if fz else "false").replace("@EFF@", "true" if eff else "false")
+    r = {}
+    for k, e in enumerate((0, 8, -6)):
+        r = J2(C2(code0.replace("@ELEV@", str(elev + e))))
+        fit = r.get("fit", {})
+        ev = json.loads(r["ev"]) if isinstance(r.get("ev"), str) else {}
+        ok = bool(fit.get("ok")) and not ev.get("big") and r.get("tut") in (False, None) and r.get("daily") in (False, None)
+        say(tag, f"try{k} ok={ok} fit={json.dumps(fit, ensure_ascii=False)} big={ev.get('big')} tut={r.get('tut')} daily={r.get('daily')} st={r.get('st')} near={r.get('near')} stars={r.get('stars')}")
+        if ok:
+            break
+    snap(tag)
+    C2(UNDO)
+    return r
+EXTRA = r"""local function q6hideFx(m) local root=m:FindFirstChild("HumanoidRootPart") local c=root and root.Position or m:GetPivot().Position
+for _,d in ipairs(workspace:GetDescendants()) do
+	if d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") or d:IsA("Highlight") or d:IsA("PointLight") or d:IsA("SpotLight") or d:IsA("BillboardGui") or d:IsA("ProximityPrompt") then
+		local p=d.Parent if d:IsA("BillboardGui") and d.Adornee then p=d.Adornee end
+		local pos if p and p:IsA("BasePart") then pos=p.Position elseif p and p:IsA("Attachment") then pos=p.WorldPosition elseif p and p:IsA("Model") then pos=p:GetPivot().Position end
+		if pos and (pos-c).Magnitude<40 and d.Enabled then q6set(d,"Enabled",false) end
+	end
+end end
+"""
+KIT = KIT + EXTRA
+SHOT7 = SHOT.replace("q6quiet(m,@EFF@)", "q6hideFx(m) q6quiet(m,@EFF@)")
+DSHOT7 = DSHOT.replace("q6quiet(m,false)", "q6hideFx(m) q6quiet(m,false)")
+MEAS = r"""local CS=game:GetService("CollectionService")
+local function fl(v) return Vector3.new(v.X,0,v.Z) end
+local function isSw(n) local l=n:lower() return (l:find("swing") or l:find("attack") or l:find("strike") or l:find("slash")) ~= nil end
+local function isRun(n) local l=n:lower() return (l:find("run") or l:find("walk")) ~= nil end
+local function segs(rec,gn,fd,wd)
+	local out={} local cur=nil
+	for _,row in ipairs(rec) do local s=row.g[gn]
+		if s and s[fd]>0.05 then
+			if not cur or cur.who~=s[wd] then if cur then table.insert(out,cur) end cur={who=s[wd],t0=row.t,t1=row.t,max=0,air=false,down=false} end
+			cur.t1=row.t cur.max=math.max(cur.max,s[fd]) if math.abs(s.vy)>1.5 then cur.air=true end if s.d then cur.down=true end
+		elseif cur then table.insert(out,cur) cur=nil end
+	end
+	if cur then table.insert(out,cur) end
+	return out
+end
+local function fmt(c,kind)
+	local tag=c.down and "DOWN" or (c.air and "AIR" or "SETTLE")
+	if kind=="W" and c.t1-c.t0<0.45 then tag="SWEEP" end
+	return string.format("  %s %s %.1f-%.1f max%.2f %s",kind,c.who,c.t0,c.t1,c.max,tag)
+end
+function measureRun(secs,mode)
+	local sts=q6stands() local t0=os.clock() local rec={}
+	local h0=hum() local hp0=h0 and h0.Health or 0 local hpMin=hp0
+	local base=ch():GetPivot() local pA=base*CFrame.new(0,0,-5) local pB=base*CFrame.new(0,0,5)
+	while os.clock()-t0<secs do
+		local t=os.clock()-t0
+		if mode=="walk" then local h=hum() if h then h:MoveTo((math.floor(t/2)%2==0) and pA.Position or pB.Position) end end
+		local h=hum() if h then hpMin=math.min(hpMin,h.Health) end
+		local row={t=t,g={}}
+		for _,m in ipairs(garr()) do
+			local hr=m:FindFirstChild("HumanoidRootPart") local h2=m:FindFirstChildWhichIsA("Humanoid",true)
+			local an=h2 and h2:FindFirstChildOfClass("Animator")
+			local names={} if an then for _,tr in ipairs(an:GetPlayingAnimationTracks()) do table.insert(names,tr.Name) end end
+			local dep=q6depth(sts,m) local v=hr and hr.AssemblyLinearVelocity or Vector3.zero
+			row.g[m.Name]={p=hr and hr.Position or Vector3.zero,vy=v.Y,b=dep.body,bw=dep.bodyWho,w=dep.weapon,ww=dep.weaponWho,d=CS:HasTag(m,"GarrisonDown"),names=names}
+		end
+		table.insert(rec,row) task.wait(0.1)
+	end
+	local lines={string.format("MEAS %s %ds hpDrop=%.0f",mode,secs,hp0-hpMin)}
+	local gns={} local seen={}
+	for _,row in ipairs(rec) do for k in pairs(row.g) do if not seen[k] then seen[k]=true table.insert(gns,k) end end end
+	table.sort(gns)
+	for _,gn in ipairs(gns) do
+		local swings,first,runT,prevS,prevR=0,nil,0,false,false
+		local nm={} local seenN={} local p0=nil local jit=0
+		for _,row in ipairs(rec) do local s=row.g[gn]
+			if s then
+				local sw,rn=false,false
+				for _,n in ipairs(s.names) do if not seenN[n] then seenN[n]=true table.insert(nm,n) end if isSw(n) then sw=true end if isRun(n) then rn=true end end
+				if sw and not prevS then swings+=1 if not first then first=row.t end end
+				if rn~=prevR then runT+=1 end
+				prevS=sw prevR=rn
+				if row.t>=3 and not s.d and math.abs(s.vy)<=1.5 then if not p0 then p0=s.p else jit=math.max(jit,(s.p-p0).Magnitude) end end
+			end
+		end
+		table.insert(lines,string.format("G %s swings=%d first=%s runToggles=%d jit3s=%.2f names=%s",gn,swings,first and string.format("%.1f",first) or "none",runT,jit,table.concat(nm,"/")))
+		for _,c in ipairs(segs(rec,gn,"b","bw")) do table.insert(lines,fmt(c,"B")) end
+		for _,c in ipairs(segs(rec,gn,"w","ww")) do table.insert(lines,fmt(c,"W")) end
+	end
+	return table.concat(lines,"\n")
+end
+"""
+POSN = r"""local s1=plot(10):FindFirstChild("Stand1") local s2=plot(10):FindFirstChild("Stand2") local s3=plot(10):FindFirstChild("Stand3")
+local F=plot(10).Floor local ft=F.Position.Y+F.Size.Y/2+3
+local g1=stands(10)[1] local gd=flat(g1.HumanoidRootPart.Position-s1.Position).Unit
+local hd=math.max(s1.Size.X,s1.Size.Z)/2 local k="@K@" local pos
+if k=="a" then pos=front(g1,6)+Vector3.new(0,0.5,0)
+elseif k=="b" then local mid=(s2.Position+s3.Position)/2 pos=Vector3.new(mid.X,ft,mid.Z)
+elseif k=="c" then local q=s1.Position-gd*(hd+4) pos=Vector3.new(q.X,ft,q.Z)
+elseif k=="cramp" then local q=s1.Position+gd*(hd+1.5) pos=Vector3.new(q.X,ft,q.Z)
+else local bd,best=-1,nil
+	for _,sx in ipairs({-1,1}) do for _,sz in ipairs({-1,1}) do
+		local q=F.Position+Vector3.new(sx*(F.Size.X/2-3),0,sz*(F.Size.Z/2-3)) local dmin=1e9
+		for _,g in ipairs(stands(10)) do dmin=math.min(dmin,(g.HumanoidRootPart.Position-q).Magnitude) end
+		if dmin>bd then bd=dmin best=Vector3.new(q.X,ft,q.Z) end
+	end end
+	pos=best
+end
+ch():PivotTo(CFrame.lookAt(pos,Vector3.new(s1.Position.X,pos.Y,s1.Position.Z)))
+task.wait(0.8) return J({k=k,pos=string.format("%.1f,%.1f,%.1f",pos.X,pos.Y,pos.Z)})
+"""
+DOWN7 = r"""local CS=game:GetService("CollectionService") local atk=remote("Attack") local t0=os.clock() local before=0 local got
+for _,g in ipairs(garr()) do if CS:HasTag(g,"GarrisonDown") then before+=1 end end
+while os.clock()-t0<40 do
+	local n=0 for _,g in ipairs(garr()) do if CS:HasTag(g,"GarrisonDown") then n+=1 end end
+	if n>before then got=true break end
+	local r=hrp() local best,bd
+	for _,m in ipairs(CS:GetTagged("FieldEnemy")) do if m.Name:sub(1,9)=="Garrison_" and m:FindFirstChild("HumanoidRootPart") and not CS:HasTag(m,"GarrisonDown") then local d=(m.HumanoidRootPart.Position-r.Position).Magnitude if not bd or d<bd then best,bd=m,d end end end
+	if not best then break end
+	local dir=flat(best.HumanoidRootPart.Position-r.Position).Unit
+	if bd>7 then r.CFrame=CFrame.lookAt(best.HumanoidRootPart.Position-dir*5,best.HumanoidRootPart.Position-dir*5+dir) else r.CFrame=CFrame.lookAt(r.Position,r.Position+dir) end
+	atk:FireServer(dir) task.wait(0.45)
+end
+return J({down=got,t=os.clock()-t0})"""
+DOWNCHK = r"""local CS=game:GetService("CollectionService") local m for _,g in ipairs(garr()) do if CS:HasTag(g,"GarrisonDown") then m=g break end end
+if not m then return J({err="no down"}) end
+local p=promptOf(m) local F=plot(10).Floor local q=m.HumanoidRootPart.Position
+local inside=math.abs(q.X-F.Position.X)<F.Size.X/2 and math.abs(q.Z-F.Position.Z)<F.Size.Z/2 and q.Y>F.Position.Y
+return J({n=m.Name,prompt=p and p.ActionText or "none",on=p and p.Enabled or false,inside=inside,y=math.floor(q.Y*10)/10,fy=F.Position.Y})"""
+
+try:
+    play()
+    buff()
+    say("rule", C2(RULE))
+    enter(10)
+    E(1100)
+    time.sleep(0.4)
+    C2("freeCam() return 1")
+    say("kind", S('return tostring(P:GetAttribute("SiegeKind"))'))
+    hide()
+    def pos(k): say("pos_" + k, C2(POSN.replace("@K@", k)))
+    def meas(secs, mode): print(C2(MEAS + "\nreturn measureRun(%d,'%s')" % (secs, mode)), flush=True)
+    for k in ("a", "b", "c"):
+        pos(k); print("== still " + k, flush=True); meas(8, "still")
+    pos("a"); print("== walk", flush=True); meas(8, "walk")
+    pos("cramp"); print("== cramp", flush=True); meas(8, "still")
+    pos("corner"); print("== corner", flush=True); meas(8, "still")
+    pos("a")
+    for i in (1, 2):
+        shoot(f"siege7-g{i}-front", SHOT7, i, FRONT, 10, True, True)
+        shoot(f"siege7-g{i}-side", SHOT7, i, SIDE, 10, True, True)
+        shoot(f"siege7-g{i}-stand45", SHOT7, i, FRONT, 45, True, True)
+    C2(UNDO)
+    for k in (1, 2):
+        print("== down " + str(k), flush=True)
+        say("kill", C(DOWN7))
+        print(C2(MEAS + "\nreturn measureRun(3,'still')"), flush=True)
+        say("prompt", C(DOWNCHK))
+        if k == 1:
+            shoot("siege7-down-45deg", DSHOT7, 0, "", 45, False, False)
+finally:
+    C2(UNDO)
+    tool("start_stop_play", is_start=False)
+#== arrow
+KIT = r'''local function q6set(i,k,v) local r=_G.q6 or {} _G.q6=r table.insert(r,{i,k,i[k]}) i[k]=v end
+local function q6undo() local r=_G.q6 or {} for j=#r,1,-1 do local e=r[j] pcall(function() e[1][e[2]]=e[3] end) end _G.q6={} return #r end
+local function q6own() for i=1,12 do local p=workspace.World:FindFirstChild(string.format("Plot%02d",i)) if p and p:GetAttribute("OwnerUserId")==P.UserId then return i end end return nil end
+local function q6target(k) local rad=math.rad((k-1)*30) return Vector3.new(math.cos(rad)*140,0,math.sin(rad)*140) end
+local function q6arrow() local a for _,g in ipairs(P.PlayerGui:GetDescendants()) do if g:IsA("TextLabel") and g.Text=="▲" then a=g end end return a end
+local function q6rd(x) return math.floor(x*10+0.5)/10 end
+local function q6exp(T)
+	local M=60 local cam=workspace.CurrentCamera local sc,on=cam:WorldToViewportPoint(T) local size=cam.ViewportSize
+	if on and sc.Z>0 then return {mode="on",x=sc.X,y=sc.Y-M,rot=180,z=sc.Z} end
+	local cx,cy=size.X/2,size.Y/2 local dx,dy=sc.X-cx,sc.Y-cy
+	if sc.Z<0 then dx,dy=-dx,-dy end
+	local len=math.sqrt(dx*dx+dy*dy)
+	local ux=len>0.001 and dx/len or 0 local uy=len>0.001 and dy/len or -1
+	local big=cx+cy
+	local tx=math.abs(ux)>0.001 and (cx-M)/math.abs(ux) or big
+	local ty=math.abs(uy)>0.001 and (cy-M)/math.abs(uy) or big
+	local t=math.min(tx,ty)
+	return {mode=(sc.Z<0 and "edge-behind" or "edge"),x=cx+ux*t,y=cy+uy*t,rot=math.deg(math.atan2(ux,-uy)),z=sc.Z}
+end
+local function q6bigSg(a) local vp=workspace.CurrentCamera.ViewportSize local out={}
+	for _,sg in ipairs(P.PlayerGui:GetChildren()) do if sg:IsA("ScreenGui") and sg.Enabled and not a:IsDescendantOf(sg) then
+		for _,g in ipairs(sg:GetDescendants()) do if g:IsA("GuiObject") and shows(g) and g.AbsoluteSize.X*g.AbsoluteSize.Y>vp.X*vp.Y*0.2 then table.insert(out,sg) break end end
+	end end return out end
+'''
+RULE = "if not _G.q6rule then _G.q6rule=RunService.RenderStepped:Connect(function() for _,n in ipairs({\"TutorialUi\",\"DailyUi\"}) do local g=P.PlayerGui:FindFirstChild(n) if g then g.Enabled=false end end end) end local t=P.PlayerGui:FindFirstChild(\"TutorialUi\") local d=P.PlayerGui:FindFirstChild(\"DailyUi\") return J({tut=t and t.Enabled,daily=d and d.Enabled})"
+ARROW_SET = r'''local k=q6own() if not k then return J({own=false}) end
+local T=q6target(k) local out=Vector3.new(T.X,0,T.Z).Unit local side=Vector3.new(-out.Z,0,out.X)
+local mode=@MODE@ local cf
+if mode==1 then cf=CFrame.lookAt(T-out*30+Vector3.new(0,10,0),T+Vector3.new(0,3,0))
+elseif mode==2 then local look=out*math.cos(math.rad(60))+side*math.sin(math.rad(60)) local p=T-out*20+Vector3.new(0,8,0) cf=CFrame.lookAt(p,p+look)
+else local p=T+out*6+Vector3.new(0,4,0) cf=CFrame.lookAt(p,p+out) end
+hold(cf) task.wait(0.5)
+return J({own=k,mode=mode})'''
+ARROW_M = r'''local a=q6arrow() if not a then return J({arrow=false}) end
+local k=q6own() if not k then return J({own=false}) end
+local T=q6target(k) local closed={}
+for _,sg in ipairs(q6bigSg(a)) do q6set(sg,"Enabled",false) table.insert(closed,sg.Name) end
+task.wait(0.3)
+local e=q6exp(T) local par=a.Parent local px,py=0,0
+if par:IsA("GuiBase2d") then px=par.AbsolutePosition.X py=par.AbsolutePosition.Y end
+local ax=a.AbsolutePosition.X+a.AbsoluteSize.X*a.AnchorPoint.X local ay=a.AbsolutePosition.Y+a.AbsoluteSize.Y*a.AnchorPoint.Y
+local diff=((a.Rotation-e.rot+540)%360)-180
+local tg=P.PlayerGui:FindFirstChild("TutorialUi") local dg=P.PlayerGui:FindFirstChild("DailyUi")
+return J({own=k,mode=e.mode,vis=a.Visible,gateZ=q6rd(e.z),rot=q6rd(a.Rotation),expRot=q6rd(e.rot),rotDiff=q6rd(diff),expX=q6rd(px+e.x),expY=q6rd(py+e.y),actX=q6rd(ax),actY=q6rd(ay),dx=q6rd(ax-(px+e.x)),dy=q6rd(ay-(py+e.y)),closed=closed,tut=tg and tg.Enabled,daily=dg and dg.Enabled})'''
+ALERT = r'''remote("StealAlert"):FireClient(Players:GetPlayers()[1],"TONE","MSG","TRACK") return 1'''
+def alert(tone, msg, track):
+    return S(ALERT.replace("TONE", tone).replace("MSG", msg).replace("TRACK", track))
+def C2(code): return tool("execute_luau", datamodel_type="Client", code=LIB + "\n" + KIT + "\n" + code)
+ARROW7_SET = r"""local k=q6own() if not k then return J({own=false}) end
+local gate=plot(k).Gate local T=gate:GetPivot().Position local FL=plot(k):FindFirstChild("Floor",true) local F=FL and FL.Position or plot(k):GetPivot().Position
+local out=Vector3.new(T.X-F.X,0,T.Z-F.Z).Unit local side=Vector3.new(-out.Z,0,out.X)
+local mode=@MODE@ local cf
+if mode==1 then local p=T-out*40+Vector3.new(0,12,0) cf=CFrame.lookAt(p,T+Vector3.new(0,3,0))
+elseif mode==2 then local p=T-out*20+Vector3.new(0,8,0) cf=CFrame.lookAt(p,p+side)
+else local p=T-out*20+Vector3.new(0,8,0) cf=CFrame.lookAt(p,p-out) end
+hold(cf) task.wait(0.6)
+local params=RaycastParams.new() params.FilterType=Enum.RaycastFilterType.Exclude params.FilterDescendantsInstances={ch(),gate}
+local h=workspace:Raycast(cf.Position,T-cf.Position,params)
+local sc,on=workspace.CurrentCamera:WorldToViewportPoint(T)
+return J({own=k,mode=mode,gateOn=on,gateZ=math.floor(sc.Z),dist=math.floor((T-cf.Position).Magnitude),hit=h and h.Instance:GetFullName() or "clear",hitDist=h and math.floor((h.Position-cf.Position).Magnitude) or -1})"""
+ARROW7_M = r"""local a=q6arrow() if not a then return J({arrow=false}) end
+local k=q6own() if not k then return J({own=false}) end
+local vp=workspace.CurrentCamera.ViewportSize
+local ax,ay,aw,ah=a.AbsolutePosition.X,a.AbsolutePosition.Y,a.AbsoluteSize.X,a.AbsoluteSize.Y
+local ov={}
+for _,g in ipairs(P.PlayerGui:GetDescendants()) do
+	if g:IsA("GuiObject") and g~=a and g.Visible and shows(g) and not g:IsDescendantOf(a) and g.AbsoluteSize.X>3 and g.AbsoluteSize.Y>3 then
+		local x,y,w,h=g.AbsolutePosition.X,g.AbsolutePosition.Y,g.AbsoluteSize.X,g.AbsoluteSize.Y
+		local anc=0 local q=g.Parent while q and not q:IsA("ScreenGui") do anc+=1 q=q.Parent end
+		if q and anc<=1 and x<ax+aw and ax<x+w and y<ay+ah and ay<y+h then table.insert(ov,g.Name) end
+	end
+end
+local closed={}
+for _,sg in ipairs(q6bigSg(a)) do q6set(sg,"Enabled",false) table.insert(closed,sg.Name) end
+task.wait(0.3)
+local tg=P.PlayerGui:FindFirstChild("TutorialUi") local dg=P.PlayerGui:FindFirstChild("DailyUi")
+return J({own=k,rect={math.floor(ax),math.floor(ay),math.floor(aw),math.floor(ah)},vp={vp.X,vp.Y},inside=ax>=0 and ay>=0 and ax+aw<=vp.X and ay+ah<=vp.Y,overlap=ov,closed=closed,tut=tg and tg.Enabled,daily=dg and dg.Enabled})"""
+try:
+    play()
+    say("rule", C2(RULE))
+    for mode, name in ((1, "gate"), (2, "left"), (3, "back")):
+        say(f"alert{mode}", alert("bad", "測試 攻打你的城！快回去幫守將！", "gate"))
+        time.sleep(0.5)
+        say(f"set{mode}", C2(ARROW7_SET.replace("@MODE@", str(mode))))
+        time.sleep(0.4)
+        print(C2(ARROW7_M), flush=True)
+        snap(f"siege7-arrow-{name}")
+finally:
+    C2("freeCam() q6undo() return 1")
+    tool("start_stop_play", is_start=False)

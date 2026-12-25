@@ -596,7 +596,20 @@ export interface Strain {
 	recoil: number;
 }
 
+/** The path of the blade through one combo cut, known for any moment of it (root space, seconds from the start of the stroke). */
+export interface BladeTrace {
+	/** When the blade starts to cut and when the follow-through ends. */
+	from: number;
+	to: number;
+	/** Grip (from where the shoulder holds it, see `drawn`), direction of the blade (BladeDir) and of its edge (EdgeDir). */
+	line: (time: number) => [grip: Vector3, dir: Vector3, edge: Vector3];
+	/** The moment of this cut that is on screen and what to add to `line`'s grip there; undefined once another stroke took over. */
+	drawn: () => { time: number; shift: Vector3 } | undefined;
+}
+
 interface BladePose extends BladeAttack {
+	/** The path of the stroke that playStroke just started. */
+	trace(): BladeTrace | undefined;
 	/** Asked every time the pose is written; undefined takes the strain off. */
 	setStrain(strain: (() => Strain) | undefined): void;
 	cancel(): void;
@@ -719,6 +732,9 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 	let stepNow = 0;
 	let stepFrom = 0;
 	const saved = new Map<AnimationConstraint, CFrame>();
+	/** Counts the plays, so that a trace knows its own; the moment last written to the joints. */
+	let playNo = 0;
+	let written: { time: number; shift: Vector3 } | undefined;
 
 	// Left elbow hinge axis (in the elbow's parent attachment frame) from the rig's rest pose, oriented so that a positive turn folds the forearm forward.
 	let leftHinge = Vector3.xAxis;
@@ -806,8 +822,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		return f.mul(math.cos(pitch) * math.cos(yaw)).add(r.mul(math.cos(pitch) * math.sin(yaw))).add(u.mul(math.sin(pitch)));
 	};
 	/** The edge leads the sweep: swing tangent = up x blade direction (right -> left is a positive turn about up). A combo cut turns about its own axis. */
-	const edgeOf = (bladeDir: Vector3, r: Vector3, u: Vector3): Vector3 => {
-		const stroke = cfg.stroke;
+	const edgeOf = (bladeDir: Vector3, r: Vector3, u: Vector3, stroke = cfg.stroke): Vector3 => {
 		if (stroke !== undefined) {
 			const cut = stroke.cut.Unit;
 			const side = r.mul(cut.Y).sub(u.mul(cut.X)).Cross(bladeDir);
@@ -1052,6 +1067,8 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 
 	function beginPlay(stroke?: BladeStroke): void {
 		playing = true;
+		playNo++;
+		written = undefined;
 		chestAt = 0;
 		lastTurn = undefined;
 		pinnedFoot = rightLeg?.foot.CFrame;
@@ -1065,6 +1082,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 
 	function finish(): void {
 		playing = false;
+		written = undefined;
 		comboTick = undefined;
 		carry = undefined;
 		carriedArm = undefined;
@@ -1328,6 +1346,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 					roll: aim.solved.roll,
 				};
 			}
+			written = { time: t, shift: rootCF.PointToObjectSpace(aim.grip.Position).sub(rootCF.VectorToObjectSpace(gripVec)) };
 			if (IS_STUDIO) {
 				clampCount = aim.clamp;
 				[clear, clearPart] = clearance(aim.grip, capFrames());
@@ -1465,6 +1484,24 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 			if (destroyed || playing) return;
 			measure(stroke);
 			searchKeys();
+		},
+		trace() {
+			if (!playing || cfg.stroke === undefined || cfg.stroke.barrage !== undefined || armLength <= 0) return undefined;
+			const [c, blades, turned, reach, mine] = [cfg, [...bladeSol], [...rolls], armLength, playNo];
+			const [f, r, u] = [new Vector3(0, 0, -1), Vector3.xAxis, Vector3.yAxis];
+			const grips = [c.gripW, c.gripM, c.gripI, c.gripF, c.gripR].map((g) => toWorldV(g, f, r, u).mul(reach));
+			return {
+				from: c.tW + armDelay(c),
+				to: c.tF,
+				line: (at) => {
+					const p = pathAt(c, at);
+					const dir = slerpVec(bladeAt(blades[p.a], f, r, u), bladeAt(blades[p.b], f, r, u), p.bladeK).Unit;
+					const side = edgeOf(dir, r, u, c.stroke);
+					const edge = CFrame.fromAxisAngle(dir, mix(turned[p.a], turned[p.b], p.bladeK)).VectorToWorldSpace(side.sub(dir.mul(side.Dot(dir))).Unit);
+					return [slerpVec(grips[p.a], grips[p.b], p.k), dir, edge];
+				},
+				drawn: () => (mine === playNo ? written : undefined),
+			};
 		},
 		keySwing() {
 			return lastSwing;

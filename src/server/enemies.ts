@@ -325,7 +325,7 @@ export function blowLord(model: Model, player: Player, hum: Humanoid, target: Ba
 	}
 	const before = hum.Health;
 	applyBlow(model, player, hum, damage, absorbed);
-	npcHit(player, model, hum, before);
+	npcHit(player, model, hum, before, absorbed);
 	if (hum.Health > 0 && hum.Health < before && to.Magnitude > 0.01 && !target.Anchored && target.AssemblyMass < math.huge && !hum.PlatformStand) {
 		target.ApplyImpulse(to.Unit.mul(target.AssemblyMass * 7));
 	}

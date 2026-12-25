@@ -323,9 +323,12 @@ function buildBossCamp(world: Folder, zone: ZoneId): void {
 }
 
 const camps: CampState[] = [];
+/** Bandits due in the same tick appear one after another: building 24 or more at once froze server and clients for 0.15 s. */
+const SPAWN_GAP = 0.1;
 
 function tickCamps(): void {
 	const now = os.clock();
+	let born = 0;
 	for (const state of camps) {
 		for (const g of state.groups) {
 			const living: Model[] = [];
@@ -346,9 +349,10 @@ function tickCamps(): void {
 					continue;
 				}
 				const at = state.center.add(new Vector3(math.cos(math.random() * math.pi * 2) * CAMP_RING_RADIUS, 0, math.sin(math.random() * math.pi * 2) * CAMP_RING_RADIUS));
-				task.spawn(() => {
+				task.delay(born * SPAWN_GAP, () => {
 					g.alive.push(spawnBandit(at, state.center, undefined, g.kind));
 				});
+				born++;
 			}
 			g.respawnAt = waiting;
 		}
