@@ -857,7 +857,7 @@ export function spawnBandit(position: Vector3, home?: Vector3, owner?: number, k
 		model.SetAttribute("EnemyRole", "ranged");
 		attachRangedVisual(model);
 	}
-	return spawnEnemy(model, isRanged ? "黃巾符兵" : "黃巾賊", kind, position, home, owner, BANDIT_ATTACK_ID, undefined, 1, isRanged ? "ranged" : "melee");
+	return spawnEnemy(model, isRanged ? "黃巾弓兵" : "黃巾賊", kind, position, home, owner, BANDIT_ATTACK_ID, undefined, 1, isRanged ? "ranged" : "melee");
 }
 
 /**
