@@ -6,6 +6,7 @@ import { gearWeaponTemplate } from "./gearWear";
 import { dragonSpearMeshes } from "./dragonSpear";
 import { DRAGON_SPEAR_TIP } from "./dragonSpearData";
 import { spearLook } from "./spearLook";
+import { eastWindFan, eastWindOn } from "./eastWind";
 
 const rgb = Color3.fromHex;
 const metal = Enum.Material.Metal;
@@ -112,6 +113,7 @@ export function makeArm(item: Arm, preview = false): Model {
 	let gripY = 0;
 	const mesh = item.kind === "sword" ? gearWeaponTemplate("tortoise_" + t) : undefined;
 	const dragon = item.kind === "spear" && red ? dragonSpearMeshes(spearLook()) : undefined;
+	const eastWind = item.kind === "fan" && !preview && eastWindOn() ? eastWindFan(-0.27) : undefined;
 	if (item.kind === "sword") {
 		main = mesh?.Clone() ?? piece("Blade", V(0.3, 4.5, 0.1), at(0, 0), trim);
 		main.CFrame = at(0, 0);
@@ -187,6 +189,14 @@ export function makeArm(item: Arm, preview = false): Model {
 		}
 		piece("Collar", V(0.28, 0.36, 0.28), at(0, 2.51), trim, metal, true);
 		tips.push(V(0, 2.56 + length, 0));
+	} else if (eastWind !== undefined) {
+		// As above: an invisible root keeps the grip of the normal fan.
+		main = piece("Fan", V(0.155, 1.18, 0.12), at(0, 0), lacquer);
+		main.Transparency = 1;
+		gripY = -0.27;
+		base = V(0, 0.17, 0);
+		for (const part of eastWind.parts) part.Parent = model;
+		tips.push(eastWind.tip);
 	} else {
 		main = piece("Fan", V(0.155, 1.18, 0.12), at(0, 0), lacquer);
 		gripY = -0.27;
@@ -231,6 +241,7 @@ export function makeArm(item: Arm, preview = false): Model {
 		const tint = item.kind === "spear" ? rgb(red && spearLook() === "fire" ? "FF6A14" : "63BCFF") : item.kind === "fan" ? rgb("3EFFCA") : rgb("FF972D");
 		strikeTrail(main, tip.mul(0.72), tip, tint);
 	}
+	eastWind?.spin();
 	if (red && !preview) legendary(main, item, tips, base);
 	return model;
 }

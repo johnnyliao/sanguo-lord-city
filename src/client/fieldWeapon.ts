@@ -49,6 +49,18 @@ game.GetService("Workspace").GetAttributeChangedSignal("SpearLook").Connect(() =
 	}
 });
 
+// Same for the 東風電風扇 skin (eastWind.ts).
+game.GetService("Workspace").GetAttributeChangedSignal("FanLook").Connect(() => {
+	for (const player of game.GetService("Players").GetPlayers()) {
+		const model = player.Character;
+		const id = model?.GetAttribute("FieldWeapon");
+		const held = model?.FindFirstChild("Weapon");
+		if (model === undefined || held === undefined || !typeIs(id, "string") || armById(id)?.kind !== "fan") continue;
+		held.Destroy();
+		equipFieldWeapon(model, "fan", id);
+	}
+});
+
 export interface WeaponSwing {
 	/** Plays cut `n` (1..4) of the combo. `ultimate` (spear): the lance thrust. */
 	play: (n: number, ultimate?: boolean) => void;
