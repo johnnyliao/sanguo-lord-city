@@ -4,7 +4,7 @@ import { getCityRemotes } from "shared/cityNet";
 import type { FieldRemotes } from "shared/fieldNet";
 import { TITLE_ATTRIBUTE } from "shared/starterPack";
 import { commas, GREEN, hudIcon, outlined, OUTLINE, slimBar, toy, YELLOW, type HudIcon } from "./hudArt";
-import { EDGE, isCompact, isPortrait, lordSize, reportBottom, targetPlace, TOP } from "./hudLayout";
+import { EDGE, isCompact, isPortrait, lordSize, reportBottom, targetPlace, TOP, shownGuideCard } from "./hudLayout";
 import { registerName } from "./labelPriority";
 import { frame, text } from "./ui";
 
@@ -134,6 +134,17 @@ function floating(root: Instance, amount: number, position?: Vector3, shield = f
 		}
 		recent.push({ x, y, at: now });
 		pos = UDim2.fromOffset(x, y);
+	}
+	// Touch: a number that would lie under the advisor card goes just above it.
+	const card = game.GetService("UserInputService").TouchEnabled ? shownGuideCard(me.FindFirstChild("PlayerGui")) : undefined;
+	if (card && root.IsA("GuiObject")) {
+		const at = card.AbsolutePosition.sub(root.AbsolutePosition);
+		const x = pos.X.Scale * root.AbsoluteSize.X + pos.X.Offset;
+		const y = pos.Y.Scale * root.AbsoluteSize.Y + pos.Y.Offset;
+		const half = shield ? 62 : 47;
+		if (x + half > at.X && x - half < at.X + card.AbsoluteSize.X && y + 15 > at.Y && y - 15 < at.Y + card.AbsoluteSize.Y) {
+			pos = UDim2.fromOffset(x, at.Y - 17);
+		}
 	}
 	const label = outlined(root, shield ? `護盾 -${math.ceil(amount)}` : `−${math.ceil(amount)}`, shield ? 21 : 24,
 		UDim2.fromOffset(shield ? 124 : 94, 30), pos, shield ? Color3.fromRGB(184, 228, 255) : position ? YELLOW : red);

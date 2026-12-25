@@ -3,7 +3,8 @@ import { getCityRemotes } from "shared/cityNet";
 import type { CaptureOffer } from "shared/captureRules";
 import { createGuideMarker, enemyPlates, type MarkerArea, type MarkerRect } from "./guideMarker";
 import { BANDIT_GOLD, ELITE_GOLD } from "shared/city";
-import { GUIDE_HEIGHT, placeGuideCard } from "./hudLayout";
+import { GUIDE_HEIGHT, NARROW_CARD, narrowWords, placeGuideCard } from "./hudLayout";
+import { promptBoxes } from "./promptBoxes";
 import { styleMenu } from "./battleHud";
 import { noticeNeedsRoom } from "./notice";
 import { bossCampPosition, campPositions, marketPadPosition, fieldPadPosition, plotGatePosition, plotCFrame, WILD_ZONES, zoneFirstCampIndex } from "shared/mapLayout";
@@ -32,9 +33,8 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 	gui.Enabled = false;
 	gui.Parent = parent.Parent;
 	const card = frame(gui, UDim2.fromOffset(480, GUIDE_HEIGHT), UDim2.fromScale(0, 1), Color3.fromRGB(19, 28, 43), 0.04);
-	const fitCard = () => placeGuideCard(card, gui.AbsoluteSize, touch, GUIDE_HEIGHT);
-	gui.GetPropertyChangedSignal("AbsoluteSize").Connect(fitCard);
-	fitCard();
+	// Placed before the marker is made; fitCard below also lays out the inside.
+	placeGuideCard(card, gui.AbsoluteSize, touch, GUIDE_HEIGHT);
 	new Instance("UICorner", card);
 	const edge = new Instance("UIStroke", card);
 	edge.Color = GOLD;
@@ -56,10 +56,23 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 		add(hud?.FindFirstChild("AttackButton"));
 		add(hud?.FindFirstChild("UltimateButton"));
 		add(screens?.FindFirstChild("TouchGui")?.FindFirstChild("JumpButton", true));
+		if (touch) {
+			add(hud?.FindFirstChild("DodgeButton"));
+			add(hud?.FindFirstChild("LockButton"));
+			const radar = screens?.FindFirstChild("RadarMinimap");
+			if (radar?.IsA("ScreenGui") && radar.Enabled) {
+				add(radar.FindFirstChild("Radar"));
+				add(radar.FindFirstChild("RadarPill"));
+			}
+		}
 		add(screens?.FindFirstChild("InventoryGui")?.FindFirstChild("QuickSlots"));
 		add(screens?.FindFirstChild("WorldEvents")?.FindFirstChild("Pill"));
 		add(screens?.FindFirstChild("NoticeUi")?.FindFirstChild("Notice"));
-		if (touch) blocked.push({ x0: 0, y0: size.Y - 170, x1: 170, y1: size.Y });
+		if (touch) {
+			blocked.push({ x0: 0, y0: size.Y - 170, x1: 170, y1: size.Y });
+			// The arrow gives way to the prompts, never the other way round.
+			for (const [, box] of promptBoxes) blocked.push({ x0: box.x - box.w - 4, y0: box.y - box.h - 4, x1: box.x + box.w + 4, y1: box.y + box.h + 4 });
+		}
 		const head = player.Character?.FindFirstChild("Head");
 		const root = player.Character?.FindFirstChild("HumanoidRootPart");
 		return {
@@ -79,6 +92,44 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 	const chat = button(card, "聊聊", UDim2.fromOffset(60, 48), UDim2.fromOffset(74, 60), Color3.fromRGB(57, 75, 98));
 	const reply = button(card, "", new UDim2(1, -148, 0, 48), UDim2.fromOffset(140, 60), Color3.fromRGB(32, 111, 100));
 	for (const b of [skip, reply, chat]) styleMenu(b);
+	/** Narrow phone cards: smaller padding and buttons, wrapped words, and as tall as they need. */
+	function fitCard() {
+		const size = gui.AbsoluteSize;
+		placeGuideCard(card, size, touch, GUIDE_HEIGHT);
+		const width = card.Size.X.Offset;
+		const narrow = touch && size.X > 0 && width < NARROW_CARD;
+		const pad = narrow ? 8 : 13;
+		title.TextScaled = line.TextScaled = !narrow;
+		title.TextWrapped = true;
+		let titleHeight = 18;
+		let lineHeight = 34;
+		let row = 60;
+		if (narrow) {
+			const words = narrowWords(size, title.Text, line.Text, width - pad * 2, width - pad * 2, 58, GUIDE_HEIGHT);
+			placeGuideCard(card, size, touch, words.height);
+			title.TextSize = 13;
+			line.TextSize = words.textSize;
+			titleHeight = words.titleHeight;
+			lineHeight = words.height - titleHeight - 58;
+			row = words.height - 48;
+		}
+		title.Size = new UDim2(1, -pad * 2, 0, titleHeight);
+		title.Position = UDim2.fromOffset(pad, 4);
+		line.Size = new UDim2(1, -pad * 2, 0, lineHeight);
+		line.Position = UDim2.fromOffset(pad, titleHeight + (narrow ? 6 : 5));
+		const side = narrow ? 46 : 60;
+		const tall = narrow ? 44 : 48;
+		const left = narrow ? 6 : 8;
+		skip.Size = chat.Size = UDim2.fromOffset(side, tall);
+		skip.Position = UDim2.fromOffset(left, row);
+		chat.Position = UDim2.fromOffset(left + side + (narrow ? 4 : 6), row);
+		const replyAt = narrow ? 106 : 140;
+		reply.Size = new UDim2(1, -replyAt - left, 0, tall);
+		reply.Position = UDim2.fromOffset(replyAt, row);
+	}
+	gui.GetPropertyChangedSignal("AbsoluteSize").Connect(fitCard);
+	for (const words of [title, line]) words.GetPropertyChangedSignal("Text").Connect(fitCard);
+	fitCard();
 
 	let country: Country = "shu";
 	let plot: number | undefined;

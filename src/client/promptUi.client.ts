@@ -2,11 +2,13 @@
 // placed beside its target at chest height. Prompts already Custom (captureShow) keep their own UI and are not touched.
 // The box of the pill is listed in promptBoxes.ts so labelPriority keeps names clear of it.
 import { OUTLINE, WHITE, YELLOW } from "./hudArt";
+import { shownGuideCard } from "./hudLayout";
 import { promptBoxes } from "./promptBoxes";
 import { STEAL_PROMPT } from "shared/stealRules";
 
 const Players = game.GetService("Players");
 const ProximityPromptService = game.GetService("ProximityPromptService");
+const GuiService = game.GetService("GuiService");
 const RunService = game.GetService("RunService");
 const UserInputService = game.GetService("UserInputService");
 const Workspace = game.GetService("Workspace");
@@ -39,6 +41,8 @@ const NAME_EVERY = 0.2;
 const SLIDE_SLACK = 40;
 /** Touch: room kept between a pill and the fight and jump buttons. */
 const BUTTON_GAP = 6;
+/** Touch: side of the bottom left corner kept for the walking stick. */
+const STICK_AREA = 170;
 
 interface Pill {
 	/** Side of the target it was last placed on; kept while that side is free, so it does not flicker. */
@@ -348,9 +352,12 @@ function hide(prompt: ProximityPrompt): void {
 }
 
 function take(prompt: ProximityPrompt): void {
-	if (owned.has(prompt) || prompt.Style !== Enum.ProximityPromptStyle.Default) return;
-	owned.add(prompt);
+	if (prompt.Style !== Enum.ProximityPromptStyle.Default) return;
 	prompt.Style = Enum.ProximityPromptStyle.Custom;
+	// Streaming can bring the same prompt back with the server's default style: the Roblox look would show beside the pill.
+	if (owned.has(prompt)) return;
+	owned.add(prompt);
+	prompt.GetPropertyChangedSignal("Style").Connect(() => take(prompt));
 	prompt.Destroying.Connect(() => {
 		hide(prompt);
 		owned.delete(prompt);
@@ -398,9 +405,9 @@ interface Box {
 	y1: number;
 }
 
-/** Touch: the attack, ultimate and jump buttons on screen now, in this layer's pixels. Refilled every frame. */
+/** Touch: the fight buttons, jump, the advisor card, the radar, the quick slots, the event line and the stick, in this layer's pixels. Refilled every frame. */
 const controls: Box[] = [];
-const boxes: Box[] = [{ x0: 0, x1: 0, y0: 0, y1: 0 }, { x0: 0, x1: 0, y0: 0, y1: 0 }, { x0: 0, x1: 0, y0: 0, y1: 0 }];
+const boxes: Box[] = [];
 
 function onScreen(item: GuiObject): boolean {
 	let at: Instance | undefined = item;
@@ -419,6 +426,7 @@ function collectControls(): void {
 	const hud = screens?.FindFirstChild("FieldCombatHud");
 	const add = (item: Instance | undefined) => {
 		if (item === undefined || !item.IsA("GuiObject") || !onScreen(item)) return;
+		if (boxes.size() === controls.size()) boxes.push({ x0: 0, x1: 0, y0: 0, y1: 0 });
 		const box = boxes[controls.size()];
 		const at = item.AbsolutePosition.sub(layer.AbsolutePosition);
 		box.x0 = at.X;
@@ -427,9 +435,38 @@ function collectControls(): void {
 		box.y1 = at.Y + item.AbsoluteSize.Y;
 		controls.push(box);
 	};
+	const status = hud?.FindFirstChild("Status");
+	add(status?.FindFirstChild("Lord"));
+	add(status?.FindFirstChild("Gold"));
+	for (const item of screens?.FindFirstChild("CityMenu")?.GetChildren() ?? []) if (item.IsA("GuiButton")) add(item);
 	add(hud?.FindFirstChild("AttackButton"));
 	add(hud?.FindFirstChild("UltimateButton"));
+	add(hud?.FindFirstChild("DodgeButton"));
+	add(hud?.FindFirstChild("LockButton"));
 	add(screens?.FindFirstChild("TouchGui")?.FindFirstChild("JumpButton", true));
+	add(shownGuideCard(screens));
+	const radar = screens?.FindFirstChild("RadarMinimap");
+	add(radar?.FindFirstChild("Radar"));
+	add(radar?.FindFirstChild("RadarPill"));
+	add(screens?.FindFirstChild("InventoryGui")?.FindFirstChild("QuickSlots"));
+	add(screens?.FindFirstChild("WorldEvents")?.FindFirstChild("Pill"));
+	// The walking stick, the same corner the guide arrow keeps clear (worldGuide.ts).
+	if (boxes.size() === controls.size()) boxes.push({ x0: 0, x1: 0, y0: 0, y1: 0 });
+	const stick = boxes[controls.size()];
+	stick.x0 = 0;
+	stick.y0 = layer.AbsoluteSize.Y - STICK_AREA;
+	stick.x1 = STICK_AREA;
+	stick.y1 = layer.AbsoluteSize.Y;
+	controls.push(stick);
+	// Roblox's own buttons at the left of the top bar take the taps there.
+	if (boxes.size() === controls.size()) boxes.push({ x0: 0, x1: 0, y0: 0, y1: 0 });
+	const bar = boxes[controls.size()];
+	const [inset] = GuiService.GetGuiInset();
+	bar.x0 = 0;
+	bar.y0 = 0;
+	bar.x1 = GuiService.TopbarInset.Min.X;
+	bar.y1 = inset.Y;
+	controls.push(bar);
 }
 
 /** The pill and its tap area around this centre, with the gap, touches the box. */
@@ -439,7 +476,21 @@ function meets(box: Box, x: number, y: number, width: number): boolean {
 	return x + w > box.x0 && x - w < box.x1 && y + h > box.y0 && y - h < box.y1;
 }
 
-/** The nearest centre clear of the buttons, going up before going left. Unchanged when the pill already is. */
+/** Area the pill and its tap area, with the gap, take from the boxes at this centre. */
+function overlap(list: Box[], x: number, y: number, width: number): number {
+	const w = math.max(TAP_WIDTH, width) / 2 + BUTTON_GAP;
+	const h = TAP_HEIGHT / 2 + BUTTON_GAP;
+	let total = 0;
+	for (const box of list) {
+		total += math.max(0, math.min(x + w, box.x1) - math.max(x - w, box.x0)) * math.max(0, math.min(y + h, box.y1) - math.max(y - h, box.y0));
+	}
+	return total < 1 ? 0 : total;
+}
+
+/**
+ * The nearest centre clear of the buttons, going up before going left. Unchanged when the pill already is.
+ * With no free place, the one that lies over them least: the pill is never hidden.
+ */
 function clearOfControls(x: number, y: number, width: number, view: Vector2, own: Box | undefined): [number, number] {
 	if (!controls.some((box) => meets(box, x, y, width))) return [x, y];
 	const all = [...controls];
@@ -447,22 +498,28 @@ function clearOfControls(x: number, y: number, width: number, view: Vector2, own
 	if (own !== undefined && !meets(own, x, y, width)) all.push(own);
 	const w = math.max(TAP_WIDTH, width) / 2 + BUTTON_GAP;
 	const h = TAP_HEIGHT / 2 + BUTTON_GAP;
-	const xs = [x];
-	const ys = [y];
+	const low = new Vector2(EDGE + width / 2, EDGE + TAP_HEIGHT / 2);
+	const high = view.sub(low);
+	const xs = [x, low.X, high.X];
+	const ys = [y, low.Y, high.Y];
 	for (const box of all) {
-		if (box.x0 - w < x) xs.push(box.x0 - w);
-		if (box.y0 - h < y) ys.push(box.y0 - h);
+		xs.push(box.x0 - w, box.x1 + w);
+		ys.push(box.y0 - h, box.y1 + h);
 	}
 	let bestX = x;
 	let bestY = y;
 	let best = math.huge;
+	let least = math.huge;
 	for (const px of xs) {
-		if (px - width / 2 < EDGE || px + width / 2 > view.X - EDGE) continue;
+		if (px < low.X - 0.01 || px > high.X + 0.01) continue;
 		for (const py of ys) {
-			if (py - TAP_HEIGHT / 2 < EDGE || py + TAP_HEIGHT / 2 > view.Y - EDGE) continue;
-			// Going left costs a little more than going up.
-			const cost = (x - px) * 1.2 + (y - py);
-			if (cost >= best || all.some((box) => meets(box, px, py, width))) continue;
+			if (py < low.Y - 0.01 || py > high.Y + 0.01) continue;
+			// Going left costs a little more than going up; right and down cost more still.
+			const cost = (px < x ? (x - px) * 1.2 : (px - x) * 2) + (py < y ? y - py : (py - y) * 2);
+			if (least === 0 && cost >= best) continue;
+			const over = overlap(all, px, py, width);
+			if (over > least || (over === least && cost >= best)) continue;
+			least = over;
 			best = cost;
 			bestX = px;
 			bestY = py;
@@ -529,6 +586,7 @@ Workspace.DescendantRemoving.Connect((d) => {
 });
 
 ProximityPromptService.PromptShown.Connect((prompt) => {
+	take(prompt);
 	if (owned.has(prompt)) show(prompt);
 });
 ProximityPromptService.PromptHidden.Connect((prompt) => hide(prompt));

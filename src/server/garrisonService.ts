@@ -462,6 +462,9 @@ export function garrisonDuels(attacker: Player): Duel[] {
 	return list;
 }
 
+/** A little more than the farthest a blow pushes the lord (3.4 studs measured). */
+const BLOW_ROOM = 4;
+
 /** The blade lands: only if the invader is still in reach and in front of the swing. */
 function strike(b: Battle, g: Guard): void {
 	if (g.down || battles.get(b.ownerId) !== b || b.state.kind !== "fight") return;
@@ -471,7 +474,9 @@ function strike(b: Battle, g: Guard): void {
 	const to = flat(foe.Position.sub(g.root.Position));
 	if (to.Magnitude > GARRISON.hitReach || math.abs(foe.Position.Y - g.root.Position.Y) > MELEE_HEIGHT) return;
 	if (to.Magnitude > 0.1 && flat(g.root.CFrame.LookVector).Unit.Dot(to.Unit) < 0.3) return;
-	blowLord(g.model, b.invader, hum, foe, GARRISON.damage, to);
+	// No push over the edge of the city: the siege is lost after a few seconds outside.
+	const push = to.Magnitude > 0.1 && insidePlot(b.plot, foe.Position.add(to.Unit.mul(BLOW_ROOM))) ? to : Vector3.zero;
+	blowLord(g.model, b.invader, hum, foe, GARRISON.damage, push);
 }
 
 /** Keeps a goal inside the city. */

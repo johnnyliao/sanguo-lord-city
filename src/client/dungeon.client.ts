@@ -265,9 +265,11 @@ resultStats.TextXAlignment = Enum.TextXAlignment.Left;
 const resultReward = outlined(banner, "", 20, UDim2.fromOffset(320, 32), UDim2.fromOffset(20, 160), YELLOW);
 
 function layout(): void {
+	// 入口面板在自己的畫面裡，用那個畫面的大小；沒開啟的畫面大小可能是舊的。
+	const own = menu.AbsoluteSize;
+	if (own.X >= 1) scale.Scale = math.min(1.15, (own.X - 20) / WIDTH, (own.Y - 16) / (HEIGHT + EXTRA_ROW));
 	const size = hud.AbsoluteSize;
 	if (size.X < 1) return;
-	scale.Scale = math.min(1.15, (size.X - 20) / WIDTH, (size.Y - 16) / (HEIGHT + EXTRA_ROW));
 	dialogScale.Scale = math.min(1, (size.X - 20) / 380, (size.Y - 16) / 200);
 	bannerScale.Scale = math.min(1.1, (size.X - 20) / banner.Size.X.Offset, (size.Y - 16) / banner.Size.Y.Offset);
 }
@@ -417,6 +419,7 @@ hud.GetPropertyChangedSignal("AbsoluteSize").Connect(() => {
 topbar.GetPropertyChangedSignal("AbsoluteSize").Connect(layoutTopbar);
 topbar.GetPropertyChangedSignal("Enabled").Connect(layoutTopbar);
 for (const name of MENUS) player.GetAttributeChangedSignal(name).Connect(syncHud);
+for (const key of ["AbsoluteSize", "Enabled"] as const) menu.GetPropertyChangedSignal(key).Connect(layout);
 layout();
 layoutTopbar();
 

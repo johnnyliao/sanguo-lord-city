@@ -126,17 +126,67 @@ export function noticePlace(size: Vector2, touch: boolean, menuOpen: boolean): N
 	return { x, y: middleBottom() + 8, w: width, h: 40, low: true };
 }
 
+/** Very narrow phones: the card may start this far left (still clear of the entries and the daily gift), to reach this width. */
+const CARD_MIN_LEFT = 132;
+const CARD_MIN_WIDTH = 230;
+/** Phones: a card narrower than this gets the compact inner layout. */
+export const NARROW_CARD = 300;
+
+/** The advisor card on screen now, if any. */
+export function shownGuideCard(screens: Instance | undefined): Frame | undefined {
+	for (const name of ["WorldGuide", "GuideTips"]) {
+		const guide = screens?.FindFirstChild(name);
+		if (!guide?.IsA("ScreenGui") || !guide.Enabled) continue;
+		const card = guide.FindFirstChildOfClass("Frame");
+		if (card?.Visible) return card;
+	}
+	return undefined;
+}
+
+/**
+ * Words of a narrow card: the title at 13, the body at the largest size from 14 to 12 that keeps the card under the
+ * collapsed radar. `chrome` is everything but the two texts; the card is never lower than `base`.
+ */
+export function narrowWords(
+	size: Vector2,
+	title: string,
+	body: string,
+	titleWidth: number,
+	bodyWidth: number,
+	chrome: number,
+	base: number,
+): { textSize: number; titleHeight: number; height: number } {
+	const service = game.GetService("TextService");
+	const tall = (words: string, textSize: number, width: number) =>
+		service.GetTextSize(words, textSize, Enum.Font.GothamBold, new Vector2(width, 1000)).Y + 2;
+	const titleHeight = tall(title, 13, titleWidth);
+	// Card bottom (76 up) to the radar pill (under the lord, 44 high).
+	const room = size.Y - 76 - (TOP + lordSize(size).face + 10 + 44 + 4);
+	let textSize = 14;
+	while (textSize > 12 && chrome + titleHeight + tall(body, textSize, bodyWidth) > room) textSize--;
+	return { textSize, titleHeight, height: math.max(base, chrome + titleHeight + tall(body, textSize, bodyWidth)) };
+}
+
 /** Bottom card for the advisor: between the entries and the jump button on phones. */
 export function placeGuideCard(card: Frame, size: Vector2, touch: boolean, height: number): void {
 	card.AnchorPoint = new Vector2(0, 1);
 	if (touch && size.X >= PORTRAIT) {
-		const right = math.min(size.X - controlSizes(size).width - 8, size.X < NARROW ? size.X - EDGE - GUIDE_CLEAR - 4 : math.huge);
-		card.Position = new UDim2(0, LEFT_COLUMN, 1, -76);
-		card.Size = UDim2.fromOffset(math.min(480, right - LEFT_COLUMN), height);
+		const arc = controlSizes(size);
+		const lockLeft = size.X - arc.lockAt.X - arc.lock / 2;
+		const right = math.min(size.X - arc.width - 8, lockLeft - 8, size.X < NARROW ? size.X - EDGE - GUIDE_CLEAR - 4 : math.huge);
+		const left = math.min(LEFT_COLUMN, math.max(CARD_MIN_LEFT, right - CARD_MIN_WIDTH));
+		card.Position = new UDim2(0, left, 1, -76);
+		card.Size = UDim2.fromOffset(math.min(480, right - left), height);
 		return;
 	}
 	const width = math.min(540, size.X - EDGE * 2);
-	const lift = touch ? controlSizes(size).width + 78 : 78;
+	let lift = 78;
+	if (touch) {
+		const arc = controlSizes(size);
+		lift = arc.width + 78;
+		// Upright: also above the lock button, where the card reaches across it.
+		if (size.X / 2 + width / 2 > size.X - arc.lockAt.X - arc.lock / 2) lift = math.max(lift, arc.lockAt.Y + arc.lock / 2 + 8);
+	}
 	card.Position = new UDim2(0.5, -width / 2, 1, -lift);
 	card.Size = UDim2.fromOffset(width, height);
 }
@@ -200,4 +250,23 @@ export function controlSizes(size: Vector2): ControlArc {
 		lock,
 		lockAt: new Vector2(cx + radius + side / 2 + gap + lock / 2, QUICK_TOP + gap + lock / 2),
 	};
+}
+
+/** Size of the ultimate's cancel zone while the finger is on it. */
+const CANCEL_W = 144;
+const CANCEL_H = 52;
+/**
+ * Centre of the ultimate's cancel zone on phones held sideways, from the right and bottom edges: under the event line,
+ * left of every button it would meet. Other screens return undefined and keep their own place.
+ */
+export function cancelPlace(size: Vector2): { x: number; y: number } | undefined {
+	if (!isCompact(size) || isPortrait(size)) return undefined;
+	const arc = controlSizes(size);
+	const top = eventsTop(size) + EVENT_HEIGHT + 4;
+	const low = size.Y - top - CANCEL_H;
+	// The ultimate is straight above the attack button: always stay left of it.
+	let right = arc.ultAt.X + arc.side / 2 + 8;
+	const buttons: [Vector2, number][] = [[arc.dodgeAt, arc.side], [arc.lockAt, arc.lock], [arc.jumpAt, arc.side]];
+	for (const [at, side] of buttons) if (at.Y + side / 2 + 4 > low) right = math.max(right, at.X + side / 2 + 8);
+	return { x: right + CANCEL_W / 2, y: size.Y - top - CANCEL_H / 2 };
 }

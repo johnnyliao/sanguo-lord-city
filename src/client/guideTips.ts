@@ -4,7 +4,7 @@ import { getCityRemotes } from "shared/cityNet";
 import { GUIDE_TIPS, getProfileRemotes, type GuideTip, type Profile } from "shared/profileTypes";
 import { ADVISORS } from "shared/tutorialNet";
 import { voices } from "./guideDialogue";
-import { placeGuideCard } from "./hudLayout";
+import { NARROW_CARD, narrowWords, placeGuideCard } from "./hudLayout";
 import { styleMenu } from "./battleHud";
 import { noticeNeedsRoom } from "./notice";
 import { button, frame, GOLD, text } from "./ui";
@@ -74,9 +74,6 @@ export function createGuideTips(parent: Instance) {
 	gui.Enabled = false;
 	gui.Parent = parent;
 	const card = frame(gui, UDim2.fromOffset(480, 84), UDim2.fromScale(0, 1), Color3.fromRGB(19, 28, 43), 0.04);
-	const fitCard = () => placeGuideCard(card, gui.AbsoluteSize, touch, 84);
-	gui.GetPropertyChangedSignal("AbsoluteSize").Connect(fitCard);
-	fitCard();
 	new Instance("UICorner", card);
 	new Instance("UIStroke", card).Color = GOLD;
 	const title = text(card, "", new UDim2(1, -104, 0, 21), UDim2.fromOffset(12, 7));
@@ -86,6 +83,39 @@ export function createGuideTips(parent: Instance) {
 	new Instance("UITextSizeConstraint", line).MaxTextSize = 17;
 	const dismiss = button(card, "知道了", UDim2.fromOffset(76, 52), new UDim2(1, -84, 0, 16), Color3.fromRGB(57, 75, 98));
 	styleMenu(dismiss);
+	/** Narrow phone cards: a smaller button at the bottom corner, wrapped words, and as tall as they need. */
+	function fitCard() {
+		const size = gui.AbsoluteSize;
+		placeGuideCard(card, size, touch, 84);
+		const width = card.Size.X.Offset;
+		const narrow = touch && size.X > 0 && width < NARROW_CARD;
+		title.TextScaled = line.TextScaled = !narrow;
+		title.TextWrapped = narrow ? true : title.TextScaled;
+		if (narrow) {
+			// The button (52 wide) stands beside the body only, so the title gets the whole width.
+			const words = narrowWords(size, title.Text, line.Text, width - 16, width - 72, 18, 84);
+			const height = math.max(words.height, words.titleHeight + 60);
+			placeGuideCard(card, size, touch, height);
+			title.TextSize = 13;
+			line.TextSize = words.textSize;
+			title.Size = new UDim2(1, -16, 0, words.titleHeight);
+			title.Position = UDim2.fromOffset(8, 6);
+			line.Size = new UDim2(1, -72, 0, height - words.titleHeight - 18);
+			line.Position = UDim2.fromOffset(8, words.titleHeight + 10);
+			dismiss.Size = UDim2.fromOffset(52, 44);
+			dismiss.Position = new UDim2(1, -58, 1, -50);
+			return;
+		}
+		title.Size = new UDim2(1, -104, 0, 21);
+		title.Position = UDim2.fromOffset(12, 7);
+		line.Size = new UDim2(1, -104, 0, 46);
+		line.Position = UDim2.fromOffset(12, 33);
+		dismiss.Size = UDim2.fromOffset(76, 52);
+		dismiss.Position = new UDim2(1, -84, 0, 16);
+	}
+	gui.GetPropertyChangedSignal("AbsoluteSize").Connect(fitCard);
+	for (const words of [title, line]) words.GetPropertyChangedSignal("Text").Connect(fitCard);
+	fitCard();
 	const ack = getProfileRemotes().TipSeen;
 	let current: GuideTip | undefined;
 	let elapsed = 0;

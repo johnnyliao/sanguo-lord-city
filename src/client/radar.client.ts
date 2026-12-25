@@ -6,11 +6,12 @@
 import { ENTRANCE } from "shared/dungeonConfig";
 import { IN_DUNGEON } from "shared/dungeonNet";
 import { marketPadPosition, SPAWN_POSITION } from "shared/mapLayout";
-import { EDGE, entryRect, giftRect, isCompact, isPortrait, lordSize, TOP } from "./hudLayout";
+import { EDGE, entryRect, giftRect, isCompact, isPortrait, lordSize, shownGuideCard, TOP } from "./hudLayout";
 
 const Players = game.GetService("Players");
 const RunService = game.GetService("RunService");
 const Workspace = game.GetService("Workspace");
+const UserInputService = game.GetService("UserInputService");
 const CollectionService = game.GetService("CollectionService");
 
 const player = Players.LocalPlayer;
@@ -190,15 +191,33 @@ pill.Visible = false;
 pill.Parent = gui;
 
 let collapsed = false;
+// 手機小螢幕：軍師說明卡出現時先收成膠囊，卡片消失後回到玩家自己的選擇。卡片開著時點開只維持到卡片消失。
+let cardUp = false;
+let peeked = false;
+function folded(): boolean {
+	return cardUp ? !peeked : collapsed;
+}
+/** 很矮的手機：說明卡長到膠囊的位置時，膠囊先讓開。 */
+function pillBlocked(): boolean {
+	const card = cardUp ? shownGuideCard(gui.Parent) : undefined;
+	if (card === undefined) return false;
+	const at = card.AbsolutePosition;
+	const mine = pill.AbsolutePosition;
+	return mine.X < at.X + card.AbsoluteSize.X && mine.X + PILL_WIDTH > at.X && mine.Y < at.Y + card.AbsoluteSize.Y && mine.Y + PILL_HEIGHT > at.Y;
+}
+function syncShape(): void {
+	disc.Visible = !folded();
+	pill.Visible = folded() && !pillBlocked();
+}
 disc.Activated.Connect(() => {
-	collapsed = true;
-	disc.Visible = false;
-	pill.Visible = gui.Enabled;
+	if (cardUp) peeked = false;
+	else collapsed = true;
+	syncShape();
 });
 pill.Activated.Connect(() => {
-	collapsed = false;
-	pill.Visible = false;
-	disc.Visible = gui.Enabled;
+	if (cardUp) peeked = true;
+	else collapsed = false;
+	syncShape();
 });
 
 // ---------- 位置：主公頭像下方那排的右邊 ----------
@@ -393,8 +412,7 @@ function covered(): boolean {
 }
 function syncVisible(): void {
 	gui.Enabled = !covered();
-	disc.Visible = !collapsed;
-	pill.Visible = collapsed;
+	syncShape();
 	if (gui.Enabled) place();
 }
 for (const name of MENUS) player.GetAttributeChangedSignal(name).Connect(syncVisible);
@@ -406,6 +424,14 @@ RunService.Heartbeat.Connect((dt) => {
 	acc += dt;
 	if (acc < UPDATE_STEP) return;
 	acc = 0;
-	if (!gui.Enabled || collapsed) return;
+	const up = UserInputService.TouchEnabled && isCompact(gui.AbsoluteSize) && shownGuideCard(gui.Parent) !== undefined;
+	if (up !== cardUp) {
+		cardUp = up;
+		peeked = false;
+		syncShape();
+		place();
+	}
+	if (cardUp || pill.Visible !== folded()) syncShape();
+	if (!gui.Enabled || folded()) return;
 	update();
 });

@@ -9,7 +9,7 @@ import { BEAM_LOCK } from "shared/chargedBeam";
 import { IN_DUNGEON } from "shared/dungeonNet";
 import type { LordWeapon } from "shared/net";
 import { aimSteers, hardLockDirection } from "./fieldAim";
-import { controlSizes } from "./hudLayout";
+import { cancelPlace, controlSizes } from "./hudLayout";
 import { TOY } from "./hudArt";
 
 const player = game.GetService("Players").LocalPlayer;
@@ -357,7 +357,9 @@ export function mountUltimateAim(opts: UltimateAimOptions): void {
 		// 必殺鈕在弧線 12 點鐘方向；取消區放在它的左上方，離整個右下控制區一段距離。
 		const x = arc.ultAt.X + arc.side * 1.15;
 		const y = arc.ultAt.Y + arc.side / 2 + 16 + 23;
-		cancelZone.Position = new UDim2(1, -x, 1, -y);
+		// 手機橫向：上面那個位置會壓到活動圖示，改用 hudLayout 算好的位置。
+		const phone = cancelPlace(size);
+		cancelZone.Position = new UDim2(1, -(phone?.x ?? x), 1, -(phone?.y ?? y));
 	}
 	gui.GetPropertyChangedSignal("AbsoluteSize").Connect(layoutCancel);
 	layoutCancel();
