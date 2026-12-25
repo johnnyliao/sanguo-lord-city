@@ -3,6 +3,8 @@
 // 衝鋒前指與揮擊原握點之間無縫切換；死亡、超距裁切、離開副本、移除模型或自訂 AnimationId 生效時
 // 皆 100% 還原原始 origC0。
 
+import { weaponTypeOf } from "shared/loadout";
+
 export type PolearmGripMode =
 	| "orig"
 	| "shoulderRest"
@@ -201,7 +203,8 @@ function computeTargetC0(rig: PolearmGripRig, mode: PolearmGripMode, scale: numb
 
 /** 平滑更新重甲菁英／張遼的 WeaponGrip.C0。傳入 undefined 時立即還原 origC0。 */
 export function updatePolearmGripVisual(model: Model, mode: PolearmGripMode | undefined, dt: number): void {
-	if (!mode) {
+	const charId = model.GetAttribute("CharId");
+	if (!mode || (typeIs(charId, "string") && weaponTypeOf(charId) !== "polearm")) {
 		if (rigs.has(model)) cleanupPolearmGripVisual(model);
 		return;
 	}

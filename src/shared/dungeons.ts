@@ -220,11 +220,103 @@ const YELLOW_TURBAN: DungeonDef = {
 	},
 };
 
-export const DUNGEONS: Record<DungeonId, DungeonDef> = {
-	yellow_turban: YELLOW_TURBAN,
+const CHIBI_FIRE: DungeonDef = {
+	id: "chibi_fire",
+	name: "赤壁火攻",
+	subtitle: "突破 3 波江東火攻營，挑戰大都督周瑜！",
+	tip: "遠程火弓手密集，善用走位與閃避；死亡越少評分越高",
+	entrance: {
+		position: new Vector3(-35, 0, 55),
+		range: 12,
+		actionText: "挑戰",
+		labelColor: Color3.fromRGB(255, 206, 138),
+		accentColor: Color3.fromRGB(224, 62, 36),
+	},
+	arena: {
+		maxConcurrentRuns: 3,
+		origin: new Vector3(3000, 200, 1200),
+		stride: new Vector3(300, 0, 0),
+		radius: 40,
+		wallHeight: 26,
+		arriveOffset: 30,
+		arriveSpacing: 5,
+		spawnRing: 15,
+		theme: "chibi_fire",
+	},
+	maxPlayers: 4,
+	lobbySeconds: 60,
+	hpMult: [1.25, 2.0, 2.75, 3.4],
+	waves: [
+		{ normal: 5, elite: 0, ranged: true, rangedMod: 2, rangedRemainder: 1 },
+		{ normal: 6, elite: 1, ranged: true, rangedMod: 2, rangedRemainder: 1 },
+		{ normal: 7, elite: 2, ranged: true, rangedMod: 2, rangedRemainder: 1 },
+	],
+	boss: {
+		charId: "zhouyu",
+		title: "大都督",
+		chipText: "赤壁",
+		hpMult: 4.8,
+		scale: 1.5,
+		transformable: true,
+		phase2Scale: 1.7,
+		phase2MutationId: "demon",
+		phase2Reinforcements: ["ranged", "ranged", "melee"],
+	},
+	timeLimit: 360,
+	wavePause: 3,
+	respawnSeconds: 3,
+	resultSeconds: 4,
+	atmosphere: {
+		clockTime: 22.5,
+		minBrightness: 1.35,
+		brightnessScale: 0.72,
+		ambient: Color3.fromRGB(48, 38, 56),
+		outdoorAmbient: Color3.fromRGB(72, 46, 54),
+		colorShiftTop: Color3.fromRGB(255, 110, 52),
+		colorShiftBottom: Color3.fromRGB(68, 28, 26),
+		fogColor: Color3.fromRGB(118, 48, 34),
+		minFogStart: 190,
+		minFogEnd: 1150,
+		atmosphere: {
+			Density: 0.4,
+			Offset: 0.12,
+			Color: Color3.fromRGB(186, 86, 52),
+			Decay: Color3.fromRGB(96, 36, 34),
+			Glare: 0.42,
+			Haze: 2.3,
+		},
+		embers: {
+			enabled: true,
+			colorStart: Color3.fromRGB(255, 116, 40),
+			colorEnd: Color3.fromRGB(82, 72, 70),
+			rateDesktop: 18,
+			rateMobile: 9,
+		},
+		bgm: {
+			volume: 0.305,
+			speed: 1.12,
+			enragedVolume: 0.39,
+			enragedSpeed: 1.22,
+		},
+	},
+	rewards: {
+		gradeMaxDeaths: { S: 0, A: 2, B: 5 },
+		gradeRewards: {
+			S: { gold: 150, shards: 6 },
+			A: { gold: 120, shards: 5 },
+			B: { gold: 90, shards: 3 },
+			C: { gold: 60, shards: 2 },
+		},
+		rewardsPerDay: 3,
+	},
 };
 
-const DUNGEON_LIST: readonly DungeonDef[] = [YELLOW_TURBAN];
+export const DUNGEONS: Record<DungeonId, DungeonDef> = {
+	yellow_turban: YELLOW_TURBAN,
+	chibi_fire: CHIBI_FIRE,
+};
+
+const DUNGEON_LIST: readonly DungeonDef[] = [YELLOW_TURBAN, CHIBI_FIRE];
 
 /** 依序回傳所有已註冊副本（供伺服器建入口、雷達標地標、自測使用）。 */
 export function listDungeons(): readonly DungeonDef[] {
