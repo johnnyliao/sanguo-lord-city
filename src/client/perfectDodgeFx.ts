@@ -15,6 +15,8 @@ const GOLD_RICH = Color3.fromRGB(255, 206, 72);
 let fovConn: RBXScriptConnection | undefined;
 let fovCam: Camera | undefined;
 let fovApplied = 0;
+const FOV_MIN = 40;
+const FOV_MAX = 80;
 
 function stopFovPunch(): void {
 	fovConn?.Disconnect();
@@ -54,8 +56,12 @@ function playFovPunch(): void {
 			stopFovPunch();
 			return;
 		}
-		activeCam.FieldOfView += delta - fovApplied;
-		fovApplied = delta;
+		// 只套用自己的差量，並限制 FOV 上限，避免與其他 FOV 效果疊加後畫面瞬間變廣、看到牆外。
+		const before = activeCam.FieldOfView;
+		const wanted = before + delta - fovApplied;
+		const clamped = math.clamp(wanted, FOV_MIN, FOV_MAX);
+		activeCam.FieldOfView = clamped;
+		fovApplied += clamped - before;
 	});
 }
 

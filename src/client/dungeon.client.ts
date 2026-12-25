@@ -8,6 +8,7 @@ import { getDungeonRewardForGrade, type DungeonGrade } from "shared/dungeonRules
 import { commas, GREEN, outlined, RED, slimBar, toy, TOY, WHITE, YELLOW } from "./hudArt";
 import { addLobbyButtons, showRecruit } from "./dungeonRecruitUi";
 import { notify } from "./notice";
+import "./dungeonCameraClamp";
 import { play as cue } from "./sfx";
 
 const Players = game.GetService("Players");
