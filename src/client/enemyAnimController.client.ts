@@ -5,9 +5,11 @@ import { IN_DUNGEON } from "shared/dungeonNet";
 import {
 	ANIM_PREVIEW_TAG,
 	ANIM_PROFILE_ATTR,
+	BOSS_COMBO_SEQ_ATTR,
 	BOW_BASH_SEQ_ATTR,
 	ENEMY_ALERT_ATTR,
 	FIELD_ENEMY_TAG,
+	HEAVY_CLEAVE_SEQ_ATTR,
 	PREVIEW_FLINCH_SEQ_ATTR,
 	PREVIEW_RUN_SPEED_ATTR,
 	SPEAR_THRUST_SEQ_ATTR,
@@ -20,6 +22,7 @@ import {
 import { getFieldRemotes } from "shared/fieldNet";
 import { cleanupAllArcherBowVisuals, cleanupArcherBowVisual, updateArcherBowVisual } from "./archerBowVisual";
 import {
+	activeSkillPoseKind,
 	activeSkillPoseSlot,
 	collectEnemyJoints,
 	dropEnemySkillPose,
@@ -35,6 +38,15 @@ import {
 	type EnemyJointMap,
 } from "./enemySkillPose";
 import { cleanupAllSpearGripVisuals, cleanupSpearGripVisual, updateSpearGripVisual } from "./spearGripVisual";
+import {
+	BOSS_COMBO_DURATION,
+	HEAVY_CLEAVE_DURATION,
+	evalBossComboPose,
+	evalHeavyCleavePose,
+	evalHeavyEliteAmbient,
+	evalPolearmBossAmbient,
+} from "./heavyBossPose";
+import { cleanupAllPolearmGripVisuals, cleanupPolearmGripVisual, updatePolearmGripVisual } from "./polearmGripVisual";
 
 const CollectionService = game.GetService("CollectionService");
 const Players = game.GetService("Players");
@@ -77,6 +89,13 @@ interface TrackedEnemy {
 	spearThrustStartedAt: number;
 	spearThrustUntil: number;
 	spearThrustTrackPlayedAt: number;
+	heavyCleaveStartedAt: number;
+	heavyCleaveUntil: number;
+	heavyCleaveTrackPlayedAt: number;
+	bossComboStartedAt: number;
+	bossComboUntil: number;
+	bossComboTrackPlayedAt: number;
+	bossComboSeq: number;
 	culled: boolean;
 	tracks: Map<EnemyAnimSlotName, CachedTrack>;
 	jointStates: Map<EnemyJoint, CFrame>;
@@ -252,6 +271,7 @@ function untrackEnemy(model: Model, resetIdentity: boolean): void {
 	dropEnemySkillPose(model);
 	cleanupArcherBowVisual(model);
 	cleanupSpearGripVisual(model);
+	cleanupPolearmGripVisual(model);
 	if (!entry) return;
 	tracked.delete(model);
 	for (const c of entry.conns) c.Disconnect();
@@ -290,6 +310,13 @@ function trackEnemy(inst: Instance): TrackedEnemy | undefined {
 		spearThrustStartedAt: 0,
 		spearThrustUntil: 0,
 		spearThrustTrackPlayedAt: -10,
+		heavyCleaveStartedAt: 0,
+		heavyCleaveUntil: 0,
+		heavyCleaveTrackPlayedAt: -10,
+		bossComboStartedAt: 0,
+		bossComboUntil: 0,
+		bossComboTrackPlayedAt: -10,
+		bossComboSeq: 0,
 		culled: false,
 		tracks: new Map(),
 		jointStates: new Map(),
@@ -327,6 +354,21 @@ function trackEnemy(inst: Instance): TrackedEnemy | undefined {
 			const now = os.clock();
 			entry.spearThrustStartedAt = now;
 			entry.spearThrustUntil = now + SPEAR_THRUST_DURATION;
+		}),
+		inst.GetAttributeChangedSignal(HEAVY_CLEAVE_SEQ_ATTR).Connect(() => {
+			const seq = inst.GetAttribute(HEAVY_CLEAVE_SEQ_ATTR);
+			if (!typeIs(seq, "number") || seq <= 0) return;
+			const now = os.clock();
+			entry.heavyCleaveStartedAt = now;
+			entry.heavyCleaveUntil = now + HEAVY_CLEAVE_DURATION;
+		}),
+		inst.GetAttributeChangedSignal(BOSS_COMBO_SEQ_ATTR).Connect(() => {
+			const seq = inst.GetAttribute(BOSS_COMBO_SEQ_ATTR);
+			if (!typeIs(seq, "number") || seq <= 0) return;
+			const now = os.clock();
+			entry.bossComboSeq = seq;
+			entry.bossComboStartedAt = now;
+			entry.bossComboUntil = now + BOSS_COMBO_DURATION;
 		}),
 		inst.GetAttributeChangedSignal(PREVIEW_FLINCH_SEQ_ATTR).Connect(() => {
 			const seq = inst.GetAttribute(PREVIEW_FLINCH_SEQ_ATTR);
@@ -468,6 +510,42 @@ function stepSpearThrustPose(entry: TrackedEnemy, now: number, dt: number, basis
 	return true;
 }
 
+/** 重甲菁英普攻：慢蓄力停頓半拍 → 雙手大劈砍／橫掃 → 沉穩收勢（優先檢查正式 basicAttack.animId）。 */
+function stepHeavyCleavePose(entry: TrackedEnemy, now: number, dt: number, basis: CFrame, inv: CFrame): boolean {
+	if (now >= entry.heavyCleaveUntil) return false;
+	const basicCfg = entry.profile.slots.basicAttack;
+	if (hasCustomAnimId(basicCfg)) {
+		cleanupPolearmGripVisual(entry.model);
+		if (entry.heavyCleaveTrackPlayedAt !== entry.heavyCleaveStartedAt) {
+			entry.heavyCleaveTrackPlayedAt = entry.heavyCleaveStartedAt;
+			playCustomSlotIfConfigured(entry, "basicAttack", 1);
+		}
+		return true;
+	}
+	const t = math.clamp((now - entry.heavyCleaveStartedAt) / HEAVY_CLEAVE_DURATION, 0, 1);
+	evalHeavyCleavePose(entry.joints, t, now, basis, inv, applyOverrideJoint);
+	updatePolearmGripVisual(entry.model, "orig", dt);
+	return true;
+}
+
+/** 張遼普攻：奇偶交替大開大合雙手長戟橫掃與斜劈（優先檢查正式 basicAttack.animId）。 */
+function stepBossComboPose(entry: TrackedEnemy, now: number, dt: number, basis: CFrame, inv: CFrame): boolean {
+	if (now >= entry.bossComboUntil) return false;
+	const basicCfg = entry.profile.slots.basicAttack;
+	if (hasCustomAnimId(basicCfg)) {
+		cleanupPolearmGripVisual(entry.model);
+		if (entry.bossComboTrackPlayedAt !== entry.bossComboStartedAt) {
+			entry.bossComboTrackPlayedAt = entry.bossComboStartedAt;
+			playCustomSlotIfConfigured(entry, "basicAttack", 1);
+		}
+		return true;
+	}
+	const t = math.clamp((now - entry.bossComboStartedAt) / BOSS_COMBO_DURATION, 0, 1);
+	evalBossComboPose(entry.joints, t, entry.bossComboSeq, basis, inv, applyOverrideJoint);
+	updatePolearmGripVisual(entry.model, "orig", dt);
+	return true;
+}
+
 /** 評估一般待機／警戒／跑步／受擊硬直，並回傳本幀建議的平滑阻尼速率。 */
 function stepAmbientPose(entry: TrackedEnemy, now: number, dt: number, basis: CFrame, inv: CFrame): number {
 	const profile = entry.profile;
@@ -515,10 +593,24 @@ function stepAmbientPose(entry: TrackedEnemy, now: number, dt: number, basis: CF
 
 	const j = entry.joints;
 	const isAlert = entry.model.GetAttribute(ENEMY_ALERT_ATTR) === true;
-	const alertTarget = isAlert && (profile.id === "bow_archer" || profile.id === "spear_infantry") ? 1 : 0;
+	const alertTarget = isAlert ? 1 : 0;
 	entry.alertWeight = entry.alertWeight + (alertTarget - entry.alertWeight) * (1 - math.exp(-dt * 8));
 	if (entry.alertWeight < 0.002) entry.alertWeight = 0;
 	else if (entry.alertWeight > 0.998) entry.alertWeight = 1;
+
+	// ── 重甲菁英（heavy_elite）與張遼（polearm_boss）專屬細雕姿態管線 ──
+	if (profile.id === "heavy_elite" || profile.id === "polearm_boss") {
+		if (usedCustomAmbient || usingCustomFlinch) {
+			cleanupPolearmGripVisual(entry.model);
+			return 14;
+		}
+		const res =
+			profile.id === "heavy_elite"
+				? evalHeavyEliteAmbient(j, profile, now, entry.phaseOffset, entry.runWeight, entry.alertWeight, entry.stridePhase, flinchWeight, basis, inv, applyOverrideJoint)
+				: evalPolearmBossAmbient(j, profile, now, entry.phaseOffset, entry.runWeight, entry.alertWeight, entry.stridePhase, flinchWeight, basis, inv, applyOverrideJoint);
+		updatePolearmGripVisual(entry.model, res.gripMode, dt);
+		return res.smoothRate;
+	}
 
 	// ── 長槍步兵（spear_infantry）專屬五段姿態管線 ──
 	if (profile.id === "spear_infantry") {
@@ -663,6 +755,7 @@ setSkillPoseHooks({
 	onPoseReset: (model, resetIdentity) => {
 		cleanupArcherBowVisual(model);
 		cleanupSpearGripVisual(model);
+		cleanupPolearmGripVisual(model);
 		const entry = tracked.get(model);
 		if (!entry) return;
 		stopCustomTracks(entry, undefined, resetIdentity);
@@ -671,6 +764,7 @@ setSkillPoseHooks({
 	onAllCleared: () => {
 		cleanupAllArcherBowVisuals();
 		cleanupAllSpearGripVisuals();
+		cleanupAllPolearmGripVisuals();
 		for (const [, entry] of tracked) {
 			stopCustomTracks(entry, undefined, true);
 			restoreEntryJoints(entry, true);
@@ -706,6 +800,7 @@ fieldRemotes.Hit.OnClientEvent.Connect((target: Model | undefined, damage: numbe
 localPlayer.GetAttributeChangedSignal(IN_DUNGEON).Connect(() => {
 	cleanupAllArcherBowVisuals();
 	cleanupAllSpearGripVisuals();
+	cleanupAllPolearmGripVisuals();
 	const toDrop: Model[] = [];
 	for (const [model, entry] of tracked) {
 		dropEnemySkillPose(model);
@@ -746,6 +841,7 @@ RunService.PreSimulation.Connect(() => {
 				dropEnemySkillPose(model);
 				cleanupArcherBowVisual(model);
 				cleanupSpearGripVisual(model);
+				cleanupPolearmGripVisual(model);
 				stopCustomTracks(entry, undefined, false);
 				restoreEntryJoints(entry, false);
 			}
@@ -760,6 +856,7 @@ RunService.PreSimulation.Connect(() => {
 		if (hasActiveSkillPose(model)) {
 			if (entry.profile.id === "spear_infantry") cleanupSpearGripVisual(model);
 			const slot = activeSkillPoseSlot(model);
+			const skillKind = activeSkillPoseKind(model);
 			const skipProcedural = slot !== undefined ? playCustomSlotIfConfigured(entry, slot, 1) : false;
 			const alive = stepEnemySkillPose(
 				model,
@@ -774,6 +871,12 @@ RunService.PreSimulation.Connect(() => {
 			if (entry.profile.id === "bow_archer") {
 				const bowState = alive ? getAimLineBowState(model, now) : undefined;
 				updateArcherBowVisual(model, bowState, now, dt, bowState ? 1 : 0);
+			} else if (entry.profile.id === "heavy_elite" || entry.profile.id === "polearm_boss") {
+				if (skipProcedural) {
+					cleanupPolearmGripVisual(model);
+				} else {
+					updatePolearmGripVisual(model, skillKind === "lane" ? "chargeForward" : "orig", dt);
+				}
 			}
 			if (!alive && skipProcedural) {
 				stopCustomTracks(entry, undefined, false);
@@ -793,6 +896,20 @@ RunService.PreSimulation.Connect(() => {
 		if (entry.profile.id === "spear_infantry") {
 			if (stepSpearThrustPose(entry, now, dt, basis, inv)) {
 				commitSmoothedJoints(entry, dt, 20);
+				continue;
+			}
+		}
+
+		if (entry.profile.id === "heavy_elite") {
+			if (stepHeavyCleavePose(entry, now, dt, basis, inv)) {
+				commitSmoothedJoints(entry, dt, 18);
+				continue;
+			}
+		}
+
+		if (entry.profile.id === "polearm_boss") {
+			if (stepBossComboPose(entry, now, dt, basis, inv)) {
+				commitSmoothedJoints(entry, dt, 19);
 				continue;
 			}
 		}

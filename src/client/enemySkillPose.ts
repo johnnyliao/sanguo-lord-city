@@ -294,17 +294,46 @@ function evalHeavyWindup(
 	skipProcedural: boolean,
 ): boolean {
 	const cfg = profile.skill;
+	const isBossSector = profile.id === "polearm_boss" && entry.kind === "sector";
+	const isOverheadHeavy = profile.id === "heavy_elite" || (profile.id === "polearm_boss" && entry.kind === "circle");
+
 	if (entry.phase === "windup") {
 		const elapsed = now - entry.startedAt;
 		const alpha = math.clamp(elapsed / math.max(0.15, entry.windupDur), 0, 1);
 		if (!skipProcedural) {
-			const ease = easeOutCubic(alpha);
-			const quiver = alpha > 0.76 ? math.sin(now * 40) * 0.028 * ((alpha - 0.76) / 0.24) : 0;
-			apply(j.waist, worldRot(basis, inv, cfg.windupWaistPitch * ease, cfg.windupWaistYaw * ease, 0), ease);
-			apply(j.rightShoulder, worldRot(basis, inv, cfg.windupRightPitch * ease + quiver, 0, cfg.windupRightRoll * ease), ease);
-			apply(j.rightElbow, worldRot(basis, inv, cfg.windupRightElbow * ease, 0, 0), ease);
-			apply(j.leftShoulder, worldRot(basis, inv, cfg.windupLeftPitch * ease, 0, cfg.windupLeftRoll * ease), ease);
-			apply(j.leftElbow, worldRot(basis, inv, 0.66 * ease, 0, 0), ease);
+			if (isBossSector) {
+				// 張遼扇形震波：低重心向右深度蓄勢拉滿，為 180° 暴力大橫掃蓄力。
+				const ease = smootherstep(math.clamp(alpha / 0.82, 0, 1));
+				const quiver = alpha > 0.78 ? math.sin(now * 44) * 0.025 * ((alpha - 0.78) / 0.22) : 0;
+				const waistWorld = worldRot(basis, inv, 0.26 * ease, -0.92 * ease, 0);
+				const waistInv = waistWorld.Inverse();
+				apply(j.waist, waistWorld, ease);
+				apply(j.neck, worldRot(basis, inv, 0.04, 0, 0).mul(waistInv), ease);
+				apply(j.rightShoulder, worldRot(basis, inv, 1.05 * ease + quiver, -0.62 * ease, 0.64 * ease).mul(waistInv), ease);
+				apply(j.rightElbow, worldRot(basis, inv, 0.42 * ease, 0, 0), ease);
+				apply(j.leftShoulder, worldRot(basis, inv, 0.92 * ease, -0.52 * ease, -0.18 * ease).mul(waistInv), ease);
+				apply(j.leftElbow, worldRot(basis, inv, 0.74 * ease, 0, 0), ease);
+			} else if (isOverheadHeavy) {
+				// 重甲菁英重擊／張遼紅圈砸地：0.0–0.78 雙手高舉過頭後仰 → 0.78–1.0 停頓一瞬蓄壓微震。
+				const lift = smootherstep(math.clamp(alpha / 0.78, 0, 1));
+				const holdTremor = alpha > 0.78 ? math.sin(now * 44) * 0.024 * ((alpha - 0.78) / 0.22) : 0;
+				const waistWorld = worldRot(basis, inv, cfg.windupWaistPitch * lift, cfg.windupWaistYaw * lift, 0);
+				const waistInv = waistWorld.Inverse();
+				apply(j.waist, waistWorld, lift);
+				apply(j.neck, worldRot(basis, inv, -0.12 * lift, 0, 0).mul(waistInv), lift);
+				apply(j.rightShoulder, worldRot(basis, inv, cfg.windupRightPitch * lift + holdTremor, -0.16 * lift, cfg.windupRightRoll * lift).mul(waistInv), lift);
+				apply(j.rightElbow, worldRot(basis, inv, cfg.windupRightElbow * lift, 0, 0), lift);
+				apply(j.leftShoulder, worldRot(basis, inv, cfg.windupLeftPitch * lift + holdTremor, 0.22 * lift, cfg.windupLeftRoll * lift).mul(waistInv), lift);
+				apply(j.leftElbow, worldRot(basis, inv, 0.48 * lift, 0, 0), lift);
+			} else {
+				const ease = easeOutCubic(alpha);
+				const quiver = alpha > 0.76 ? math.sin(now * 40) * 0.028 * ((alpha - 0.76) / 0.24) : 0;
+				apply(j.waist, worldRot(basis, inv, cfg.windupWaistPitch * ease, cfg.windupWaistYaw * ease, 0), ease);
+				apply(j.rightShoulder, worldRot(basis, inv, cfg.windupRightPitch * ease + quiver, 0, cfg.windupRightRoll * ease), ease);
+				apply(j.rightElbow, worldRot(basis, inv, cfg.windupRightElbow * ease, 0, 0), ease);
+				apply(j.leftShoulder, worldRot(basis, inv, cfg.windupLeftPitch * ease, 0, cfg.windupLeftRoll * ease), ease);
+				apply(j.leftElbow, worldRot(basis, inv, 0.66 * ease, 0, 0), ease);
+			}
 		}
 		if (elapsed >= entry.windupDur + 0.06) {
 			entry.phase = "strike";
@@ -313,10 +342,67 @@ function evalHeavyWindup(
 		}
 		return true;
 	}
+
 	const t = (now - entry.phaseStartedAt) / math.max(0.08, entry.phaseDur);
 	if (t >= 1) return false;
 	if (!skipProcedural) {
-		if (t < 0.28) {
+		if (isBossSector) {
+			// 張遼扇形震波：低重心 180° 暴力大橫掃（-0.92 rad 狂掃至 +1.28 rad）→ 收勢。
+			if (t < 0.36) {
+				const k = smootherstep(t / 0.36);
+				const waistWorld = worldRot(basis, inv, lerpNum(0.26, 0.3, k), lerpNum(-0.92, 1.28, k), 0);
+				const waistInv = waistWorld.Inverse();
+				apply(j.waist, waistWorld, 1);
+				apply(j.neck, worldRot(basis, inv, 0, 0, 0).mul(waistInv), 1);
+				apply(j.rightShoulder, worldRot(basis, inv, lerpNum(1.05, 1.24, k), lerpNum(-0.62, 0.88, k), lerpNum(0.64, -0.44, k)).mul(waistInv), 1);
+				apply(j.rightElbow, worldRot(basis, inv, lerpNum(0.42, 0.18, k), 0, 0), 1);
+				apply(j.leftShoulder, worldRot(basis, inv, lerpNum(0.92, 1.06, k), lerpNum(-0.52, 0.94, k), lerpNum(-0.18, -0.52, k)).mul(waistInv), 1);
+				apply(j.leftElbow, worldRot(basis, inv, lerpNum(0.74, 0.24, k), 0, 0), 1);
+			} else {
+				const w = 1 - smootherstep((t - 0.36) / 0.64);
+				const waistWorld = worldRot(basis, inv, 0.3, 1.28, 0);
+				const waistInv = waistWorld.Inverse();
+				apply(j.waist, waistWorld, w);
+				apply(j.neck, worldRot(basis, inv, 0, 0, 0).mul(waistInv), w);
+				apply(j.rightShoulder, worldRot(basis, inv, 1.24, 0.88, -0.44).mul(waistInv), w);
+				apply(j.rightElbow, worldRot(basis, inv, 0.18, 0, 0), w);
+				apply(j.leftShoulder, worldRot(basis, inv, 1.06, 0.94, -0.52).mul(waistInv), w);
+				apply(j.leftElbow, worldRot(basis, inv, 0.24, 0, 0), w);
+			}
+		} else if (isOverheadHeavy) {
+			// 重甲菁英重擊／張遼紅圈砸地：爆發下砸 → 短暫壓地停頓 → 沉穩收回。
+			if (t < 0.26) {
+				const k = easeOutCubic(t / 0.26);
+				const waistWorld = worldRot(basis, inv, lerpNum(cfg.windupWaistPitch, cfg.strikeWaistPitch, k), lerpNum(cfg.windupWaistYaw, cfg.strikeWaistYaw, k), 0);
+				const waistInv = waistWorld.Inverse();
+				apply(j.waist, waistWorld, 1);
+				apply(j.neck, worldRot(basis, inv, lerpNum(-0.12, 0.08, k), 0, 0).mul(waistInv), 1);
+				apply(j.rightShoulder, worldRot(basis, inv, lerpNum(cfg.windupRightPitch, cfg.strikeRightPitch, k), lerpNum(-0.16, 0.28, k), lerpNum(cfg.windupRightRoll, cfg.strikeRightRoll, k)).mul(waistInv), 1);
+				apply(j.rightElbow, worldRot(basis, inv, lerpNum(cfg.windupRightElbow, 0.2, k), 0, 0), 1);
+				apply(j.leftShoulder, worldRot(basis, inv, lerpNum(cfg.windupLeftPitch, cfg.strikeLeftPitch, k), lerpNum(0.22, -0.14, k), lerpNum(cfg.windupLeftRoll, 0.16, k)).mul(waistInv), 1);
+				apply(j.leftElbow, worldRot(basis, inv, lerpNum(0.48, 0.26, k), 0, 0), 1);
+			} else if (t < 0.44) {
+				// 砸地瞬間沉重定格。
+				const waistWorld = worldRot(basis, inv, cfg.strikeWaistPitch, cfg.strikeWaistYaw, 0);
+				const waistInv = waistWorld.Inverse();
+				apply(j.waist, waistWorld, 1);
+				apply(j.neck, worldRot(basis, inv, 0.08, 0, 0).mul(waistInv), 1);
+				apply(j.rightShoulder, worldRot(basis, inv, cfg.strikeRightPitch, 0.28, cfg.strikeRightRoll).mul(waistInv), 1);
+				apply(j.rightElbow, worldRot(basis, inv, 0.2, 0, 0), 1);
+				apply(j.leftShoulder, worldRot(basis, inv, cfg.strikeLeftPitch, -0.14, 0.16).mul(waistInv), 1);
+				apply(j.leftElbow, worldRot(basis, inv, 0.26, 0, 0), 1);
+			} else {
+				const w = 1 - smootherstep((t - 0.44) / 0.56);
+				const waistWorld = worldRot(basis, inv, cfg.strikeWaistPitch, cfg.strikeWaistYaw, 0);
+				const waistInv = waistWorld.Inverse();
+				apply(j.waist, waistWorld, w);
+				apply(j.neck, worldRot(basis, inv, 0.08, 0, 0).mul(waistInv), w);
+				apply(j.rightShoulder, worldRot(basis, inv, cfg.strikeRightPitch, 0.28, cfg.strikeRightRoll).mul(waistInv), w);
+				apply(j.rightElbow, worldRot(basis, inv, 0.2, 0, 0), w);
+				apply(j.leftShoulder, worldRot(basis, inv, cfg.strikeLeftPitch, -0.14, 0.16).mul(waistInv), w);
+				apply(j.leftElbow, worldRot(basis, inv, 0.26, 0, 0), w);
+			}
+		} else if (t < 0.28) {
 			const k = easeOutCubic(t / 0.28);
 			const wPitch = cfg.windupWaistPitch + (cfg.strikeWaistPitch - cfg.windupWaistPitch) * k;
 			const wYaw = cfg.windupWaistYaw + (cfg.strikeWaistYaw - cfg.windupWaistYaw) * k;
@@ -349,15 +435,29 @@ function evalLaneCharge(
 	skipProcedural: boolean,
 ): boolean {
 	const cfg = profile.skill;
+	const isHeavy = profile.id === "heavy_elite";
+	const isBoss = profile.id === "polearm_boss";
 	if (entry.phase === "windup") {
 		const elapsed = now - entry.startedAt;
 		if (!skipProcedural) {
-			const ease = easeOutCubic(elapsed / math.max(0.15, entry.windupDur));
-			apply(j.waist, worldRot(basis, inv, cfg.chargeWindupLean * ease, -0.14 * ease, 0), ease);
-			apply(j.rightShoulder, worldRot(basis, inv, -0.58 * ease, 0, 0.28 * ease), ease);
-			apply(j.rightElbow, worldRot(basis, inv, 0.55 * ease, 0, 0), ease);
-			apply(j.leftShoulder, worldRot(basis, inv, 0.52 * ease, 0, 0.2 * ease), ease);
-			apply(j.leftElbow, worldRot(basis, inv, 0.65 * ease, 0, 0), ease);
+			const ease = smootherstep(elapsed / math.max(0.15, entry.windupDur));
+			if (isHeavy || isBoss) {
+				// 重甲菁英低頭壓低武器猛撞／張遼低重心直刺衝鋒蓄勢。
+				const waistWorld = worldRot(basis, inv, cfg.chargeWindupLean * ease, -0.22 * ease, 0);
+				const waistInv = waistWorld.Inverse();
+				apply(j.waist, waistWorld, ease);
+				apply(j.neck, worldRot(basis, inv, isHeavy ? 0.22 * ease : 0.06 * ease, 0, 0).mul(waistInv), ease);
+				apply(j.rightShoulder, worldRot(basis, inv, 0.42 * ease, -0.22 * ease, 0.26 * ease).mul(waistInv), ease);
+				apply(j.rightElbow, worldRot(basis, inv, 0.92 * ease, 0, 0), ease);
+				apply(j.leftShoulder, worldRot(basis, inv, 0.94 * ease, 0.24 * ease, -0.28 * ease).mul(waistInv), ease);
+				apply(j.leftElbow, worldRot(basis, inv, 0.72 * ease, 0, 0), ease);
+			} else {
+				apply(j.waist, worldRot(basis, inv, cfg.chargeWindupLean * ease, -0.14 * ease, 0), ease);
+				apply(j.rightShoulder, worldRot(basis, inv, -0.58 * ease, 0, 0.28 * ease), ease);
+				apply(j.rightElbow, worldRot(basis, inv, 0.55 * ease, 0, 0), ease);
+				apply(j.leftShoulder, worldRot(basis, inv, 0.52 * ease, 0, 0.2 * ease), ease);
+				apply(j.leftElbow, worldRot(basis, inv, 0.65 * ease, 0, 0), ease);
+			}
 		}
 		if (elapsed >= entry.windupDur) {
 			entry.phase = "charging";
@@ -378,28 +478,55 @@ function evalLaneCharge(
 			const enter = easeOutQuad(elapsed / 0.14);
 			const lean = cfg.chargeWindupLean + (cfg.chargeLean - cfg.chargeWindupLean) * enter;
 			const sway = math.sin(elapsed * 13) * cfg.chargeSwayAmp;
-			apply(j.waist, worldRot(basis, inv, lean, sway, 0), 1);
-			apply(j.rightShoulder, worldRot(basis, inv, -0.68, 0, 0.3), 1);
-			apply(j.rightElbow, worldRot(basis, inv, 0.58, 0, 0), 1);
-			apply(j.leftShoulder, worldRot(basis, inv, 0.82, 0, 0.18), 1);
-			apply(j.leftElbow, worldRot(basis, inv, 0.85, 0, 0), 1);
+			if (isHeavy || isBoss) {
+				const waistWorld = worldRot(basis, inv, lean, -0.18 + sway, 0);
+				const waistInv = waistWorld.Inverse();
+				apply(j.waist, waistWorld, 1);
+				apply(j.neck, worldRot(basis, inv, isHeavy ? 0.26 : 0.04, 0, 0).mul(waistInv), 1);
+				apply(j.rightShoulder, worldRot(basis, inv, 0.68, -0.18, 0.2).mul(waistInv), 1);
+				apply(j.rightElbow, worldRot(basis, inv, 0.62, 0, 0), 1);
+				apply(j.leftShoulder, worldRot(basis, inv, 1.18, 0.22, -0.22).mul(waistInv), 1);
+				apply(j.leftElbow, worldRot(basis, inv, 0.44, 0, 0), 1);
+			} else {
+				apply(j.waist, worldRot(basis, inv, lean, sway, 0), 1);
+				apply(j.rightShoulder, worldRot(basis, inv, -0.68, 0, 0.3), 1);
+				apply(j.rightElbow, worldRot(basis, inv, 0.58, 0, 0), 1);
+				apply(j.leftShoulder, worldRot(basis, inv, 0.82, 0, 0.18), 1);
+				apply(j.leftElbow, worldRot(basis, inv, 0.85, 0, 0), 1);
+			}
 		}
 		return true;
 	}
 	const t = (now - entry.phaseStartedAt) / math.max(0.05, entry.phaseDur);
 	if (t >= 1) return false;
 	if (!skipProcedural) {
-		const w = 1 - easeInOutQuad(t);
-		apply(j.waist, worldRot(basis, inv, cfg.chargeLean * 0.84, 0, 0), w);
-		apply(j.rightShoulder, worldRot(basis, inv, -0.5, 0, 0.22), w);
-		apply(j.rightElbow, worldRot(basis, inv, 0.45, 0, 0), w);
-		apply(j.leftShoulder, worldRot(basis, inv, 0.65, 0, 0.15), w);
-		apply(j.leftElbow, worldRot(basis, inv, 0.65, 0, 0), w);
+		const w = 1 - smootherstep(t);
+		if (isHeavy || isBoss) {
+			const waistWorld = worldRot(basis, inv, cfg.chargeLean * 0.82, -0.12, 0);
+			const waistInv = waistWorld.Inverse();
+			apply(j.waist, waistWorld, w);
+			apply(j.neck, worldRot(basis, inv, isHeavy ? 0.18 : 0.02, 0, 0).mul(waistInv), w);
+			apply(j.rightShoulder, worldRot(basis, inv, 0.62, -0.14, 0.18).mul(waistInv), w);
+			apply(j.rightElbow, worldRot(basis, inv, 0.56, 0, 0), w);
+			apply(j.leftShoulder, worldRot(basis, inv, 1.04, 0.18, -0.18).mul(waistInv), w);
+			apply(j.leftElbow, worldRot(basis, inv, 0.44, 0, 0), w);
+		} else {
+			apply(j.waist, worldRot(basis, inv, cfg.chargeLean * 0.84, 0, 0), w);
+			apply(j.rightShoulder, worldRot(basis, inv, -0.5, 0, 0.22), w);
+			apply(j.rightElbow, worldRot(basis, inv, 0.45, 0, 0), w);
+			apply(j.leftShoulder, worldRot(basis, inv, 0.65, 0, 0.15), w);
+			apply(j.leftElbow, worldRot(basis, inv, 0.65, 0, 0), w);
+		}
 	}
 	return true;
 }
 
-/** 關主半血魔化變身：右手高舉戰戟、軀幹仰天後傾、左手張開聚勢，爆發後平滑還原。 */
+/**
+ * 關主半血魔化變身：
+ * - 0.0s–1.1s：舉戟朝天、軀幹仰天後傾咆哮蓄氣，左手張開聚勢；
+ * - 1.1s（放大至 1.7x 瞬間）：進一步張力爆發抬升；
+ * - 2.0s 爆發（recover 階段）：順勢接一段霸氣 180° 大橫掃爆氣浪，再平滑回正進入二階段。
+ */
 function evalBossTransform(
 	entry: PoseEntry,
 	j: EnemyJointMap,
@@ -414,34 +541,62 @@ function evalBossTransform(
 	if (entry.phase === "windup") {
 		const elapsed = now - entry.startedAt;
 		if (!skipProcedural) {
-			const w = easeOutCubic(elapsed / math.max(0.12, cfg.enterDuration));
+			const w = smootherstep(elapsed / math.max(0.12, cfg.enterDuration));
 			const build = easeInOutQuad(elapsed / math.max(0.4, entry.windupDur));
-			const surge = math.exp(-(((elapsed - cfg.surgePeakSec) / 0.22) ** 2)) * 0.18;
-			const quiver = elapsed > cfg.enterDuration ? math.sin(now * 36) * (0.018 + 0.028 * build) : 0;
-			apply(j.waist, worldRot(basis, inv, cfg.waistArch - surge, -0.1, quiver * 0.5), w);
-			apply(j.rightShoulder, worldRot(basis, inv, cfg.rightRaisePitch + surge * 0.6 + quiver, 0, 0.24), w);
-			apply(j.rightElbow, worldRot(basis, inv, 0.34, 0, 0), w);
-			apply(j.leftShoulder, worldRot(basis, inv, cfg.leftSpreadPitch + surge * 0.5, -0.22, -0.46 - quiver), w);
-			apply(j.leftElbow, worldRot(basis, inv, 0.55, 0, 0), w);
+			// 1.1s 放大至 1.7x 瞬間的額外仰天爆氣張力。
+			const surge = math.exp(-(((elapsed - cfg.surgePeakSec) / 0.24) ** 2)) * 0.24;
+			const postSurgeBoost = elapsed >= cfg.surgePeakSec ? 0.1 * smootherstep((elapsed - cfg.surgePeakSec) / 0.25) : 0;
+			const quiver = elapsed > cfg.enterDuration ? math.sin(now * 38) * (0.018 + 0.032 * build) : 0;
+			const waistWorld = worldRot(basis, inv, cfg.waistArch - surge - postSurgeBoost, -0.14 - 0.12 * build, quiver * 0.4);
+			const waistInv = waistWorld.Inverse();
+			apply(j.waist, waistWorld, w);
+			apply(j.neck, worldRot(basis, inv, -0.38 - surge * 0.5, 0, 0).mul(waistInv), w);
+			apply(j.rightShoulder, worldRot(basis, inv, cfg.rightRaisePitch + surge * 0.55 + quiver, -0.1, 0.28).mul(waistInv), w);
+			apply(j.rightElbow, worldRot(basis, inv, 0.24, 0, 0), w);
+			apply(j.leftShoulder, worldRot(basis, inv, cfg.leftSpreadPitch + surge * 0.55 + postSurgeBoost, -0.26, -0.58 - quiver).mul(waistInv), w);
+			apply(j.leftElbow, worldRot(basis, inv, 0.48, 0, 0), w);
 		}
-		if (elapsed >= entry.windupDur - 0.15) {
+		if (elapsed >= entry.windupDur - 0.08) {
 			entry.phase = "recover";
 			entry.phaseStartedAt = now;
 			entry.phaseDur = cfg.recoverDuration;
 		}
 		return true;
 	}
+
 	const t = (now - entry.phaseStartedAt) / math.max(0.08, entry.phaseDur);
 	if (t >= 1) return false;
 	if (!skipProcedural) {
-		const w = 1 - easeInOutQuad(t);
-		apply(j.waist, worldRot(basis, inv, 0.14, 0.08, 0), w);
-		apply(j.rightShoulder, worldRot(basis, inv, 1.45, 0, 0.48), w);
-		apply(j.rightElbow, worldRot(basis, inv, 0.3, 0, 0), w);
-		apply(j.leftShoulder, worldRot(basis, inv, 0.65, -0.35, -0.62), w);
-		apply(j.leftElbow, worldRot(basis, inv, 0.35, 0, 0), w);
+		if (t < 0.42) {
+			// 2.0s 爆氣瞬間：從仰天舉戟順勢猛拉成霸氣 180° 大橫掃爆氣浪！
+			const k = smootherstep(t / 0.42);
+			const waistWorld = worldRot(basis, inv, lerpNum(cfg.waistArch, 0.24, k), lerpNum(-0.62, 1.18, k), 0);
+			const waistInv = waistWorld.Inverse();
+			apply(j.waist, waistWorld, 1);
+			apply(j.neck, worldRot(basis, inv, lerpNum(-0.3, 0.02, k), 0, 0).mul(waistInv), 1);
+			apply(j.rightShoulder, worldRot(basis, inv, lerpNum(cfg.rightRaisePitch, 1.18, k), lerpNum(-0.4, 0.84, k), lerpNum(0.32, -0.44, k)).mul(waistInv), 1);
+			apply(j.rightElbow, worldRot(basis, inv, lerpNum(0.24, 0.16, k), 0, 0), 1);
+			apply(j.leftShoulder, worldRot(basis, inv, lerpNum(cfg.leftSpreadPitch, 0.82, k), lerpNum(-0.26, -0.48, k), lerpNum(-0.58, -0.68, k)).mul(waistInv), 1);
+			apply(j.leftElbow, worldRot(basis, inv, lerpNum(0.48, 0.28, k), 0, 0), 1);
+		} else {
+			// 平滑回正進入二階段戰鬥架勢。
+			const w = 1 - smootherstep((t - 0.42) / 0.58);
+			const waistWorld = worldRot(basis, inv, 0.24, 1.18, 0);
+			const waistInv = waistWorld.Inverse();
+			apply(j.waist, waistWorld, w);
+			apply(j.neck, worldRot(basis, inv, 0.02, 0, 0).mul(waistInv), w);
+			apply(j.rightShoulder, worldRot(basis, inv, 1.18, 0.84, -0.44).mul(waistInv), w);
+			apply(j.rightElbow, worldRot(basis, inv, 0.16, 0, 0), w);
+			apply(j.leftShoulder, worldRot(basis, inv, 0.82, -0.48, -0.68).mul(waistInv), w);
+			apply(j.leftElbow, worldRot(basis, inv, 0.28, 0, 0), w);
+		}
 	}
 	return true;
+}
+
+/** 回傳目前進行中技能的種類，供控制器決定長柄武器握點模式（例如衝鋒前指或揮擊原握點）。 */
+export function activeSkillPoseKind(model: Model): PoseKind | undefined {
+	return posesByModel.get(model)?.kind;
 }
 
 export function hasActiveSkillPose(model: Model): boolean {

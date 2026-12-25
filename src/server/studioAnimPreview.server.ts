@@ -1,7 +1,9 @@
-// 伺服器：Studio 專用「一鍵展示弓兵／展示槍兵」預覽生成工具（嚴格限定 RunService.IsStudio()，正式服與測試場完全不啟用）。
+// 伺服器：Studio 專用四兵種（弓兵／槍兵／重甲菁英／張遼）一鍵預覽生成工具（嚴格限定 RunService.IsStudio()，正式服與測試場完全不啟用）。
 import { ANIM_PREVIEW_TAG, ANIM_PROFILE_ATTR, type EnemyAnimProfileId } from "shared/enemyAnimProfiles";
 import { attachBanditSpear } from "./enemies";
 import { attachRangedVisual } from "./enemySkills";
+import { generalModel } from "./generalModel";
+import { attachZhangliaoHalberd } from "./zhangliaoHalberd";
 
 const RunService = game.GetService("RunService");
 
@@ -19,17 +21,20 @@ if (RunService.IsStudio()) {
 		readonly id: EnemyAnimProfileId;
 		readonly label: string;
 		readonly avatarTemplate: string;
+		readonly enemyKind: "normal" | "elite" | "general";
 		readonly role: "ranged" | "melee";
+		readonly charId?: string;
 		readonly scale: number;
 		readonly attachVisual: (model: Model) => void;
 	}
 
-	/** 預留可擴充兵種展示表：未來加「展示精英」「展示張遼」只需新增一筆設定。 */
-	const PREVIEW_PRESETS: Partial<Record<EnemyAnimProfileId, PreviewPreset>> = {
+	/** 四兵種 Studio 動作展示設定表。 */
+	const PREVIEW_PRESETS: Record<EnemyAnimProfileId, PreviewPreset> = {
 		bow_archer: {
 			id: "bow_archer",
 			label: "展示用黃巾弓兵",
 			avatarTemplate: "xiaobing_huangjin",
+			enemyKind: "normal",
 			role: "ranged",
 			scale: 1,
 			attachVisual: attachRangedVisual,
@@ -38,9 +43,31 @@ if (RunService.IsStudio()) {
 			id: "spear_infantry",
 			label: "展示用黃巾長槍兵",
 			avatarTemplate: "xiaobing_huangjin",
+			enemyKind: "normal",
 			role: "melee",
 			scale: 1,
 			attachVisual: attachBanditSpear,
+		},
+		heavy_elite: {
+			id: "heavy_elite",
+			label: "展示用重甲菁英",
+			avatarTemplate: "xiaobing_huangjin_boss",
+			enemyKind: "elite",
+			role: "melee",
+			scale: 1.3,
+			attachVisual: attachBanditSpear,
+		},
+		polearm_boss: {
+			id: "polearm_boss",
+			label: "展示用關主張遼",
+			avatarTemplate: "zhangliao",
+			enemyKind: "general",
+			role: "melee",
+			charId: "zhangliao",
+			scale: 1.5,
+			attachVisual: (model) => {
+				attachZhangliaoHalberd(model);
+			},
 		},
 	};
 
@@ -72,15 +99,20 @@ if (RunService.IsStudio()) {
 		return hit ? hit.Position.Y : fallbackY;
 	}
 
+	function clonePreviewAvatar(preset: PreviewPreset): Model | undefined {
+		const tpl = ServerStorage.FindFirstChild("Avatars")?.FindFirstChild(preset.avatarTemplate);
+		if (tpl && tpl.IsA("Model")) return tpl.Clone();
+		if (preset.charId) return generalModel(preset.charId, Color3.fromRGB(160, 42, 42));
+		return undefined;
+	}
+
 	function spawnPreviewModel(player: Player, preset: PreviewPreset): Model | undefined {
 		const ch = player.Character;
 		const playerRoot = ch?.FindFirstChild("HumanoidRootPart");
 		if (!ch || !playerRoot?.IsA("BasePart")) return undefined;
 
-		const tpl = ServerStorage.FindFirstChild("Avatars")?.FindFirstChild(preset.avatarTemplate);
-		if (!tpl || !tpl.IsA("Model")) return undefined;
-
-		const model = tpl.Clone();
+		const model = clonePreviewAvatar(preset);
+		if (!model) return undefined;
 		model.Name = `StudioPreview_${preset.id}`;
 
 		for (const d of model.GetDescendants()) {
@@ -111,12 +143,12 @@ if (RunService.IsStudio()) {
 			hum.SetStateEnabled(st, false);
 		}
 
-		// 在玩家正前方約 8 格地面生成，面朝玩家右側方便從側面近距離檢視拉弓、箭筒與刺槍術。
+		// 在玩家正前方約 9 格地面生成，面朝玩家右側方便近距離檢視四兵種動作與武器握點。
 		const look = playerRoot.CFrame.LookVector;
 		const flatFwd = new Vector3(look.X, 0, look.Z);
 		const fwd = flatFwd.Magnitude > 0.05 ? flatFwd.Unit : new Vector3(0, 0, -1);
 		const sideFace = fwd.Cross(Vector3.yAxis).Unit;
-		const rawPos = playerRoot.Position.add(fwd.mul(8));
+		const rawPos = playerRoot.Position.add(fwd.mul(preset.scale >= 1.4 ? 10 : 8));
 		const playerHum = ch.FindFirstChildOfClass("Humanoid");
 		const fallbackFloorY = playerRoot.Position.Y - (playerHum ? playerHum.HipHeight + playerRoot.Size.Y * 0.5 : 3);
 		const floorY = resolveGroundPosition(ch, rawPos, fallbackFloorY);
@@ -125,7 +157,9 @@ if (RunService.IsStudio()) {
 		model.PivotTo(CFrame.lookAt(spawnPos, spawnPos.add(sideFace)));
 
 		model.SetAttribute(ANIM_PROFILE_ATTR, preset.id);
+		model.SetAttribute("EnemyKind", preset.enemyKind);
 		model.SetAttribute("EnemyRole", preset.role);
+		if (preset.charId) model.SetAttribute("CharId", preset.charId);
 		model.Parent = Workspace;
 
 		// 先 Parent 到 Workspace 再掛武器並啟動 R15 基礎待機軌，與實戰敵人一致。
@@ -158,7 +192,6 @@ if (RunService.IsStudio()) {
 		if (action !== "toggle") return;
 		const presetId = (typeIs(presetArg, "string") ? presetArg : "bow_archer") as EnemyAnimProfileId;
 		const preset = PREVIEW_PRESETS[presetId] ?? PREVIEW_PRESETS.bow_archer;
-		if (!preset) return;
 
 		const currentPreset = activePresetByUserId.get(player.UserId);
 		if (currentPreset === preset.id && activeByUserId.has(player.UserId)) {
