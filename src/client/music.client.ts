@@ -98,7 +98,7 @@ game.GetService("RunService").Heartbeat.Connect((dt) => {
 	const fieldTargetVol = active === field ? (inDungeon ? (bossEnraged ? 0.115 : 0.088) : 0.057) : 0;
 	const fieldTargetSpeed = inDungeon ? (bossEnraged ? 1.18 : 1.08) : 1.0;
 
-	fade(city, active === city ? 0.073 : 0, step * 0.073);
+	fade(city, active === city ? 0.231 : 0, step * 0.231);
 	fade(field, fieldTargetVol, step * math.max(0.057, math.max(fieldTargetVol, field.Volume)));
 
 	if (math.abs(fieldTargetSpeed - field.PlaybackSpeed) > 0.0005) {
