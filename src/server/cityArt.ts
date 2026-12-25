@@ -164,9 +164,6 @@ function avenue(root: Instance, index: number) {
 		piece(root, at(entry,s*(ROAD_WIDTH/2+0.5),0.34,-length/2),1,0.44,length,stone,mat.Cobblestone);
 		piece(root, at(cf,s*(PLOT_WIDTH/2-1),0.32,0),2,0.16,PLOT_DEPTH,stone,mat.Slate);
 		piece(root, at(cf,0,0.32,s*39),68,0.16,2,stone,mat.Slate);
-		for (const h of [0.6, 1.2, 1.8]) {
-			piece(root, at(entry,s*22,0.28,h*0.7),25,0.3,0.33,ivory);
-		}
 		const post = at(entry,s*7.5,0,-length+6);
 		piece(root, at(post,0,2.9,0),0.55,5.8,0.55,timber,mat.Wood);
 		piece(root, at(post,0,0.95,0),1.45,1.9,1.45,stone,mat.Slate);
@@ -186,16 +183,8 @@ function avenue(root: Instance, index: number) {
 		lantern(root,at(hall,x,8,-3));
 	}
 	for (const s of sides) {
-		const wall = at(entry,s*23,0,0);
-		piece(root,at(wall,0,1,0),23,1.6,1.6,stone,mat.Cobblestone);
-		piece(root,at(wall,0,2,0),23,0.42,2,ivory,mat.Limestone);
-		piece(root,at(wall,0,3.65,0),23,0.45,0.55,red,mat.Wood);
-		for (const x of [-11,0,11]) {
-			piece(root,at(wall,x,3,0),0.86,2.5,0.86,timber,mat.Wood);
-			piece(root,at(wall,x,4.36,0),1.1,0.4,1.1,gold);
-		}
-		// The tree on the tower's side stands further out, so it does not hide the arrow tower.
-		tree(root,at(cf,s < 0 ? -33 : 28,0,s < 0 ? -15 : -23),10,index%2 === 0);
+		// The tree on the tower's side stands further out so it does not hide the arrow tower, while staying clear of the left wall.
+		tree(root,at(cf,s < 0 ? -30.5 : 28,0,s < 0 ? -15 : -23),10,index%2 === 0);
 	}
 	const garden = new CFrame(polarAt(98,index*30+15));
 	tree(root, garden, 12+index%3, index%3 !== 1);
