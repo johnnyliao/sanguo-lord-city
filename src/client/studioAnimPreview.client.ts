@@ -43,7 +43,7 @@ if (RunService.IsStudio()) {
 			bow_archer: [
 				{ key: "idle", badge: "1/4 待機（左手持弓・右手垂放）", head: "① 待機：左手持弓・右手垂放" },
 				{ key: "alert", badge: "2/4 警戒（左手備戰・右手扶弦）", head: "② 警戒：左手備戰・右手扶弦" },
-				{ key: "shoot", badge: "3/4 拉弓射箭（抽箭→V字拉弦→收弓）", head: "③ 拉弓射箭：抽箭 → 拉滿 → 放箭" },
+				{ key: "shoot", badge: "3/4 奧運反曲弓（抽箭翻弓→80°T字高肘滿弓＋聚風→點頭殘心）", head: "③ 奧運反曲弓：抽箭翻弓 → T字高肘滿弓 → 點頭殘心" },
 				{ key: "bash", badge: "4/4 貼臉普攻（雙手拿弓揮擊）", head: "④ 貼臉普攻：雙手拿弓橫掃" },
 			],
 			spear_infantry: [

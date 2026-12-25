@@ -157,15 +157,26 @@ function applyAdditiveJoint(joint: EnemyJoint | undefined, ownWorldRot: CFrame, 
 	frameTargets.set(joint, weight >= 0.999 ? composed : base.Lerp(composed, weight));
 }
 
-/** 統一將本幀期望姿勢以指數阻尼（1 - exp(-dt * rate)）平滑寫入所有關節，消除狀態切換硬切。 */
+/** 統一將本幀期望姿勢以指數阻尼（1 - exp(-dt * rate)）平滑寫入有介入的關節，未介入的關節（如奔跑雙腿）零延遲交由 Animator。 */
 function commitSmoothedJoints(entry: TrackedEnemy, dt: number, smoothRate: number): void {
 	const alpha = 1 - math.exp(-math.clamp(dt, 0, 0.1) * smoothRate);
 	for (const j of entry.joints.all) {
 		if (!j.Parent) continue;
-		const base = j.Transform;
-		const target = frameTargets.get(j) ?? base;
+		const targeted = frameTargets.get(j);
 		const prev = entry.jointStates.get(j);
+		if (targeted === undefined && prev === undefined) continue;
+		const base = j.Transform;
+		const target = targeted ?? base;
 		const smoothed = prev !== undefined ? prev.Lerp(target, alpha) : base.Lerp(target, alpha);
+		if (targeted === undefined) {
+			const posDiff = smoothed.Position.sub(base.Position).Magnitude;
+			const lookDiff = 1 - math.min(1, math.abs(smoothed.LookVector.Dot(base.LookVector)));
+			const upDiff = 1 - math.min(1, math.abs(smoothed.UpVector.Dot(base.UpVector)));
+			if (posDiff < 0.004 && lookDiff < 0.0005 && upDiff < 0.0005) {
+				entry.jointStates.delete(j);
+				continue;
+			}
+		}
 		entry.jointStates.set(j, smoothed);
 		if (synced.get(j) === undefined) synced.set(j, base);
 		j.Transform = smoothed;
