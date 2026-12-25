@@ -104,6 +104,14 @@ export function playSlamImpact(kind: "slam" | "shockwave" | "chargeEnd", dist: n
 	playLayer("pow_boom", { volume: 0.26, speed: 1.12, maxLen: 0.48, dist, maxDist: 130 });
 }
 
+/** 張遼半血魔化變身起手蓄力聚氣音（僅沿用 sfx.ts 既有已驗證音檔）。 */
+export function playBossTransformCharge(dist: number): void {
+	if (!allowGap("boss_transform", 1.2)) return;
+	playLayer("pow_suck", { volume: 0.42, speed: 0.68, maxLen: 1.45, dist, maxDist: 165 });
+	playLayer("pow_rumble", { volume: 0.36, speed: 0.72, maxLen: 1.9, dist, maxDist: 165 });
+	playLayer("zhugeliang_charge", { volume: 0.34, speed: 0.78, maxLen: 1.85, dist, maxDist: 165 });
+}
+
 /** 張遼二階段狂暴怒吼與震響音。 */
 export function playBossEnrage(dist: number): void {
 	if (!allowGap("boss_enrage", 0.8)) return;

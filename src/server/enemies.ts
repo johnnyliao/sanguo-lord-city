@@ -15,10 +15,13 @@ import { attachEnemyWeapon, npcHit, npcSweep } from "./enemyWeapon";
 import { generalModel } from "./generalModel";
 import {
 	attachRangedVisual,
+	beginBossTransform,
 	cancelEnemySkill,
 	hasSuperArmor,
 	initEnemySkills,
+	isBossTransforming,
 	onEnemyDamaged,
+	shouldTriggerBossTransform,
 	stepEnemySkill,
 	stepProjectiles,
 	type EnemyRole,
@@ -694,7 +697,7 @@ function step(dt: number): void {
 		}
 		// Server-led smooth braking near meleeGap: stop MoveTo cleanly and apply only gentle damped pushback when overlapping.
 		const foe = e.target;
-		if (foe?.Parent) {
+		if (foe?.Parent && !isBossTransforming(e.model)) {
 			const delta = e.root.Position.sub(foe.Position);
 			const away = new Vector3(delta.X, 0, delta.Z);
 			const short = meleeGap(e.kind) - away.Magnitude;
@@ -847,6 +850,13 @@ function spawnEnemy(
 		if (kind === "general") task.defer(() => onDied(e));
 		else onDied(e);
 	});
+	model.AncestryChanged.Connect((_, parent) => {
+		if (parent !== undefined || e.dead) return;
+		e.dead = true;
+		enemies.delete(model);
+		cancelSwing(e);
+		cancelEnemySkill(e, true);
+	});
 	if (loop === undefined) loop = RunService.Heartbeat.Connect(step);
 	return model;
 }
@@ -931,9 +941,30 @@ export function damageEnemy(model: Model, amount: number, attacker: Player, seco
 	if (e === undefined || e.dead) return;
 	const before = e.humanoid.Health;
 	if (before <= 0 || amount <= 0) return;
+	// 副本關主半血魔化變身期間完全無敵：不扣血、不觸發死亡。
+	if (isBossTransforming(model)) return;
 	e.lastAttacker = attacker;
 	const attackerRoot = attacker.Character?.FindFirstChild("HumanoidRootPart");
 	if (attackerRoot !== undefined && attackerRoot.IsA("BasePart")) e.lastHitDir = hitDirection(e, attackerRoot.Position) ?? e.lastHitDir;
+	const lockHp = shouldTriggerBossTransform(e, before, amount);
+	if (lockHp !== undefined) {
+		const dealt = math.max(0, before - lockHp);
+		cancelSwing(e);
+		e.pullCenter = undefined;
+		e.nudge = undefined;
+		e.standingUp = undefined;
+		e.stunUntil = 0;
+		if (e.humanoid.PlatformStand || e.root.CFrame.UpVector.Y < 0.85) {
+			e.root.CFrame = standUpTarget(e);
+		}
+		e.humanoid.PlatformStand = false;
+		beginBossTransform(e, lockHp);
+		if (e.kind === "general" && dealt > 0) recordHit(model, attacker, dealt);
+		if (secondary && dealt > 0 && attacker.Parent === Players) {
+			field.Hit.FireClient(attacker, model, dealt, e.root.Position, undefined, undefined, -1);
+		}
+		return;
+	}
 	e.humanoid.TakeDamage(amount);
 	onEnemyDamaged(e);
 	// TakeDamage can leave Health negative until the next simulation step.

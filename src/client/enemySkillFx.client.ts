@@ -7,10 +7,13 @@ import {
 	type EnemyTelegraphPayload,
 	type PerfectDodgePayload,
 } from "shared/enemySkillNet";
+import { clearBossTransformFx, playBossTransformBurstFx, playBossTransformFx } from "./bossTransformFx";
+import { shake } from "./camera";
 import {
 	playArrowHit,
 	playArrowRelease,
 	playBossEnrage,
+	playBossTransformCharge,
 	playSlamImpact,
 	playTelegraphAlert,
 } from "./combatSfx";
@@ -18,10 +21,13 @@ import {
 	cancelEnemySkillPose,
 	clearAllEnemySkillPoses,
 	onEnemySkillImpactPose,
+	startBossTransformPose,
 	startEnemySkillPose,
 } from "./enemySkillPose";
 import { cleanupPerfectDodgeFx, playPerfectDodgeFx } from "./perfectDodgeFx";
 
+const Debris = game.GetService("Debris");
+const GuiService = game.GetService("GuiService");
 const Players = game.GetService("Players");
 const RunService = game.GetService("RunService");
 const TweenService = game.GetService("TweenService");
@@ -154,6 +160,7 @@ function clearAllTelegraphs(): void {
 	}
 	activeTelegraphs.clear();
 	clearAllEnemySkillPoses();
+	clearBossTransformFx();
 	cleanupPerfectDodgeFx();
 	player.FindFirstChildOfClass("PlayerGui")?.FindFirstChild("BossEnrageBanner")?.Destroy();
 }
@@ -514,6 +521,27 @@ function playProjectile(origin: Vector3, endPos: Vector3, speed: number, id?: nu
 	});
 }
 
+/** 變身爆發氣浪推開（水平物理 LinearVelocity，不扣血、不跳紅字、撞牆自動擋下）。 */
+function applyTransformPush(velocity: Vector3): void {
+	const ch = player.Character;
+	const root = ch?.FindFirstChild("HumanoidRootPart");
+	const hum = ch?.FindFirstChildOfClass("Humanoid");
+	if (!root?.IsA("BasePart") || root.Anchored || !hum || hum.Health <= 0 || hum.PlatformStand) return;
+	root.FindFirstChild("BossTransformPush")?.Destroy();
+	const att = new Instance("Attachment");
+	att.Name = "BossTransformPush";
+	att.Parent = root;
+	const lv = new Instance("LinearVelocity");
+	lv.Attachment0 = att;
+	lv.RelativeTo = Enum.ActuatorRelativeTo.World;
+	lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector;
+	lv.VectorVelocity = new Vector3(velocity.X, 0, velocity.Z);
+	lv.MaxForce = 50000;
+	lv.Parent = att;
+	Debris.AddItem(lv, 0.22);
+	Debris.AddItem(att, 0.22);
+}
+
 function attachBossEnrageAura(boss: Model): void {
 	if (!boss.Parent || boss.FindFirstChild("BossEnrageAura")) return;
 	const hl = new Instance("Highlight");
@@ -558,9 +586,22 @@ remotes.Impact.OnClientEvent.Connect((p: EnemyImpactPayload) => {
 		playSlamBurst(p.origin, 5, Color3.fromRGB(255, 150, 90), p.enemyModel);
 		return;
 	}
+	if (p.kind === "transform" && p.enemyModel) {
+		const dur = p.duration ?? 2.2;
+		playBossTransformCharge(dist);
+		startBossTransformPose(p.enemyModel, dur);
+		playBossTransformFx(fxFolder, p.enemyModel, p.origin, floorYAt(p.origin, p.enemyModel), dur);
+		return;
+	}
 	if (p.kind === "enrage") {
 		playBossEnrage(dist);
-		playSlamBurst(p.origin, 16, GOLD_ENRAGE, p.enemyModel);
+		const burstR = p.radius ?? 16;
+		playSlamBurst(p.origin, burstR, GOLD_ENRAGE, p.enemyModel);
+		if (p.radius !== undefined) {
+			playBossTransformBurstFx(fxFolder, p.origin, floorYAt(p.origin, p.enemyModel), burstR);
+		}
+		if (p.pushVelocity !== undefined) applyTransformPush(p.pushVelocity);
+		if (dist <= 55 && !GuiService.ReducedMotionEnabled) shake(0.35, 0.32);
 		if (p.enemyModel) attachBossEnrageAura(p.enemyModel);
 		if (p.label && dist <= 150) {
 			showEnrageBanner(p.label);

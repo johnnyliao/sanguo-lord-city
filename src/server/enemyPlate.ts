@@ -177,3 +177,13 @@ export function attachEnemyPlate(model: Model, name: string, kind: EnemyKind, fa
 		}
 	});
 }
+
+/** 關主動態縮放（例如半血魔化 1.5x → 1.7x）後同步更新血條離頭頂的高度。 */
+export function updateEnemyPlateScale(model: Model): void {
+	const head = model.FindFirstChild("Head");
+	if (head === undefined || !head.IsA("BasePart")) return;
+	const gui = head.FindFirstChild("EnemyPlate");
+	if (gui !== undefined && gui.IsA("BillboardGui")) {
+		gui.StudsOffsetWorldSpace = new Vector3(0, HEAD_OFFSET * model.GetScale(), 0);
+	}
+}

@@ -9,7 +9,8 @@ import {
 	type EnemyTelegraphPayload,
 } from "shared/enemySkillNet";
 import { applyBlow } from "./contribution";
-import { npcHit, npcSweep } from "./enemyWeapon";
+import { updateEnemyPlateScale } from "./enemyPlate";
+import { attachEnemyWeapon, npcHit, npcSweep } from "./enemyWeapon";
 
 const Players = game.GetService("Players");
 const Workspace = game.GetService("Workspace");
@@ -126,10 +127,18 @@ interface ExtraRing {
 	knock: number;
 }
 
+interface BossTransformState {
+	startedAt: number;
+	lockHp: number;
+	mutated: boolean;
+	burst: boolean;
+}
+
 interface SkillState {
 	nextSkillAt: number;
 	rotation: number;
 	phase2: boolean;
+	transform?: BossTransformState;
 	active?: ActiveSkill;
 	extraRings: ExtraRing[];
 	lastEliteSkill: "sector" | "lane";
@@ -154,6 +163,11 @@ interface Projectile {
 export type PerfectDodgeReducer = (player: Player, seconds: number) => { reducedSec: number; remainingCd: number };
 const PERFECT_DODGE_CD_REDUCE = 2;
 const PERFECT_DODGE_THROTTLE = 0.6;
+const BOSS_TRANSFORM_DUR = 2.2;
+const BOSS_TRANSFORM_MUTATE_AT = 1.1;
+const BOSS_TRANSFORM_BURST_AT = 2.0;
+const BOSS_PHASE2_SCALE = 1.7;
+const BOSS_TRANSFORM_PUSH_RADIUS = 14;
 let perfectDodgeReducer: PerfectDodgeReducer | undefined;
 const lastPerfectDodge = new Map<Player, number>();
 
@@ -512,17 +526,154 @@ export function cancelEnemySkill(e: SkillHost, fullCleanup = true): void {
 		s.extraRings = [];
 	}
 	if (fullCleanup) {
+		if (s?.transform) {
+			s.transform = undefined;
+			e.model.SetAttribute("BossTransforming", undefined);
+		}
 		states.delete(e.model);
 		phase2Hooks.delete(e.model);
 	}
 }
 
-/** 敵人受傷時呼叫：檢查關主是否跌破 50% 血量進入二階段狂暴。 */
+/** 該敵人是否正處於半血無敵變身演出期間。 */
+export function isBossTransforming(model: Model): boolean {
+	return states.get(model)?.transform !== undefined;
+}
+
+/** 副本關主首次即將被打至 <= 50% 血量時，回傳應鎖定的半血數值；否則回傳 undefined。 */
+export function shouldTriggerBossTransform(e: SkillHost, beforeHp: number, incomingDamage: number): number | undefined {
+	if (e.dead || e.kind !== "general") return undefined;
+	if (e.model.GetAttribute("BossTransformable") !== true) return undefined;
+	const s = states.get(e.model);
+	if (!s || s.phase2 || s.transform !== undefined) return undefined;
+	const lockHp = math.ceil(e.humanoid.MaxHealth * 0.5);
+	if (beforeHp - incomingDamage > lockHp) return undefined;
+	return lockHp;
+}
+
+/** 啟動副本關主 2.2 秒鎖血無敵魔化變身演出（取消所有前搖與排隊紅圈）。 */
+export function beginBossTransform(e: SkillHost, lockHp: number): void {
+	const s = states.get(e.model);
+	if (!s || s.phase2 || s.transform !== undefined) return;
+	cancelEnemySkill(e, false);
+	stopMotion(e);
+	e.root.AssemblyLinearVelocity = Vector3.zero;
+	e.root.AssemblyAngularVelocity = Vector3.zero;
+	e.humanoid.Health = lockHp;
+	e.model.SetAttribute("BossTransforming", true);
+	s.transform = {
+		startedAt: os.clock(),
+		lockHp,
+		mutated: false,
+		burst: false,
+	};
+	broadcastImpact(e.model, e.root.Position, {
+		kind: "transform",
+		origin: e.root.Position,
+		enemyModel: e.model,
+		duration: BOSS_TRANSFORM_DUR,
+	});
+}
+
+function applyBossTransformMutation(e: SkillHost): void {
+	if (!e.model.Parent || e.dead) return;
+	const beforeScale = math.max(e.model.GetScale(), 0.05);
+	const footDrop = e.humanoid.HipHeight + e.root.Size.Y * 0.5;
+	// 先卸掉舊武器再放大，避免 ScaleTo 造成雙重縮放或握點偏移，再以最終 1.7x 重新掛載。
+	e.model.FindFirstChild("Weapon")?.Destroy();
+	e.model.ScaleTo(BOSS_PHASE2_SCALE);
+	const afterScale = e.model.GetScale();
+	const liftY = footDrop * (afterScale / beforeScale - 1);
+	if (liftY > 0) {
+		e.model.PivotTo(e.model.GetPivot().add(new Vector3(0, liftY, 0)));
+	}
+	const charId = e.model.GetAttribute("CharId");
+	if (typeIs(charId, "string")) attachEnemyWeapon(e.model, charId);
+	updateEnemyPlateScale(e.model);
+	e.model.SetAttribute("MutationId", "demon");
+	CollectionService.AddTag(e.model, "MutationFx");
+}
+
+function broadcastTransformBurst(e: SkillHost): void {
+	const origin = e.root.Position;
+	const label = "關主 張遼 魔化狂暴！";
+	for (const p of Players.GetPlayers()) {
+		if (!visibleTo(e.model, p)) continue;
+		const ch = p.Character;
+		const root = ch?.FindFirstChild("HumanoidRootPart");
+		if (!root?.IsA("BasePart")) continue;
+		const rel = root.Position.sub(origin);
+		if (rel.Magnitude > CFG.broadcastRange) continue;
+		const hum = ch?.FindFirstChildOfClass("Humanoid");
+		const flat = new Vector3(rel.X, 0, rel.Z);
+		const flatDist = flat.Magnitude;
+		let pushVelocity: Vector3 | undefined;
+		if (
+			hum &&
+			hum.Health > 0 &&
+			p.GetAttribute("Capturing") !== true &&
+			math.abs(rel.Y) <= 8 &&
+			flatDist <= BOSS_TRANSFORM_PUSH_RADIUS
+		) {
+			const dir = flatDist > 0.1 ? flat.Unit : flatUnit(e.root.CFrame.LookVector);
+			const speed = 22 + 12 * (1 - math.clamp(flatDist / BOSS_TRANSFORM_PUSH_RADIUS, 0, 1));
+			pushVelocity = dir.mul(speed);
+		}
+		remotes.Impact.FireClient(p, {
+			kind: "enrage",
+			origin,
+			radius: BOSS_TRANSFORM_PUSH_RADIUS,
+			enemyModel: e.model,
+			label,
+			pushVelocity,
+		});
+	}
+}
+
+function stepBossTransform(e: SkillHost, s: SkillState, now: number): void {
+	const tr = s.transform;
+	if (!tr) return;
+	const elapsed = now - tr.startedAt;
+	stopMotion(e);
+	if (e.humanoid.Health < tr.lockHp) e.humanoid.Health = tr.lockHp;
+	const curVel = e.root.AssemblyLinearVelocity;
+	e.root.AssemblyLinearVelocity = new Vector3(0, math.min(0, curVel.Y), 0);
+	e.root.AssemblyAngularVelocity = Vector3.zero;
+
+	if (!tr.mutated && elapsed >= BOSS_TRANSFORM_MUTATE_AT) {
+		tr.mutated = true;
+		applyBossTransformMutation(e);
+	}
+	if (!tr.burst && elapsed >= BOSS_TRANSFORM_BURST_AT) {
+		tr.burst = true;
+		broadcastTransformBurst(e);
+		const hook = phase2Hooks.get(e.model);
+		if (hook) {
+			phase2Hooks.delete(e.model);
+			task.spawn(hook);
+		}
+	}
+	if (elapsed >= BOSS_TRANSFORM_DUR) {
+		s.transform = undefined;
+		e.model.SetAttribute("BossTransforming", undefined);
+		s.phase2 = true;
+		e.model.SetAttribute("BossPhase2", true);
+		e.humanoid.WalkSpeed *= 1.15;
+		e.humanoid.AutoRotate = true;
+		s.nextSkillAt = now + 1.2;
+	}
+}
+
+/** 敵人受傷時呼叫：檢查關主是否跌破 50% 血量進入二階段狂暴（可變身副本關主改走 2.2 秒無敵變身）。 */
 export function onEnemyDamaged(e: SkillHost): void {
 	if (e.dead || e.kind !== "general") return;
 	const s = states.get(e.model);
-	if (!s || s.phase2) return;
+	if (!s || s.phase2 || s.transform !== undefined) return;
 	if (e.humanoid.Health <= 0 || e.humanoid.Health > e.humanoid.MaxHealth * 0.5) return;
+	if (e.model.GetAttribute("BossTransformable") === true) {
+		beginBossTransform(e, math.ceil(e.humanoid.MaxHealth * 0.5));
+		return;
+	}
 	s.phase2 = true;
 	e.model.SetAttribute("BossPhase2", true);
 	e.humanoid.WalkSpeed *= 1.15;
@@ -1025,8 +1176,13 @@ function stepActive(e: SkillHost, s: SkillState, now: number, dt: number): void 
 export function stepEnemySkill(e: SkillHost, now: number, dt: number): boolean {
 	const s = states.get(e.model);
 	if (!s) return false;
+	if (s.transform !== undefined) {
+		stepBossTransform(e, s, now);
+		return true;
+	}
 	if (e.kind === "general" && !s.phase2 && e.humanoid.Health <= e.humanoid.MaxHealth * 0.5) {
 		onEnemyDamaged(e);
+		if (s.transform !== undefined) return true;
 	}
 	if (s.extraRings.size() > 0) stepExtraRings(e, s, now);
 	if (s.active) {
@@ -1045,5 +1201,5 @@ export function stepEnemySkill(e: SkillHost, now: number, dt: number): boolean {
 export function hasSuperArmor(e: SkillHost): boolean {
 	if (e.kind === "normal") return false;
 	const s = states.get(e.model);
-	return s?.active !== undefined;
+	return s?.active !== undefined || s?.transform !== undefined;
 }
