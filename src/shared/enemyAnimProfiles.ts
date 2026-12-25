@@ -87,6 +87,8 @@ export interface EnemySkillPoseParams {
 
 export interface EnemyAimLineParams {
 	readonly enterDuration: number;
+	readonly rootYaw?: number;
+	readonly rootDip?: number;
 	readonly waistYaw: number;
 	readonly waistPitch?: number;
 	readonly neckCounterYaw?: number;
@@ -95,7 +97,7 @@ export interface EnemyAimLineParams {
 	readonly rightElbowBase: number;
 	readonly rightElbowDraw: number;
 	readonly recoverDuration: number;
-	/** 啟用完整四段抽箭流程：背後抽箭 → 搭箭上弦 → 側身滿弓蓄勁 → 放箭後座力隨揮。 */
+	/** 啟用完整奧運反曲弓 T 字側身射箭流程：抽箭翻弓 → 下沉開步 80° T 字高右肘滿弓 → 聚氣定格 → 放箭點頭殘心隨揮。 */
 	readonly quiverDraw?: boolean;
 	readonly recoilLeftPitch?: number;
 	readonly followThroughRightPitch?: number;
@@ -259,21 +261,23 @@ export const ENEMY_ANIM_PROFILES: Record<EnemyAnimProfileId, EnemyAnimProfile> =
 			chargeRecoverDuration: 0.25,
 		},
 		aimLine: {
-			enterDuration: 0.18,
-			waistYaw: -0.64,
-			waistPitch: 0.07,
-			neckCounterYaw: 0.56,
-			leftShoulderPitch: 1.54,
-			rightShoulderPitch: 1.16,
-			rightElbowBase: 0.88,
-			rightElbowDraw: 0.76,
-			recoverDuration: 0.28,
+			enterDuration: 0.16,
+			rootYaw: -0.68,
+			rootDip: -0.16,
+			waistYaw: -0.68,
+			waistPitch: 0.0,
+			neckCounterYaw: 1.36,
+			leftShoulderPitch: 1.57,
+			rightShoulderPitch: 1.25,
+			rightElbowBase: 1.25,
+			rightElbowDraw: 1.37,
+			recoverDuration: 0.32,
 			quiverDraw: true,
-			recoilLeftPitch: 0.14,
-			followThroughRightPitch: 0.52,
-			followThroughRightRoll: 0.78,
-			followThroughRightElbow: 0.56,
-			fullDrawTremor: 0.024,
+			recoilLeftPitch: 0.04,
+			followThroughRightPitch: 0.0,
+			followThroughRightRoll: 1.62,
+			followThroughRightElbow: 2.02,
+			fullDrawTremor: 0.008,
 		},
 		transform: {
 			enterDuration: 0.35,

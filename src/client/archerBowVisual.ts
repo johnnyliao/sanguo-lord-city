@@ -3,6 +3,7 @@
 import type { BowVisualState } from "./enemySkillPose";
 
 const Workspace = game.GetService("Workspace");
+const GuiService = game.GetService("GuiService");
 
 const COLORS = {
 	bowString: Color3.fromRGB(245, 238, 214),
@@ -10,10 +11,13 @@ const COLORS = {
 	head: Color3.fromRGB(214, 218, 224),
 	fletch: Color3.fromRGB(238, 202, 64),
 	glow: Color3.fromRGB(255, 192, 78),
+	windOuter: Color3.fromRGB(210, 245, 255),
+	windInner: Color3.fromRGB(255, 232, 168),
 };
 
 const TWANG_DURATION = 0.16;
 const FULL_DRAW_GLOW_THRESHOLD = 0.78;
+const WIND_SEGS_PER_RING = 4;
 
 interface BowVisualRig {
 	root: BasePart;
@@ -32,6 +36,9 @@ interface BowVisualRig {
 	fletchA: Part;
 	fletchB: Part;
 	glow: Part;
+	windOuter: Part[];
+	windInner: Part[];
+	windVisible: boolean;
 	arrowVisible: boolean;
 	stringSplit: boolean;
 	alignBlend: number;
@@ -128,6 +135,13 @@ function getOrCreateRig(model: Model): BowVisualRig | undefined {
 	const glow = makeVisualPart("NockArrowGlow", container, COLORS.glow, Enum.Material.Neon);
 	glow.Shape = Enum.PartType.Ball;
 
+	const windOuter: Part[] = [];
+	const windInner: Part[] = [];
+	for (let i = 0; i < WIND_SEGS_PER_RING; i++) {
+		windOuter.push(makeVisualPart(`WindGatherOuter_${i}`, container, COLORS.windOuter, Enum.Material.Neon));
+		windInner.push(makeVisualPart(`WindGatherInner_${i}`, container, COLORS.windInner, Enum.Material.Neon));
+	}
+
 	const rig: BowVisualRig = {
 		root: parts.root,
 		bowString: parts.bowString,
@@ -145,6 +159,9 @@ function getOrCreateRig(model: Model): BowVisualRig | undefined {
 		fletchA,
 		fletchB,
 		glow,
+		windOuter,
+		windInner,
+		windVisible: false,
 		arrowVisible: false,
 		stringSplit: false,
 		alignBlend: 0,
@@ -162,6 +179,60 @@ function setArrowVisible(rig: BowVisualRig, visible: boolean): void {
 	rig.fletchA.Transparency = tr;
 	rig.fletchB.Transparency = tr;
 	if (!visible) rig.glow.Transparency = 1;
+}
+
+function setWindVisible(rig: BowVisualRig, visible: boolean): void {
+	if (rig.windVisible === visible) return;
+	rig.windVisible = visible;
+	if (!visible) {
+		for (const p of rig.windOuter) p.Transparency = 1;
+		for (const p of rig.windInner) p.Transparency = 1;
+	}
+}
+
+/** 滿弓尾段在弓前／箭尖周圍呈現 2 道極細半透明聚氣微風環（向箭尖收束並柔順淡出）。 */
+function updateWindGatherRings(
+	rig: BowVisualRig,
+	centerCf: CFrame,
+	windGather: number,
+	now: number,
+	s: number,
+): void {
+	if (windGather <= 0.01 || GuiService.ReducedMotionEnabled) {
+		setWindVisible(rig, false);
+		return;
+	}
+	setWindVisible(rig, true);
+	const fade = math.sin(math.clamp(windGather, 0, 1) * math.pi);
+	const outerRadius = (1.35 - 0.72 * windGather) * s;
+	const innerRadius = (0.95 - 0.56 * windGather) * s;
+	const outerTr = math.clamp(0.88 - 0.48 * fade, 0.32, 0.96);
+	const innerTr = math.clamp(0.84 - 0.52 * fade, 0.26, 0.96);
+	const spinOuter = now * 7.5;
+	const spinInner = -now * 10.5;
+	const step = (math.pi * 2) / WIND_SEGS_PER_RING;
+
+	for (let i = 0; i < WIND_SEGS_PER_RING; i++) {
+		const a0 = spinOuter + i * step;
+		const segLenO = math.max(0.18 * s, outerRadius * 1.08);
+		const pO = rig.windOuter[i];
+		pO.Size = new Vector3(segLenO, 0.045 * s, 0.045 * s);
+		pO.CFrame = centerCf
+			.mul(new CFrame(0, 0, -0.35 * s * (1 - windGather)))
+			.mul(CFrame.Angles(0, 0, a0))
+			.mul(new CFrame(0, outerRadius, 0));
+		pO.Transparency = outerTr;
+
+		const a1 = spinInner + i * step + 0.4;
+		const segLenI = math.max(0.14 * s, innerRadius * 1.02);
+		const pI = rig.windInner[i];
+		pI.Size = new Vector3(segLenI, 0.038 * s, 0.038 * s);
+		pI.CFrame = centerCf
+			.mul(new CFrame(0, 0, -0.18 * s * (1 - windGather)))
+			.mul(CFrame.Angles(0, 0, a1))
+			.mul(new CFrame(0, innerRadius, 0));
+		pI.Transparency = innerTr;
+	}
 }
 
 function setStringSplit(rig: BowVisualRig, split: boolean): void {
@@ -191,9 +262,20 @@ function resolveAimDir(root: BasePart): Vector3 {
 	return flat.Magnitude > 0.01 ? flat.Unit : new Vector3(0, 0, -1);
 }
 
-/** 將弓身整體透過 WeaponGrip.C0 垂直對齊攻擊正前方（弓背朝前、弓弦朝射手、弓臂垂直地面）。 */
-function applyBowAlignment(rig: BowVisualRig, aimDir: Vector3, targetWeight: number, dt: number, s: number): CFrame {
-	const smoothAlpha = 1 - math.exp(-math.clamp(dt, 0, 0.1) * 14);
+/**
+ * 將弓身整體透過 WeaponGrip.C0 對齊攻擊正前方（弓背朝前、弓弦朝射手），
+ * 並支援抽箭起手腰際翻弓（bowRoll）與放箭瞬間殘心點頭＋阻尼微震（bowNodPitch）。
+ */
+function applyBowAlignment(
+	rig: BowVisualRig,
+	aimDir: Vector3,
+	targetWeight: number,
+	dt: number,
+	s: number,
+	bowRoll = 0,
+	bowNodPitch = 0,
+): CFrame {
+	const smoothAlpha = 1 - math.exp(-math.clamp(dt, 0, 0.1) * 16);
 	rig.alignBlend = rig.alignBlend + (math.clamp(targetWeight, 0, 1) - rig.alignBlend) * smoothAlpha;
 	if (rig.alignBlend < 0.003) rig.alignBlend = 0;
 
@@ -207,7 +289,9 @@ function applyBowAlignment(rig: BowVisualRig, aimDir: Vector3, targetWeight: num
 	}
 
 	const gripPos = rig.gripHand.Position.add(aimDir.mul(0.22 * s));
-	const desiredGripCf = CFrame.lookAt(gripPos, gripPos.add(aimDir), Vector3.yAxis);
+	const desiredGripCf = CFrame.lookAt(gripPos, gripPos.add(aimDir), Vector3.yAxis)
+		.mul(CFrame.Angles(0, 0, -bowRoll))
+		.mul(CFrame.Angles(-bowNodPitch, 0, 0));
 	const targetC0 = rig.gripHand.CFrame.Inverse().mul(desiredGripCf).mul(rig.origC1);
 	rig.gripWeld.C0 = rig.origC0.Lerp(targetC0, rig.alignBlend);
 	return rig.gripHand.CFrame.mul(rig.gripWeld.C0).mul(rig.origC1.Inverse());
@@ -235,11 +319,25 @@ export function updateArcherBowVisual(
 
 	const s = math.max(model.GetScale(), 0.1);
 	const aimDir = resolveAimDir(rig.root);
-	const gripCf = applyBowAlignment(rig, aimDir, effectiveAlign, dt, s);
+	let bowVib = 0;
+	if (state && state.phase === "recover" && state.recoverSec < TWANG_DURATION && !GuiService.ReducedMotionEnabled) {
+		const vt = state.recoverSec / TWANG_DURATION;
+		bowVib = math.sin(vt * math.pi * 5) * math.exp(-vt * 4.5) * 0.055;
+	}
+	const gripCf = applyBowAlignment(
+		rig,
+		aimDir,
+		effectiveAlign,
+		dt,
+		s,
+		state?.bowRoll ?? 0,
+		(state?.bowNodPitch ?? 0) + bowVib,
+	);
 
 	if (!state) {
 		setArrowVisible(rig, false);
 		setStringSplit(rig, false);
+		setWindVisible(rig, false);
 		return;
 	}
 
@@ -256,6 +354,7 @@ export function updateArcherBowVisual(
 
 	if (state.phase === "recover") {
 		setArrowVisible(rig, false);
+		setWindVisible(rig, false);
 		if (state.recoverSec < TWANG_DURATION) {
 			const twangT = state.recoverSec / TWANG_DURATION;
 			const osc = math.sin(twangT * math.pi * 3.5) * math.exp(-twangT * 4.5) * 0.32 * s;
@@ -312,8 +411,10 @@ export function updateArcherBowVisual(
 		} else {
 			rig.glow.Transparency = 1;
 		}
+		updateWindGatherRings(rig, shaftCf.mul(new CFrame(0, 0, -1.2 * s)), state.windGather ?? 0, now, s);
 	} else {
 		setArrowVisible(rig, false);
+		setWindVisible(rig, false);
 	}
 }
 
