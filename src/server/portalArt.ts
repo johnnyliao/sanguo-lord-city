@@ -1,5 +1,6 @@
 // 伺服器：星紋之門（傳送陣懸浮符文石環＋中央深紫星空底盤＋兩層反向慢轉星紋光環）。
 // 立在傳送陣背向主城的外側邊緣，不擋玩家站位或走道，全件 Anchored=true、無碰撞無查詢無陰影。
+// 只掛在野外傳送陣：市集傳送陣外側緊鄰異變祭壇（MutationAltar），不可在那裡立門（見 teleportService.buildPad）。
 import { GROUND_Y } from "shared/mapLayout";
 import { CITY_PROPS_GROUP } from "./collisionGroups";
 

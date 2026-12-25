@@ -15,6 +15,7 @@ import {
 	playArrowRelease,
 	playBossEnrage,
 	playBossTransformCharge,
+	playHeavyImpactSound,
 	playSlamImpact,
 	playTelegraphAlert,
 } from "./combatSfx";
@@ -558,6 +559,13 @@ function attachBossEnrageAura(boss: Model): void {
 	hum?.Died.Once(() => hl.Destroy());
 }
 
+/** Boss 重擊鏡頭震動：近距離全幅，隨距離線性衰減到 maxDist 歸零；遵守 ReducedMotionEnabled。 */
+function bossImpactShake(dist: number, amp: number, dur: number, maxDist: number): void {
+	if (GuiService.ReducedMotionEnabled || dist >= maxDist) return;
+	const k = math.clamp(1 - (dist / maxDist) * 0.8, 0.2, 1);
+	shake(amp * k, dur);
+}
+
 remotes.Impact.OnClientEvent.Connect((p: EnemyImpactPayload) => {
 	if (!p) return;
 	const dist = distToLocal(p.origin);
@@ -575,15 +583,18 @@ remotes.Impact.OnClientEvent.Connect((p: EnemyImpactPayload) => {
 	if (p.kind === "slam") {
 		const slamR = p.radius ?? 10;
 		playSlamImpact("slam", dist);
+		playHeavyImpactSound(dist, slamR >= 12 ? 1.1 : 1);
 		playSlamBurst(p.origin, slamR, RED_EDGE, p.enemyModel);
 		playDustShockwave(new Vector3(p.origin.X, floorYAt(p.origin, p.enemyModel), p.origin.Z), slamR, slamR >= 12 ? 1.15 : 0.95);
+		bossImpactShake(dist, 0.45, 0.3, 80);
 		return;
 	}
 	if (p.kind === "bossLand") {
 		const landR = p.radius ?? 13;
 		playSlamImpact("slam", dist);
 		playDustShockwave(new Vector3(p.origin.X, floorYAt(p.origin, p.enemyModel), p.origin.Z), landR, 1.25);
-		if (dist <= 65 && !GuiService.ReducedMotionEnabled) shake(0.22, 0.22);
+		playHeavyImpactSound(dist, 1);
+		bossImpactShake(dist, 0.5, 0.35, 90);
 		return;
 	}
 	if (p.kind === "shockwave") {
@@ -613,7 +624,8 @@ remotes.Impact.OnClientEvent.Connect((p: EnemyImpactPayload) => {
 			playDustShockwave(new Vector3(p.origin.X, burstFloorY, p.origin.Z), burstR, 1.35);
 		}
 		if (p.pushVelocity !== undefined) applyTransformPush(p.pushVelocity);
-		if (dist <= 55 && !GuiService.ReducedMotionEnabled) shake(0.35, 0.32);
+		if (p.radius !== undefined) playHeavyImpactSound(dist, 1.25);
+		bossImpactShake(dist, 0.65, 0.42, 95);
 		if (p.enemyModel) attachBossEnrageAura(p.enemyModel);
 		if (p.label && dist <= 150) {
 			showEnrageBanner(p.label);
