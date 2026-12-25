@@ -3,6 +3,7 @@
 // 只需在此呼叫 registerArenaTheme("hulao", builder) 註冊即可，無需修改 dungeon.server.ts。
 // 座標都是相對場地中心（地板頂面 y = 0），貼地裝飾一律 CanCollide／CanQuery／CanTouch = false。
 import type { ArenaThemeId, DungeonDef } from "shared/dungeons";
+import { buildChibiFireArena } from "./chibiFireArenaArt";
 
 export type ArenaBuilder = (model: Model, centre: Vector3, radius: number, def?: DungeonDef) => void;
 
@@ -210,6 +211,7 @@ function buildYellowTurbanArena(model: Model, centre: Vector3, radius: number): 
 
 const ARENA_BUILDERS: Record<ArenaThemeId, ArenaBuilder> = {
 	yellow_turban: buildYellowTurbanArena,
+	chibi_fire: buildChibiFireArena,
 };
 
 /** 註冊新的副本場地美術主題（例如 "hulao"、"chibi"）。 */

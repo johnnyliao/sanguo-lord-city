@@ -117,7 +117,7 @@ const homeAfterSpawn = new Map<Player, CFrame>();
 const lastRequest = new Map<Player, number>();
 const paid = new Set<string>();
 /** 以 UserId 記錄，重新加入同一台伺服器也不會重算。 */
-const rewardsToday = new Map<number, { day: number; count: number }>();
+const rewardsToday = new Map<string, { day: number; count: number }>();
 
 function send(player: Player, msg: DungeonStateMsg): void {
 	if (player.Parent === Players) remotes.DungeonState.FireClient(player, msg);
@@ -513,23 +513,26 @@ function closeRun(run: Run): void {
 }
 
 /** 今天的日序；順便清掉前幾天的領獎次數。 */
+function rewardDayKey(dungeonId: DungeonId, userId: number): string {
+	return `${dungeonId}:${userId}`;
+}
 function today(): number {
 	const day = math.floor(os.time() / DAY);
-	for (const [userId, seen] of rewardsToday) if (seen.day !== day) rewardsToday.delete(userId);
+	for (const [key, seen] of rewardsToday) if (seen.day !== day) rewardsToday.delete(key);
 	return day;
 }
-function usedToday(userId: number): number {
+function usedToday(dungeonId: DungeonId, userId: number): number {
 	const day = today();
-	const seen = rewardsToday.get(userId);
+	const seen = rewardsToday.get(rewardDayKey(dungeonId, userId));
 	return seen !== undefined && seen.day === day ? seen.count : 0;
 }
 
 /** 先記「已發」再加獎勵，所以重複呼叫也不會多發。回傳是否真的發了。 */
 function reward(run: Run, player: Player, gold: number, shards: number): boolean {
-	const used = usedToday(player.UserId);
+	const used = usedToday(run.def.id, player.UserId);
 	if (player.Parent !== Players || getProfile(player) === undefined || !canReward(run.id, player.UserId, used, paid, run.def)) return false;
 	paid.add(rewardKey(run.id, player.UserId));
-	rewardsToday.set(player.UserId, { day: today(), count: used + 1 });
+	rewardsToday.set(rewardDayKey(run.def.id, player.UserId), { day: today(), count: used + 1 });
 	updateProfile(player, (p) => {
 		p.coins += gold;
 		p.shards.common += shards;
@@ -607,7 +610,11 @@ function spawnBoss(run: Run, plan: WavePlan): Model {
 		scale: bossDef.scale,
 		mutationId: bossDef.mutationId,
 	});
-	if (bossDef.transformable === true) boss.SetAttribute("BossTransformable", true);
+	if (bossDef.transformable === true) {
+		boss.SetAttribute("BossTransformable", true);
+		if (bossDef.phase2Scale !== undefined) boss.SetAttribute("BossPhase2Scale", bossDef.phase2Scale);
+		if (bossDef.phase2MutationId !== undefined) boss.SetAttribute("BossPhase2MutationId", bossDef.phase2MutationId);
+	}
 	finishFight(boss);
 	boss.SetAttribute("BattleId", undefined);
 	boss.RemoveTag(BANTER_TAG);
@@ -893,7 +900,7 @@ for (const def of listDungeons()) {
 		if (reason !== undefined) return tell(player, reason);
 		send(player, {
 			kind: "menu", dungeonId: def.id, lobby: lobbyView(def.id),
-			rewardsLeft: math.max(0, def.rewards.rewardsPerDay - usedToday(player.UserId)),
+			rewardsLeft: math.max(0, def.rewards.rewardsPerDay - usedToday(def.id, player.UserId)),
 		});
 	});
 }
