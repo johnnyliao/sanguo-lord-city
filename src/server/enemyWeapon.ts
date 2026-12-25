@@ -5,6 +5,7 @@ import { strikeTrail, sweep } from "shared/strikeTrail";
 import { weaponTypeOf } from "shared/loadout";
 import { getFieldRemotes } from "shared/fieldNet";
 import { gripCFrame } from "shared/weaponGrip";
+import { attachZhangliaoHalberd } from "./zhangliaoHalberd";
 
 export function npcSweep(model: Model) {
 	const weapon = model.FindFirstChild("Weapon");
@@ -37,6 +38,8 @@ const ServerStorage = game.GetService("ServerStorage");
 
 /** Clones ServerStorage.Weapons.<charId> into `model`, welded by its RightGrip / LeftGrip attachments. Silent when there is none. */
 export function attachEnemyWeapon(model: Model, charId: string): void {
+	// 張遼：原本 ServerStorage.Weapons.zhangliao 是一對短斧，改掛程式化長柄戰戟（不 clone 原模板，避免重複）。
+	if (charId === "zhangliao" && attachZhangliaoHalberd(model)) return;
 	const template = ServerStorage.FindFirstChild("Weapons")?.FindFirstChild(charId);
 	if (template === undefined || !template.IsA("Model")) return;
 	const weapon = template.Clone();

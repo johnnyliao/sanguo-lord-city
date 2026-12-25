@@ -9,14 +9,15 @@ import {
 } from "shared/dungeonConfig";
 import { getDungeonRemotes, IN_DUNGEON, type DungeonScoreRow, type DungeonStateMsg, type LobbyView } from "shared/dungeonNet";
 import {
-	canEnter, canReward, computeDungeonGrade, getDungeonRewardForGrade, rewardKey, selfTestDungeonRules, TOTAL_WAVES, waveFor,
+	canEnter, canReward, computeDungeonGrade, getDungeonRewardForGrade, rewardKey, selfTestDungeonRules, hpMult, TOTAL_WAVES, waveFor,
 	type WavePlan,
 } from "shared/dungeonRules";
 import { MAP_RADIUS } from "shared/mapLayout";
 import { finishFight } from "./contribution";
 import { pushRoster } from "./displayService";
 import { dressArena } from "./dungeonArenaArt";
-import { EnemyDefeated, spawnBandit, spawnWildGeneral, withdrawGuard, type EnemyKind } from "./enemies";
+import { EnemyDefeated, spawnBandit, spawnWildGeneral, withdrawGuard, type EnemyKind, type EnemyRole } from "./enemies";
+import { registerBossPhase2Hook } from "./enemySkills";
 import { getProfile, isHolding, updateProfile } from "./profile";
 
 const Players = game.GetService("Players");
@@ -590,6 +591,34 @@ function track(run: Run, model: Model): void {
 	watchDamage(run, model);
 }
 
+function summonBossReinforcements(run: Run, boss: Model): void {
+	if (run.over || !run.living.has(boss)) return;
+	const roles: EnemyRole[] = ["melee", "ranged"];
+	const scale = hpMult(run.size);
+	run.pending += roles.size();
+	for (let i = 0; i < roles.size(); i++) {
+		const role = roles[i];
+		const side = i === 0 ? 1 : -1;
+		const at = run.centre.add(new Vector3(side * SPAWN_RING, LIFT, 0));
+		task.spawn(() => {
+			const [ok, err] = pcall(() => {
+				if (run.over) return;
+				const bandit = spawnBandit(at, run.centre, undefined, "normal", role);
+				const hum = bandit.FindFirstChildOfClass("Humanoid");
+				if (hum !== undefined) {
+					hum.MaxHealth *= scale;
+					hum.Health = hum.MaxHealth;
+				}
+				track(run, bandit);
+			});
+			run.pending--;
+			if (!ok) warn(`[dungeon] boss reinforcement failed: ${err}`);
+			else if (!run.over) sendRun(run);
+		});
+	}
+	sendRun(run);
+}
+
 function spawnBoss(run: Run, plan: WavePlan): Model {
 	const boss = spawnWildGeneral(run.centre.add(new Vector3(0, LIFT, 0)), run.centre, BOSS_CHAR, { hpMult: plan.hpMult, title: "關主" });
 	// 關主不能收服：撤掉貢獻紀錄（客戶端就不會提示「快能捕捉了」）、野外台詞和「野生」字樣。
@@ -598,6 +627,7 @@ function spawnBoss(run: Run, plan: WavePlan): Model {
 	boss.RemoveTag(BANTER_TAG);
 	const chip = boss.FindFirstChild("Chip", true);
 	if (chip?.IsA("TextLabel")) chip.Text = "試煉";
+	registerBossPhase2Hook(boss, () => summonBossReinforcements(run, boss));
 	return boss;
 }
 
@@ -611,7 +641,8 @@ function launch(run: Run, plan: WavePlan): void {
 				const angle = ((i + run.wave * 0.5) * 2 * math.pi) / count;
 				const at = run.centre.add(new Vector3(math.cos(angle) * SPAWN_RING, LIFT, math.sin(angle) * SPAWN_RING));
 				const kind: EnemyKind = i < plan.normal ? "normal" : "elite";
-				const bandit = spawnBandit(at, run.centre, undefined, kind);
+				const role: EnemyRole = kind === "normal" && run.wave >= 2 && i % 3 === 1 ? "ranged" : "melee";
+				const bandit = spawnBandit(at, run.centre, undefined, kind, role);
 				const hum = bandit.FindFirstChildOfClass("Humanoid");
 				if (hum !== undefined) {
 					hum.MaxHealth *= plan.hpMult;

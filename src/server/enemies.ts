@@ -13,6 +13,17 @@ import { GUARD } from "shared/armory";
 import { attachEnemyPlate } from "./enemyPlate";
 import { attachEnemyWeapon, npcHit, npcSweep } from "./enemyWeapon";
 import { generalModel } from "./generalModel";
+import {
+	attachRangedVisual,
+	cancelEnemySkill,
+	hasSuperArmor,
+	initEnemySkills,
+	onEnemyDamaged,
+	stepEnemySkill,
+	stepProjectiles,
+	type EnemyRole,
+} from "./enemySkills";
+export type { EnemyRole };
 
 const field = getFieldRemotes();
 const Players = game.GetService("Players");
@@ -107,6 +118,7 @@ interface Enemy {
 	/** A short slide without a fall (knockEnemy "nudge"). */
 	nudge?: { velocity: Vector3; until: number };
 	kind: EnemyKind;
+	role: EnemyRole;
 	target: BasePart | undefined;
 	dead: boolean;
 	/** Camp centre: when set, the bandit only chases lords within BANDIT_LEASH of it and walks back otherwise. */
@@ -227,14 +239,14 @@ function prepareNpc(model: Model): void {
 }
 
 /** Clones a stored 黃巾 model (ServerStorage.Avatars.<templateName>), scales it by sizeMult and gives it the 黃巾 spear. */
-function buildBanditModel(templateName: string, sizeMult: number): Model {
+function buildBanditModel(templateName: string, sizeMult: number, withSpear = true): Model {
 	const tpl = ServerStorage.FindFirstChild("Avatars")?.FindFirstChild(templateName);
 	if (tpl === undefined || !tpl.IsA("Model")) error(`ServerStorage.Avatars.${templateName} is missing (a 黃巾 model)`);
 	const model = tpl.Clone();
 	prepareNpc(model);
 	// Scaled before the spear is welded, so the grip follows the new size.
 	if (sizeMult !== 1) model.ScaleTo(model.GetScale() * sizeMult);
-	attachSpear(model);
+	if (withSpear) attachSpear(model);
 	return model;
 }
 
@@ -474,6 +486,7 @@ function onDied(e: Enemy): void {
 	if (e.dead) return;
 	e.dead = true;
 	cancelSwing(e);
+	cancelEnemySkill(e, true);
 	e.stuckAt = undefined;
 	e.stuckPos = undefined;
 	e.detourDir = undefined;
@@ -634,6 +647,7 @@ function standUpTarget(e: Enemy): CFrame {
 
 function step(dt: number): void {
 	const now = os.clock();
+	stepProjectiles(dt);
 	for (const [, e] of enemies) {
 		if (e.dead || e.humanoid.Health <= 0) continue;
 		if (e.pullCenter && now < e.stunUntil) {
@@ -707,14 +721,19 @@ function step(dt: number): void {
 			updateSwing(e, now, dt);
 			continue;
 		}
+		let retargeted = false;
+		if (now >= e.nextRetarget) {
+			retargeted = true;
+			e.nextRetarget = now + RETARGET_EVERY;
+			e.target = e.owner !== undefined ? ownerRoot(e.owner) : nearestLord(e.root.Position, e.home);
+		}
 		if (!e.moving && e.stopRunAt > 0 && now >= e.stopRunAt) {
 			e.stopRunAt = 0;
 			e.anims.run?.Stop(0.15);
 			if (e.anims.idle?.IsPlaying === false) e.anims.idle.Play(0.15);
 		}
-		if (now >= e.nextRetarget) {
-			e.nextRetarget = now + RETARGET_EVERY;
-			e.target = e.owner !== undefined ? ownerRoot(e.owner) : nearestLord(e.root.Position, e.home);
+		if (stepEnemySkill(e, now, dt)) continue;
+		if (retargeted) {
 			const target = e.target;
 			if (!target) e.humanoid.MoveTo(e.home ?? e.root.Position);
 			else {
@@ -757,6 +776,7 @@ function spawnEnemy(
 	attackId: string,
 	faction: Color3 | undefined,
 	hpMult = 1,
+	role: EnemyRole = "melee",
 ): Model {
 	model.Name = name;
 	model.SetAttribute("EnemyKind", kind);
@@ -793,6 +813,7 @@ function spawnEnemy(
 		nextRetarget: 0,
 		nextAttack: 0,
 		stunUntil: 0, recoverUntil: 0, kind,
+		role,
 		target: undefined,
 		dead: false,
 		home,
@@ -820,6 +841,7 @@ function spawnEnemy(
 		}
 	});
 	enemies.set(model, e);
+	initEnemySkills(e);
 	humanoid.Died.Connect(() => {
 		// Finish recording the lethal hit even with immediate signal dispatch.
 		if (kind === "general") task.defer(() => onDied(e));
@@ -834,10 +856,15 @@ function spawnEnemy(
  * tutorial bandits pass `owner`, their UserId. kind "elite" uses ServerStorage.Avatars.xiaobing_huangjin_boss at 1.3x the size.
  * Yields once (rig build).
  */
-export function spawnBandit(position: Vector3, home?: Vector3, owner?: number, kind: EnemyKind = "normal"): Model {
+export function spawnBandit(position: Vector3, home?: Vector3, owner?: number, kind: EnemyKind = "normal", role: EnemyRole = "melee"): Model {
 	const elite = kind === "elite";
-	const model = buildBanditModel(elite ? "xiaobing_huangjin_boss" : "xiaobing_huangjin", elite ? ELITE_SIZE_MULT : 1);
-	return spawnEnemy(model, "黃巾賊", kind, position, home, owner, BANDIT_ATTACK_ID, undefined);
+	const isRanged = kind === "normal" && role === "ranged";
+	const model = buildBanditModel(elite ? "xiaobing_huangjin_boss" : "xiaobing_huangjin", elite ? ELITE_SIZE_MULT : 1, !isRanged);
+	if (isRanged) {
+		model.SetAttribute("EnemyRole", "ranged");
+		attachRangedVisual(model);
+	}
+	return spawnEnemy(model, isRanged ? "黃巾弓兵" : "黃巾賊", kind, position, home, owner, BANDIT_ATTACK_ID, undefined, 1, isRanged ? "ranged" : "melee");
 }
 
 /**
@@ -885,6 +912,7 @@ export function damageEnemy(model: Model, amount: number, attacker: Player, seco
 	const attackerRoot = attacker.Character?.FindFirstChild("HumanoidRootPart");
 	if (attackerRoot !== undefined && attackerRoot.IsA("BasePart")) e.lastHitDir = hitDirection(e, attackerRoot.Position) ?? e.lastHitDir;
 	e.humanoid.TakeDamage(amount);
+	onEnemyDamaged(e);
 	// TakeDamage can leave Health negative until the next simulation step.
 	const dealt = before - math.max(0, e.humanoid.Health);
 	if (e.kind === "general") recordHit(model, attacker, dealt);
@@ -896,11 +924,12 @@ export function damageEnemy(model: Model, amount: number, attacker: Player, seco
 /** A flat slide at `velocity` for NUDGE_TIME and a tiny stagger. Elites and generals keep their committed swing. */
 function nudgeEnemy(e: Enemy, velocity: Vector3, now: number): void {
 	// Already thrown by something else: leave the fall alone.
-	if (e.humanoid.PlatformStand) return;
+	if (e.humanoid.PlatformStand || hasSuperArmor(e)) return;
 	if (e.swing) {
 		if (e.kind !== "normal" && (e.owner === undefined || e.swing.played)) return;
 		cancelSwing(e);
 	}
+	if (e.kind === "normal") cancelEnemySkill(e, false);
 	e.stunUntil = math.max(e.stunUntil, now + NUDGE_STUN);
 	e.nextRetarget = e.stunUntil;
 	e.pullCenter = undefined;
@@ -919,8 +948,10 @@ export function knockEnemy(model: Model, velocity: Vector3, force: "light" | "he
 		if (flat.Magnitude > 0.05) e.lastHitDir = flat.Unit;
 	}
 	if (force === "nudge") return nudgeEnemy(e, velocity, now);
+	if (hasSuperArmor(e)) return;
 	if (now < e.recoverUntil || (!heavy && e.swing && (e.owner === undefined || e.swing.played))) return;
 	if (e.swing) cancelSwing(e);
+	if (e.kind === "normal") cancelEnemySkill(e, false);
 	e.standingUp = undefined;
 	e.nudge = undefined;
 	e.stunUntil = now + (heavy ? 0.24 : RECOIL);
@@ -964,6 +995,7 @@ export function withdrawGuard(model: Model): void {
 	e.dead = true;
 	enemies.delete(model);
 	cancelSwing(e);
+	cancelEnemySkill(e, true);
 	CollectionService.RemoveTag(model, ENEMY_TAG);
 	fadeAndRemove(model);
 }
@@ -972,6 +1004,7 @@ export function withdrawGuard(model: Model): void {
 export function clearEnemies(): void {
 	for (const [model, e] of enemies) {
 		e.dead = true;
+		cancelEnemySkill(e, true);
 		model.Destroy();
 	}
 	enemies.clear();
