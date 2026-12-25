@@ -346,8 +346,11 @@ function cameraKicks() {
 		const age = os.clock() - at;
 		const k = reduced ? 0 : amp * math.max(0, 1 - age / 0.3) ** 2;
 		const fov = k * 260;
-		camera.FieldOfView += fov - applied;
-		applied = fov;
+		const before = camera.FieldOfView;
+		const wanted = before + fov - applied;
+		const clamped = math.clamp(wanted, 40, 80);
+		camera.FieldOfView = clamped;
+		applied += clamped - before;
 		const rumble = done || reduced ? 0 : 0.0025;
 		kickCamera(camera, new CFrame(0, 0, k * 22 * math.cos(age * 30))
 			.mul(CFrame.Angles(k * math.cos(age * 55) * 0.7 + rumble * math.noise(age * 31, 0), rumble * math.noise(0, age * 27), 0)));

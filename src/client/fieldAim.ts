@@ -4,6 +4,7 @@ import { BEAM_LENGTH, BEAM_LOCK, BEAM_START } from "shared/chargedBeam";
 import { clearSight, ownerAllows } from "shared/fieldSight";
 import type { LordWeapon } from "shared/net";
 import { IN_DUNGEON } from "shared/dungeonNet";
+import { clampDungeonCamera } from "./dungeonCameraClamp";
 
 const world = game.GetService("Workspace");
 const player = game.GetService("Players").LocalPlayer;
@@ -132,6 +133,7 @@ let camCFrame: CFrame | undefined;
 let camBound = false;
 const camRay = new RaycastParams();
 camRay.FilterType = Enum.RaycastFilterType.Exclude;
+camRay.RespectCanCollide = true;
 
 let savedCamDist = LOCK_CAM_DEFAULT;
 /** 硬鎖鏡頭是否把 CameraType 切成 Scriptable 接管中（解除時要交還給預設鏡頭）。 */
@@ -186,8 +188,11 @@ function handBackCamera() {
 	const restore = prevCameraType ?? Enum.CameraType.Custom;
 	prevCameraType = undefined;
 	if (!camera || camera.CameraType !== Enum.CameraType.Scriptable) return;
-	const finalCFrame = camera.CFrame;
-	const finalFocus = camera.Focus;
+	// 交還時不要把鎖定期間指向敵人的 Focus 寫回去：預設鏡頭／手機鏡頭會以 Focus 計算距離，可能瞬間拉遠。
+	const subject = player.Character?.FindFirstChild("Head") ?? player.Character?.FindFirstChild("HumanoidRootPart");
+	const anchor = subject?.IsA("BasePart") ? subject.Position : undefined;
+	const finalCFrame = anchor ? clampDungeonCamera(camera.CFrame, anchor) : camera.CFrame;
+	const finalFocus = anchor ? new CFrame(anchor) : camera.Focus;
 	camera.CameraType = restore === Enum.CameraType.Scriptable ? Enum.CameraType.Custom : restore;
 	camera.CFrame = finalCFrame;
 	camera.Focus = finalFocus;
@@ -268,8 +273,19 @@ function stepLockCamera(dt: number) {
 		if (hit) desired = hit.Position.sub(delta.Unit.mul(0.6));
 	}
 	const targetCFrame = CFrame.lookAt(desired, lookTarget);
-	camCFrame = camCFrame ? camCFrame.Lerp(targetCFrame, 1 - math.exp(-LOCK_CAM_DAMP * dt)) : camera.CFrame;
-	camera.CFrame = camCFrame;
+	// 起點若離角色過遠（進場、復活、被擊飛前留下的遠鏡頭），不要從遠處慢慢拉回，直接用目標。
+	const from = camCFrame ?? camera.CFrame;
+	const tooFar = from.Position.sub(playerPos).Magnitude > LOCK_CAM_MAX + 8;
+	let nextCam: CFrame;
+	if (tooFar) nextCam = targetCFrame;
+	else if (camCFrame) nextCam = camCFrame.Lerp(targetCFrame, 1 - math.exp(-LOCK_CAM_DAMP * dt));
+	else nextCam = from;
+	// 補間後的最終位置再夾一次：起點若在牆外或牆頂之上，補間路徑會穿出副本。
+	const head = character.FindFirstChild("Head");
+	const anchor = head?.IsA("BasePart") ? head.Position : playerPos;
+	nextCam = clampDungeonCamera(nextCam, anchor);
+	camCFrame = nextCam;
+	camera.CFrame = nextCam;
 	camera.Focus = new CFrame(lookTarget);
 }
 
