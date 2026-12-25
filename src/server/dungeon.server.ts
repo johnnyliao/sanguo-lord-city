@@ -1,15 +1,14 @@
-// 黃巾試煉（副本）：自己啟動的腳本。入口傳送門、組隊倒數、獨立場地、3 波黃巾賊＋關主、結算發獎、傳回原位。
-// 規則在 shared/dungeonRules.ts，數值在 shared/dungeonConfig.ts。獎勵次數只記在記憶體，不動存檔格式。
+// 副本核心引擎（資料驅動）：依 shared/dungeons.ts 註冊表建立各副本入口、分副本組隊倒數、獨立場地池、
+// 波次推進、關主生成、結算評級發獎與傳回原位。獎勵次數只記在記憶體，不動存檔格式。
 import { BANTER_TAG } from "shared/banter";
 import { dailyUnlocked } from "shared/daily";
 import {
-	ARENA_COUNT, ARENA_RADIUS, ARENA_WALL_HEIGHT, arenaCentre, ARRIVE_OFFSET, ARRIVE_SPACING, BOSS_CHAR, DUNGEON_NAME, ENTRANCE, ENTRANCE_RANGE,
-	LOBBY_SECONDS, MAX_PLAYERS, RESPAWN_SECONDS, RESULT_SECONDS, REWARDS_PER_DAY, SPAWN_RING, TIME_LIMIT,
-	WAVE_PAUSE,
-} from "shared/dungeonConfig";
-import { getDungeonRemotes, IN_DUNGEON, type DungeonScoreRow, type DungeonStateMsg, type LobbyView } from "shared/dungeonNet";
+	DEFAULT_DUNGEON_ID, dungeonArenaCentre, getDungeonDef, listDungeons, totalWavesOf,
+	type DungeonDef, type DungeonId,
+} from "shared/dungeons";
+import { DUNGEON_ID, getDungeonRemotes, IN_DUNGEON, type DungeonScoreRow, type DungeonStateMsg, type LobbyView } from "shared/dungeonNet";
 import {
-	canEnter, canReward, computeDungeonGrade, getDungeonRewardForGrade, rewardKey, selfTestDungeonRules, hpMult, TOTAL_WAVES, waveFor,
+	canEnter, canReward, computeDungeonGrade, getDungeonRewardForGrade, hpMult, rewardKey, selfTestDungeonRules, waveFor,
 	type WavePlan,
 } from "shared/dungeonRules";
 import { MAP_RADIUS } from "shared/mapLayout";
@@ -32,8 +31,6 @@ const STREAM_TIMEOUT = 4;
 const DAY = 86400;
 /** 角色樞紐離地高度。 */
 const LIFT = 4.5;
-/** 副本關主張遼一階段的體型倍率（精英怪為 1.3，半血魔化後放大至 1.7）。 */
-const BOSS_SCALE = 1.5;
 /** 地板厚度：加厚後怪被打進地板也不會從底部穿出掉進虛空。 */
 const FLOOR_THICKNESS = 20;
 /** 回主地圖時多抬高的高度，腳不會插進地面。 */
@@ -51,12 +48,14 @@ print(`[dungeon] self-test ${testFails.size() === 0 ? "passed" : "FAILED: " + te
 
 interface Run {
 	id: string;
+	def: DungeonDef;
 	arena: number;
+	arenaKey: string;
 	centre: Vector3;
 	model: Model;
 	/** 開場人數，決定血量倍率；中途有人離開也不變。 */
 	size: number;
-	/** 成員 -> 回程位置；undefined 表示還在傳送進來。 */
+	/** 成員 -> 回程位置；false 表示還在傳送進來。 */
 	members: Map<Player, CFrame | false>;
 	/** 還在傳送（進場或離場）的人數。歸零前不能拆場地。 */
 	moving: number;
@@ -88,25 +87,18 @@ interface MemberStat {
 	kills: number;
 }
 
-/**
- * 一隻副本敵人的血量監聽。enemies.ts 只把最後攻擊者記在內部（EnemyDefeated 才會給擊殺者），沒有對外的屬性，
- * 所以傷害只能從血量下降推算，非致命傷害的攻擊者在下降當下依位置推估。
- */
 interface EnemyWatch {
 	conn: RBXScriptConnection | undefined;
-	/** 上次看到的血量。 */
 	health: number;
-	/** 致命一擊的傷害還沒記到人頭上：等 EnemyDefeated 給擊殺者。 */
 	pending: number;
-	/** 敵人已倒下，正在等可能延後觸發的血量變化；這段期間記下的擊殺者。 */
 	closing: boolean;
 	killer: Player | undefined;
 }
 
-/** 結束原因：打完了、時間到、生怪失敗、所有人都離開了。 */
 type EndReason = "cleared" | "timeout" | "spawnFailed" | "empty";
 
 interface Lobby {
+	dungeonId: DungeonId;
 	members: Player[];
 	startsAt: number;
 	/** 從遠端（召集橫幅、不在入口旁）加入的人：等待時不因離開入口而被踢，出發時也從原地傳進場地。 */
@@ -115,10 +107,10 @@ interface Lobby {
 	recruitedAt: number | undefined;
 }
 
-const runs = new Map<number, Run>();
+const runs = new Map<string, Run>();
 const runOf = new Map<Player, Run>();
 const enemyRun = new Map<Model, Run>();
-let lobby: Lobby | undefined;
+const lobbies = new Map<DungeonId, Lobby>();
 /** 離場時倒地的人：復活後才送回原位。 */
 const homeAfterSpawn = new Map<Player, CFrame>();
 const lastRequest = new Map<Player, number>();
@@ -165,24 +157,25 @@ function block(parent: Instance, name: string, size: Vector3, cf: CFrame, color:
 const WOOD = Color3.fromRGB(112, 74, 44);
 const STONE = Color3.fromRGB(128, 116, 100);
 const EARTH = Color3.fromRGB(176, 142, 92);
-const TURBAN = Color3.fromRGB(240, 186, 50);
 
-/** 入口：不擋路的木門框，中間一片黃光。 */
-function buildEntrance(): ProximityPrompt {
+/** 入口：不擋路的木門框，中間一片光幕。 */
+function buildEntrance(def: DungeonDef): ProximityPrompt {
 	const model = new Instance("Model");
-	model.Name = "DungeonEntrance";
-	const cf = CFrame.lookAt(ENTRANCE, new Vector3(0, ENTRANCE.Y, 0));
+	model.Name = def.id === DEFAULT_DUNGEON_ID ? "DungeonEntrance" : `DungeonEntrance_${def.id}`;
+	const pos = def.entrance.position;
+	const accent = def.entrance.accentColor;
+	const cf = CFrame.lookAt(pos, new Vector3(0, pos.Y, 0));
 	for (const side of [-1, 1]) {
 		block(model, "Post", new Vector3(1.4, 12, 1.4), cf.mul(new CFrame(side * 5, 6, 0)), WOOD, Enum.Material.Wood, false);
 		block(model, "Foot", new Vector3(2.4, 1.4, 2.4), cf.mul(new CFrame(side * 5, 0.9, 0)), STONE, Enum.Material.Slate, false);
-		block(model, "Banner", new Vector3(1.8, 6, 0.2), cf.mul(new CFrame(side * 7, 8, 0)), TURBAN, Enum.Material.Fabric, false);
+		block(model, "Banner", new Vector3(1.8, 6, 0.2), cf.mul(new CFrame(side * 7, 8, 0)), accent, Enum.Material.Fabric, false);
 	}
 	block(model, "Lintel", new Vector3(16, 1.4, 1.8), cf.mul(new CFrame(0, 12, 0)), WOOD, Enum.Material.Wood, false);
-	const glow = block(model, "Glow", new Vector3(8.6, 10.6, 0.3), cf.mul(new CFrame(0, 6, 0)), TURBAN, Enum.Material.Neon, false);
+	const glow = block(model, "Glow", new Vector3(8.6, 10.6, 0.3), cf.mul(new CFrame(0, 6, 0)), accent, Enum.Material.Neon, false);
 	glow.Transparency = 0.55;
 	glow.CastShadow = false;
 	const light = new Instance("PointLight");
-	light.Color = TURBAN;
+	light.Color = accent;
 	light.Range = 14;
 	light.Shadows = false;
 	light.Parent = glow;
@@ -198,21 +191,20 @@ function buildEntrance(): ProximityPrompt {
 	const label = new Instance("TextLabel");
 	label.Size = UDim2.fromScale(1, 1);
 	label.BackgroundTransparency = 1;
-	label.Text = DUNGEON_NAME;
+	label.Text = def.name;
 	label.TextScaled = true;
 	label.Font = Enum.Font.GothamBold;
-	label.TextColor3 = Color3.fromRGB(255, 226, 150);
+	label.TextColor3 = def.entrance.labelColor;
 	label.TextStrokeTransparency = 0.3;
 	label.Parent = tag;
 
-	// 提示掛在人站得到的高度，不掛在門框正中間。
 	const spot = new Instance("Attachment");
 	spot.Position = new Vector3(0, -3, 0);
 	spot.Parent = glow;
 	const prompt = new Instance("ProximityPrompt");
 	prompt.Name = "DungeonPrompt";
-	prompt.ActionText = "挑戰";
-	prompt.ObjectText = DUNGEON_NAME;
+	prompt.ActionText = def.entrance.actionText;
+	prompt.ObjectText = def.name;
 	prompt.KeyboardKeyCode = Enum.KeyCode.E;
 	prompt.RequiresLineOfSight = false;
 	prompt.MaxActivationDistance = 10;
@@ -221,25 +213,28 @@ function buildEntrance(): ProximityPrompt {
 	return prompt;
 }
 
-/** 地板＋四面牆，四個角再斜切一面牆，避免有人躲在黃巾賊追不到的角落。 */
-function buildArena(index: number): Model {
+/** 地板＋八面切角牆，並交由 dungeonArenaArt 依 arenaTheme 布置美術。 */
+function buildArena(def: DungeonDef, index: number): Model {
 	const model = new Instance("Model");
-	model.Name = `DungeonArena${index + 1}`;
+	model.Name = def.id === DEFAULT_DUNGEON_ID ? `DungeonArena${index + 1}` : `DungeonArena_${def.id}_${index + 1}`;
 	model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent;
-	const at = new CFrame(arenaCentre(index));
-	const full = ARENA_RADIUS * 2;
+	const centre = dungeonArenaCentre(def, index);
+	const at = new CFrame(centre);
+	const radius = def.arena.radius;
+	const wallHeight = def.arena.wallHeight;
+	const full = radius * 2;
 	block(model, "Floor", new Vector3(full + 4, FLOOR_THICKNESS, full + 4), at.mul(new CFrame(0, -FLOOR_THICKNESS / 2, 0)), EARTH, Enum.Material.Sandstone);
-	const corner = 2 * ARENA_RADIUS * math.tan(math.pi / 8) + 2;
+	const corner = 2 * radius * math.tan(math.pi / 8) + 2;
 	for (let i = 0; i < 8; i++) {
 		const straight = i % 2 === 0;
 		const face = at.mul(CFrame.Angles(0, (i * math.pi) / 4, 0));
 		const wide = straight ? full + 4 : corner;
-		const out = ARENA_RADIUS + 1;
-		block(model, straight ? "Wall" : "Corner", new Vector3(wide, ARENA_WALL_HEIGHT, 2), face.mul(new CFrame(0, ARENA_WALL_HEIGHT / 2, -out)), WOOD, Enum.Material.WoodPlanks);
+		const out = radius + 1;
+		block(model, straight ? "Wall" : "Corner", new Vector3(wide, wallHeight, 2), face.mul(new CFrame(0, wallHeight / 2, -out)), WOOD, Enum.Material.WoodPlanks);
 		block(model, "Rail", new Vector3(corner, 1.6, 0.6), face.mul(new CFrame(0, 1, -out + 1.2)), STONE, Enum.Material.Slate, false);
-		block(model, "Banner", new Vector3(5, 11, 0.2), face.mul(new CFrame(0, 13, -out + 1.2)), TURBAN, Enum.Material.Fabric, false);
+		block(model, "Banner", new Vector3(5, 11, 0.2), face.mul(new CFrame(0, 13, -out + 1.2)), def.entrance.accentColor, Enum.Material.Fabric, false);
 	}
-	dressArena(model, arenaCentre(index), ARENA_RADIUS);
+	dressArena(model, centre, radius, def.arena.theme, def);
 	model.Parent = Workspace;
 	return model;
 }
@@ -256,15 +251,10 @@ function stopMotion(root: BasePart): void {
 	root.AssemblyLinearVelocity = Vector3.zero;
 	root.AssemblyAngularVelocity = Vector3.zero;
 }
-/**
- * 先固定角色，等目的地串流載入後再移動（高度加 liftY），停一下讓手機端碰撞穩定，最後一定解除固定。
- * 只解除自己固定的角色，不會把別人固定住的角色放開。角色不在、死亡或中途換了角色時回傳 false。
- */
 function safeTeleport(player: Player, cf: CFrame, liftY = 0, settle = SETTLE_SECONDS, beforeMove?: () => boolean): boolean {
 	const character = player.Character;
 	const root = liveRoot(player);
 	if (character === undefined || root === undefined) {
-		// 不能移動也要讓呼叫端做完串流後的檢查（例如把進不了場的人移出名單）。
 		beforeMove?.();
 		return false;
 	}
@@ -301,11 +291,10 @@ function place(player: Player, cf: CFrame): boolean {
 	return true;
 }
 function arrival(run: Run, slot: number): CFrame {
-	const x = (slot - (run.size - 1) / 2) * ARRIVE_SPACING;
-	const at = run.centre.add(new Vector3(x, LIFT, ARRIVE_OFFSET));
+	const x = (slot - (run.size - 1) / 2) * run.def.arena.arriveSpacing;
+	const at = run.centre.add(new Vector3(x, LIFT, run.def.arena.arriveOffset));
 	return CFrame.lookAt(at, new Vector3(at.X, at.Y, run.centre.Z));
 }
-/** 這位成員在 members 裡的順序，當作進場位置；找不到時用 0。 */
 function slotOf(run: Run, player: Player): number {
 	let slot = 0;
 	for (const [member] of run.members) {
@@ -315,34 +304,35 @@ function slotOf(run: Run, player: Player): number {
 	return 0;
 }
 
-function refusal(player: Player, anywhere = false): string | undefined {
+function refusal(player: Player, def: DungeonDef, anywhere = false): string | undefined {
 	const p = getProfile(player);
 	const root = liveRoot(player);
 	if (anywhere && root !== undefined && flat(root.Position).Magnitude > OFF_MAP_DISTANCE) return "現在不能進入試煉";
 	return canEnter({
 		alive: root !== undefined,
-		distance: anywhere ? 0 : root !== undefined ? flat(root.Position.sub(ENTRANCE)).Magnitude : math.huge,
+		distance: anywhere ? 0 : root !== undefined ? flat(root.Position.sub(def.entrance.position)).Magnitude : math.huge,
 		tutorialDone: p !== undefined && dailyUnlocked(p) && p.generals.size() > 0,
 		inTutorial: player.GetAttribute("InTutorial") === true,
 		holding: isHolding(player.UserId),
 		capturing: player.GetAttribute("Capturing") === true,
 		inDungeon: runOf.has(player),
-	});
+	}, def);
 }
 
 // ---------- 一場試煉 ----------
 
-function runState(run: Run): DungeonStateMsg {
-	return {
-		kind: "run", wave: run.wave, waves: TOTAL_WAVES, boss: run.wave === TOTAL_WAVES,
-		remaining: run.living.size() + run.pending, endsAt: run.endsAt,
-		members: runMemberIds(run),
-	};
-}
 function runMemberIds(run: Run): number[] {
 	const ids: number[] = [];
 	for (const [player] of run.members) ids.push(player.UserId);
 	return ids;
+}
+function runState(run: Run): DungeonStateMsg {
+	const total = totalWavesOf(run.def);
+	return {
+		kind: "run", dungeonId: run.def.id, wave: run.wave, waves: total, boss: run.wave === total,
+		remaining: run.living.size() + run.pending, endsAt: run.endsAt,
+		members: runMemberIds(run),
+	};
 }
 function sendRun(run: Run): void {
 	for (const [player] of run.members) send(player, runState(run));
@@ -365,9 +355,7 @@ function watchCharacterDeath(run: Run, player: Player, character: Model): void {
 		const hum = character.WaitForChild("Humanoid", 10);
 		if (hum === undefined || !hum.IsA("Humanoid")) return;
 		if (run.deathWatch.get(player) !== conns || run.over) return;
-		// 等待期間又重生了：這個舊角色不用再聽。
 		if (player.Character !== character) return;
-		// 舊角色的 Died 不會再觸發，直接換掉。
 		run.diedConn.get(player)?.Disconnect();
 		run.diedConn.set(player, hum.Died.Connect(() => {
 			if (run.over || runOf.get(player) !== run || !run.members.has(player)) return;
@@ -375,21 +363,19 @@ function watchCharacterDeath(run: Run, player: Player, character: Model): void {
 		}));
 	});
 }
-/** 進場後開始記錄這位成員的死亡；重生的新角色也接著聽。 */
 function watchDeaths(run: Run, player: Player): void {
 	unwatchDeaths(run, player);
 	run.deathWatch.set(player, []);
 	if (!run.deaths.has(player)) run.deaths.set(player, 0);
 	run.deathWatch.get(player)!.push(player.CharacterAdded.Connect((character) => watchCharacterDeath(run, player, character)));
-	if (player.Character !== undefined) watchCharacterDeath(run, player, player.Character);
+	const character = player.Character;
+	if (character !== undefined) watchCharacterDeath(run, player, character);
 }
 
-// ---------- 戰績（結算排行） ----------
+// ---------- 傷害與擊殺（結算排行用） ----------
 
-/** 推估攻擊者時，隊友或他的隨行武將離敵人多遠以內才算「正在打牠」。 */
-const CREDIT_MELEE = 14;
-/** 扇子飛刃最遠 40，推估時放寬到這裡。 */
-const CREDIT_RANGE = 46;
+const CREDIT_MELEE = 18;
+const CREDIT_RANGE = 45;
 
 function addDamage(run: Run, player: Player | undefined, amount: number): void {
 	if (player === undefined || amount <= 0) return;
@@ -402,10 +388,6 @@ function flatDistance(a: Instance | undefined, to: Vector3): number {
 	return root?.IsA("BasePart") ? flat(root.Position.sub(to)).Magnitude : math.huge;
 }
 
-/**
- * 推估剛剛打中這隻副本敵人的成員：只有一位成員時就是他；否則取「本人或隨行武將離敵人最近」的成員，
- * 優先挑在近戰距離內的。known 是已知的擊殺者（致命一擊）。
- */
 function guessAttacker(run: Run, model: Model, known?: Player): Player | undefined {
 	if (known !== undefined && run.stats.has(known.UserId)) return known;
 	const here: Player[] = [];
@@ -441,14 +423,12 @@ function onEnemyHealth(run: Run, model: Model, watch: EnemyWatch, health: number
 	watch.health = health;
 	if (dealt <= 0 || run.over) return;
 	if (health <= 0) {
-		// 致命一擊：擊殺者由 EnemyDefeated 提供（關主會延後），先存著。
 		watch.pending += dealt;
 		return;
 	}
 	addDamage(run, guessAttacker(run, model), dealt);
 }
 
-/** 開始記錄這隻副本敵人受到的傷害。 */
 function watchDamage(run: Run, model: Model): void {
 	const hum = model.FindFirstChildOfClass("Humanoid");
 	if (hum === undefined || run.damageWatch.has(model)) return;
@@ -457,11 +437,9 @@ function watchDamage(run: Run, model: Model): void {
 	run.damageWatch.set(model, watch);
 }
 
-/** 停止記錄，並把還沒記到人頭上的致命一擊傷害補給擊殺者（不知道時用推估）。 */
 function unwatchDamage(run: Run, model: Model, killer?: Player, later = false): void {
 	const watch = run.damageWatch.get(model);
 	if (watch === undefined) return;
-	// 血量變化可能延後到下一輪才觸發：致命一擊還沒記到時，晚一步再收尾，免得漏掉。
 	if (!later && killer !== undefined && watch.pending === 0 && !watch.closing) {
 		watch.closing = true;
 		watch.killer = killer;
@@ -495,12 +473,11 @@ function depart(run: Run, player: Player): void {
 	unwatchDeaths(run, player);
 	run.members.delete(player);
 	runOf.delete(player);
-	// 有人中途離開：更新剩下隊友的成員名單（隊友血量欄）。
 	if (!run.over && run.started) sendRun(run);
 	if (player.Parent !== Players) return;
 	player.SetAttribute(IN_DUNGEON, undefined);
+	player.SetAttribute(DUNGEON_ID, undefined);
 	send(player, { kind: "idle" });
-	// 還沒傳進來的人本來就在原位。
 	if (back === false) return;
 	run.moving++;
 	task.spawn(() => {
@@ -527,12 +504,11 @@ function closeRun(run: Run): void {
 	for (const [player] of run.members) players.push(player);
 	for (const player of players) depart(run, player);
 	withdrawAll(run);
-	// 這一場的「已發獎」紀錄用不到了，清掉免得 paid 一直長大。
 	const prefix = run.id + ":";
 	for (const key of [...paid]) if (key.sub(1, prefix.size()) === prefix) paid.delete(key);
 	while (run.moving > 0) task.wait(0.1);
 	run.model.Destroy();
-	runs.delete(run.arena);
+	runs.delete(run.arenaKey);
 }
 
 /** 今天的日序；順便清掉前幾天的領獎次數。 */
@@ -550,7 +526,7 @@ function usedToday(userId: number): number {
 /** 先記「已發」再加獎勵，所以重複呼叫也不會多發。回傳是否真的發了。 */
 function reward(run: Run, player: Player, gold: number, shards: number): boolean {
 	const used = usedToday(player.UserId);
-	if (player.Parent !== Players || getProfile(player) === undefined || !canReward(run.id, player.UserId, used, paid)) return false;
+	if (player.Parent !== Players || getProfile(player) === undefined || !canReward(run.id, player.UserId, used, paid, run.def)) return false;
 	paid.add(rewardKey(run.id, player.UserId));
 	rewardsToday.set(player.UserId, { day: today(), count: used + 1 });
 	updateProfile(player, (p) => {
@@ -569,16 +545,16 @@ function finishRun(run: Run, won: boolean, reason: EndReason = won ? "cleared" :
 	for (const [player] of run.members) {
 		unwatchDeaths(run, player);
 		const deaths = run.deaths.get(player) ?? 0;
-		const grade = computeDungeonGrade(deaths);
-		const tier = getDungeonRewardForGrade(grade);
+		const grade = computeDungeonGrade(deaths, run.def);
+		const tier = getDungeonRewardForGrade(grade, run.def);
 		const got = won && reward(run, player, tier.gold, tier.shards);
 		send(player, {
-			kind: "result", won, reason: won ? "cleared" : reason, gold: got ? tier.gold : 0, shards: got ? tier.shards : 0, limited: won && !got,
+			kind: "result", dungeonId: run.def.id, won, reason: won ? "cleared" : reason, gold: got ? tier.gold : 0, shards: got ? tier.shards : 0, limited: won && !got,
 			grade, deaths, clearSeconds, scoreboard: scoreboard(run),
 		});
 	}
-	print(`[dungeon] ${run.id} ${won ? "won" : "ended"} at wave ${run.wave}, ${run.members.size()} left`);
-	task.delay(run.members.size() > 0 ? RESULT_SECONDS : 0, () => closeRun(run));
+	print(`[dungeon] ${run.def.id}/${run.id} ${won ? "won" : "ended"} at wave ${run.wave}, ${run.members.size()} left`);
+	task.delay(run.members.size() > 0 ? run.def.resultSeconds : 0, () => closeRun(run));
 }
 
 function track(run: Run, model: Model): void {
@@ -586,7 +562,6 @@ function track(run: Run, model: Model): void {
 		withdrawGuard(model);
 		return;
 	}
-	// 副本敵人照野外規則不給金幣和經驗：獎勵只看通關評級與每日上限。
 	model.SetAttribute("DungeonRun", run.id);
 	run.living.add(model);
 	enemyRun.set(model, run);
@@ -595,13 +570,15 @@ function track(run: Run, model: Model): void {
 
 function summonBossReinforcements(run: Run, boss: Model): void {
 	if (run.over || !run.living.has(boss)) return;
-	const roles: EnemyRole[] = ["melee", "ranged"];
-	const scale = hpMult(run.size);
+	const roles: EnemyRole[] = run.def.boss.phase2Reinforcements ?? [];
+	if (roles.size() === 0) return;
+	const scale = hpMult(run.size, run.def);
+	const ring = run.def.arena.spawnRing;
 	run.pending += roles.size();
 	for (let i = 0; i < roles.size(); i++) {
 		const role = roles[i];
-		const side = i === 0 ? 1 : -1;
-		const at = run.centre.add(new Vector3(side * SPAWN_RING, LIFT, 0));
+		const side = i % 2 === 0 ? 1 : -1;
+		const at = run.centre.add(new Vector3(side * ring, LIFT, 0));
 		task.spawn(() => {
 			const [ok, err] = pcall(() => {
 				if (run.over) return;
@@ -622,34 +599,37 @@ function summonBossReinforcements(run: Run, boss: Model): void {
 }
 
 function spawnBoss(run: Run, plan: WavePlan): Model {
-	// 一階段為 1.5 倍普通張遼（開場不掛異變），半血觸發 2.2 秒無敵魔化變身並放大至 1.7 倍。
-	const boss = spawnWildGeneral(run.centre.add(new Vector3(0, LIFT, 0)), run.centre, BOSS_CHAR, {
+	const bossDef = run.def.boss;
+	const boss = spawnWildGeneral(run.centre.add(new Vector3(0, LIFT, 0)), run.centre, bossDef.charId, {
 		hpMult: plan.hpMult,
-		title: "關主",
-		scale: BOSS_SCALE,
+		title: bossDef.title,
+		scale: bossDef.scale,
+		mutationId: bossDef.mutationId,
 	});
-	boss.SetAttribute("BossTransformable", true);
-	// 關主不能收服：撤掉貢獻紀錄（客戶端就不會提示「快能捕捉了」）、野外台詞和「野生」字樣。
+	if (bossDef.transformable === true) boss.SetAttribute("BossTransformable", true);
 	finishFight(boss);
 	boss.SetAttribute("BattleId", undefined);
 	boss.RemoveTag(BANTER_TAG);
 	const chip = boss.FindFirstChild("Chip", true);
-	if (chip?.IsA("TextLabel")) chip.Text = "試煉";
-	registerBossPhase2Hook(boss, () => summonBossReinforcements(run, boss));
+	if (chip?.IsA("TextLabel")) chip.Text = bossDef.chipText;
+	if (bossDef.phase2Reinforcements !== undefined && bossDef.phase2Reinforcements.size() > 0) {
+		registerBossPhase2Hook(boss, () => summonBossReinforcements(run, boss));
+	}
 	return boss;
 }
 
 function launch(run: Run, plan: WavePlan): void {
 	const count = plan.boss ? 1 : plan.normal + plan.elite;
+	const ring = run.def.arena.spawnRing;
 	run.pending = count;
 	for (let i = 0; i < count; i++) {
 		task.spawn(() => {
 			const [ok, err] = pcall(() => {
 				if (plan.boss) return track(run, spawnBoss(run, plan));
 				const angle = ((i + run.wave * 0.5) * 2 * math.pi) / count;
-				const at = run.centre.add(new Vector3(math.cos(angle) * SPAWN_RING, LIFT, math.sin(angle) * SPAWN_RING));
+				const at = run.centre.add(new Vector3(math.cos(angle) * ring, LIFT, math.sin(angle) * ring));
 				const kind: EnemyKind = i < plan.normal ? "normal" : "elite";
-				const role: EnemyRole = kind === "normal" && run.wave >= 2 && i % 3 === 1 ? "ranged" : "melee";
+				const role: EnemyRole = kind === "normal" && plan.ranged && i % plan.rangedMod === plan.rangedRemainder ? "ranged" : "melee";
 				const bandit = spawnBandit(at, run.centre, undefined, kind, role);
 				const hum = bandit.FindFirstChildOfClass("Humanoid");
 				if (hum !== undefined) {
@@ -660,7 +640,6 @@ function launch(run: Run, plan: WavePlan): void {
 			});
 			run.pending--;
 			if (!ok) {
-				// 少一隻敵人就不算公平的通關，直接結束。
 				warn(`[dungeon] spawn failed: ${err}`);
 				finishRun(run, false, "spawnFailed");
 			}
@@ -671,19 +650,17 @@ function launch(run: Run, plan: WavePlan): void {
 
 function updateRun(run: Run, now: number): void {
 	if (!run.over && run.members.size() === 0) finishRun(run, false, "empty");
-	// 掉出場外或剛在城裡復活的人，拉回場內。
 	let slot = 0;
 	for (const [player, back] of run.members) {
 		const root = back !== false ? liveRoot(player) : undefined;
 		if (root !== undefined) {
 			const off = root.Position.sub(run.centre);
-			if (off.Y < -6 || off.Y > ARENA_WALL_HEIGHT + 20 || flat(off).Magnitude > ARENA_RADIUS + 12) place(player, arrival(run, slot));
+			if (off.Y < -6 || off.Y > run.def.arena.wallHeight + 20 || flat(off).Magnitude > run.def.arena.radius + 12) place(player, arrival(run, slot));
 		}
 		slot++;
 	}
 	if (run.over || !run.started) return;
 	for (const model of run.living) {
-		// 掉出場外被引擎刪掉的敵人不會觸發 EnemyDefeated。
 		const root = model.FindFirstChild("HumanoidRootPart");
 		if (model.Parent !== undefined && root?.IsA("BasePart") && root.Position.Y > run.centre.Y - 20) continue;
 		run.living.delete(model);
@@ -692,30 +669,32 @@ function updateRun(run: Run, now: number): void {
 		withdrawGuard(model);
 		sendRun(run);
 	}
+	const total = totalWavesOf(run.def);
 	if (run.pending === 0 && run.living.size() === 0) {
-		if (run.wave >= TOTAL_WAVES) return finishRun(run, true);
-		if (run.nextWaveAt === undefined) run.nextWaveAt = now + WAVE_PAUSE;
+		if (run.wave >= total) return finishRun(run, true);
+		if (run.nextWaveAt === undefined) run.nextWaveAt = now + run.def.wavePause;
 	}
 	if (now >= run.endsAt) return finishRun(run, false, "timeout");
 	if (run.nextWaveAt !== undefined && now >= run.nextWaveAt) {
 		run.nextWaveAt = undefined;
 		run.wave++;
-		launch(run, waveFor(run.wave, run.size)!);
+		launch(run, waveFor(run.wave, run.size, run.def)!);
 	}
 }
 
-function freeArena(): number | undefined {
-	for (let i = 0; i < ARENA_COUNT; i++) if (!runs.has(i)) return i;
+function freeArena(def: DungeonDef): number | undefined {
+	for (let i = 0; i < def.arena.maxConcurrentRuns; i++) {
+		if (!runs.has(`${def.id}:${i}`)) return i;
+	}
 	return undefined;
 }
 
-/** 傳一個人進場。固定、串流、移動都交給 safeTeleport；串流後、移動前重新檢查能不能進場。 */
 function enter(run: Run, player: Player, slot: number, anywhere: boolean): void {
 	let joined = false;
 	safeTeleport(player, arrival(run, slot), 0, ENTER_SETTLE_SECONDS, () => {
 		if (run.members.get(player) !== false) return false;
 		runOf.delete(player);
-		const reason = player.Parent === Players ? refusal(player, anywhere) : "";
+		const reason = player.Parent === Players ? refusal(player, run.def, anywhere) : "";
 		const character = player.Character;
 		if (reason !== undefined || character === undefined) {
 			run.members.delete(player);
@@ -725,6 +704,7 @@ function enter(run: Run, player: Player, slot: number, anywhere: boolean): void 
 		runOf.set(player, run);
 		run.members.set(player, character.GetPivot());
 		player.SetAttribute(IN_DUNGEON, true);
+		player.SetAttribute(DUNGEON_ID, run.def.id);
 		if (!run.stats.has(player.UserId)) {
 			run.stats.set(player.UserId, { name: player.DisplayName !== "" ? player.DisplayName : player.Name, damage: 0, kills: 0 });
 		}
@@ -734,20 +714,17 @@ function enter(run: Run, player: Player, slot: number, anywhere: boolean): void 
 	if (joined && runOf.get(player) === run && run.members.has(player)) watchDeaths(run, player);
 }
 
-/**
- * 呼叫前要先確認每個人都能進場。沒有空場地時回傳 false。
- * fromFar 是隊伍裡從遠端加入的人：他們進場前的再次檢查不看入口距離（其他條件照樣檢查）。
- */
-function startRun(players: Player[], anywhere = false, fromFar?: ReadonlySet<Player>): boolean {
-	const arena = freeArena();
+function startRun(def: DungeonDef, players: Player[], anywhere = false, fromFar?: ReadonlySet<Player>): boolean {
+	const arena = freeArena(def);
 	if (arena === undefined) return false;
+	const arenaKey = `${def.id}:${arena}`;
 	const run: Run = {
-		id: HttpService.GenerateGUID(false), arena, centre: arenaCentre(arena), model: buildArena(arena), size: players.size(),
-		members: new Map(), moving: players.size(), started: false, over: false, endsAt: 0, wave: 0, nextWaveAt: undefined,
-		pending: 0, living: new Set(), startedAt: 0, deaths: new Map(), deathWatch: new Map(), diedConn: new Map(),
+		id: HttpService.GenerateGUID(false), def, arena, arenaKey, centre: dungeonArenaCentre(def, arena), model: buildArena(def, arena),
+		size: players.size(), members: new Map(), moving: players.size(), started: false, over: false, endsAt: 0, wave: 0,
+		nextWaveAt: undefined, pending: 0, living: new Set(), startedAt: 0, deaths: new Map(), deathWatch: new Map(), diedConn: new Map(),
 		stats: new Map(), damageWatch: new Map(),
 	};
-	runs.set(arena, run);
+	runs.set(arenaKey, run);
 	for (const player of players) {
 		run.members.set(player, false);
 		runOf.set(player, run);
@@ -761,79 +738,92 @@ function startRun(players: Player[], anywhere = false, fromFar?: ReadonlySet<Pla
 		run.size = math.max(1, run.members.size());
 		const now = Workspace.GetServerTimeNow();
 		run.startedAt = now;
-		run.endsAt = now + TIME_LIMIT;
-		run.nextWaveAt = now + WAVE_PAUSE;
+		run.endsAt = now + def.timeLimit;
+		run.nextWaveAt = now + def.wavePause;
 		run.started = true;
 		sendRun(run);
 	}));
 	return true;
 }
 
-// ---------- 組隊 ----------
+// ---------- 組隊（分副本大廳） ----------
 
-function lobbyView(): LobbyView | undefined {
-	return lobby && { members: lobby.members.map((p) => p.UserId), startsAt: lobby.startsAt };
+function lobbyOf(player: Player): Lobby | undefined {
+	for (const [, group] of lobbies) if (group.members.includes(player)) return group;
+	return undefined;
 }
-function sendLobby(): void {
-	const view = lobbyView();
-	for (const player of Players.GetPlayers()) send(player, { kind: "lobby", lobby: view });
+function lobbyView(dungeonId: DungeonId): LobbyView | undefined {
+	const group = lobbies.get(dungeonId);
+	return group && { members: group.members.map((p) => p.UserId), startsAt: group.startsAt };
+}
+function sendLobby(dungeonId: DungeonId): void {
+	const view = lobbyView(dungeonId);
+	for (const player of Players.GetPlayers()) send(player, { kind: "lobby", dungeonId, lobby: view });
 }
 function leaveLobby(player: Player): boolean {
-	if (lobby === undefined || !lobby.members.includes(player)) return false;
-	lobby.members = lobby.members.filter((p) => p !== player);
-	lobby.remote.delete(player);
-	if (lobby.members.size() === 0) lobby = undefined;
-	sendLobby();
+	const group = lobbyOf(player);
+	if (group === undefined) return false;
+	group.members = group.members.filter((p) => p !== player);
+	group.remote.delete(player);
+	if (group.members.size() === 0) lobbies.delete(group.dungeonId);
+	sendLobby(group.dungeonId);
 	return true;
 }
-function launchLobby(): void {
-	const group = lobby;
+function launchLobby(dungeonId: DungeonId): void {
+	const group = lobbies.get(dungeonId);
 	if (group === undefined) return;
-	lobby = undefined;
-	sendLobby();
-	if (!startRun(group.members, false, group.remote)) for (const player of group.members) tell(player, "試煉場都滿了，請稍後再試");
+	lobbies.delete(dungeonId);
+	sendLobby(dungeonId);
+	const def = getDungeonDef(dungeonId);
+	if (!startRun(def, group.members, false, group.remote)) {
+		for (const player of group.members) tell(player, "試煉場都滿了，請稍後再試");
+	}
 }
-/** fromFar：不在入口旁加入（召集橫幅的「一鍵加入」），記成遠端成員。 */
-function joinLobby(player: Player, create: boolean, fromFar = false): void {
-	if (lobby === undefined) {
+function joinLobby(player: Player, def: DungeonDef, create: boolean, fromFar = false): void {
+	const current = lobbyOf(player);
+	if (current !== undefined && current.dungeonId !== def.id) leaveLobby(player);
+	let group = lobbies.get(def.id);
+	if (group === undefined) {
 		if (!create) return tell(player, "隊伍已經出發了");
-		if (freeArena() === undefined) return tell(player, "試煉場都滿了，請稍後再試");
-		lobby = { members: [], startsAt: Workspace.GetServerTimeNow() + LOBBY_SECONDS, remote: new Set(), recruitedAt: undefined };
+		if (freeArena(def) === undefined) return tell(player, "試煉場都滿了，請稍後再試");
+		group = { dungeonId: def.id, members: [], startsAt: Workspace.GetServerTimeNow() + def.lobbySeconds, remote: new Set(), recruitedAt: undefined };
+		lobbies.set(def.id, group);
 	}
-	if (lobby.members.includes(player)) return;
-	lobby.members.push(player);
+	if (group.members.includes(player)) return;
+	group.members.push(player);
 	if (fromFar) {
-		lobby.remote.add(player);
-		const left = math.max(0, math.ceil(lobby.startsAt - Workspace.GetServerTimeNow()));
-		tell(player, string.format("已加入%s隊伍，%d 秒後出發", DUNGEON_NAME, left));
+		group.remote.add(player);
+		const left = math.max(0, math.ceil(group.startsAt - Workspace.GetServerTimeNow()));
+		tell(player, string.format("已加入%s隊伍，%d 秒後出發", def.name, left));
 	}
-	if (lobby.members.size() >= MAX_PLAYERS) launchLobby();
-	else sendLobby();
+	if (group.members.size() >= def.maxPlayers) launchLobby(def.id);
+	else sendLobby(def.id);
 }
-function updateLobby(now: number): void {
-	if (lobby === undefined) return;
-	// 等待中走遠、倒地、開始搬運的人先退出，不要拖累隊友。
-	for (const player of [...lobby.members]) {
-		// 遠端加入的人不看入口距離，其他條件（倒地、教學、搬運、捕捉、已在副本）照樣檢查。
-		const reason = refusal(player, lobby.remote.has(player));
-		if (reason === undefined) continue;
-		leaveLobby(player);
-		tell(player, `已離開隊伍：${reason}`);
+function updateLobbies(now: number): void {
+	for (const [dungeonId, group] of [...lobbies]) {
+		const def = getDungeonDef(dungeonId);
+		for (const player of [...group.members]) {
+			const reason = refusal(player, def, group.remote.has(player));
+			if (reason === undefined) continue;
+			leaveLobby(player);
+			tell(player, `已離開隊伍：${reason}`);
+		}
+		const latest = lobbies.get(dungeonId);
+		if (latest !== undefined && now >= latest.startsAt) launchLobby(dungeonId);
 	}
-	if (lobby !== undefined && now >= lobby.startsAt) launchLobby();
 }
 
 // ---------- 召集 ----------
 
-function nearEntrance(player: Player): boolean {
+function nearEntrance(player: Player, def: DungeonDef): boolean {
 	const root = liveRoot(player);
-	return root !== undefined && flat(root.Position.sub(ENTRANCE)).Magnitude <= ENTRANCE_RANGE;
+	return root !== undefined && flat(root.Position.sub(def.entrance.position)).Magnitude <= def.entrance.range;
 }
 
-/** 隊員向同伺服器其他能加入的玩家發出召集橫幅。 */
 function recruit(player: Player): void {
-	const group = lobby;
-	if (group === undefined || !group.members.includes(player)) return tell(player, "先加入隊伍才能召集");
+	const group = lobbyOf(player);
+	if (group === undefined) return tell(player, "先加入隊伍才能召集");
+	const def = getDungeonDef(group.dungeonId);
 	const now = Workspace.GetServerTimeNow();
 	if (group.recruitedAt !== undefined && now - group.recruitedAt < RECRUIT_COOLDOWN) {
 		return tell(player, string.format("請等 %d 秒後再召集", math.ceil(RECRUIT_COOLDOWN - (now - group.recruitedAt))));
@@ -841,29 +831,29 @@ function recruit(player: Player): void {
 	group.recruitedAt = now;
 	const leader = group.members[0];
 	const msg: DungeonStateMsg = {
-		kind: "recruit", leaderId: leader.UserId, leaderName: leader.DisplayName !== "" ? leader.DisplayName : leader.Name,
-		count: group.members.size(), max: MAX_PLAYERS, startsAt: group.startsAt,
+		kind: "recruit", dungeonId: def.id, leaderId: leader.UserId, leaderName: leader.DisplayName !== "" ? leader.DisplayName : leader.Name,
+		count: group.members.size(), max: def.maxPlayers, startsAt: group.startsAt,
 	};
 	let sent = 0;
 	for (const other of Players.GetPlayers()) {
 		if (group.members.includes(other) || runOf.has(other)) continue;
-		if (refusal(other, true) !== undefined) continue;
+		if (refusal(other, def, true) !== undefined) continue;
 		send(other, msg);
 		sent++;
 	}
 	tell(player, sent > 0 ? string.format("已向 %d 位玩家發出召集", sent) : "目前沒有可以召集的玩家");
 }
 
-// ---------- 請求 ----------
+// ---------- 請求與入口 ----------
 
-remotes.DungeonRequest.OnServerEvent.Connect((player, op) => {
+remotes.DungeonRequest.OnServerEvent.Connect((player, op, rawDungeonId) => {
 	const now = os.clock();
 	if (now - (lastRequest.get(player) ?? -1) < REQUEST_GAP) return;
 	lastRequest.set(player, now);
 	if (op === "start") {
-		// 只有隊長（開隊伍的人；隊長離開後由下一位接任）能提前出發。
-		if (lobby === undefined || lobby.members[0] !== player) return;
-		launchLobby();
+		const group = lobbyOf(player);
+		if (group === undefined || group.members[0] !== player) return;
+		launchLobby(group.dungeonId);
 		return;
 	}
 	if (op === "recruit") {
@@ -877,27 +867,31 @@ remotes.DungeonRequest.OnServerEvent.Connect((player, op) => {
 		return;
 	}
 	if (op !== "open" && op !== "solo" && op !== "join") return;
-	// 加入現有隊伍不要求站在入口旁（召集橫幅可以從主地圖任何地方加入）；開隊伍和單人仍要在入口旁。
-	const remoteJoin = op === "join" && lobby !== undefined && !nearEntrance(player);
-	const reason = refusal(player, remoteJoin);
+	const def = getDungeonDef(rawDungeonId);
+	const remoteJoin = op === "join" && lobbies.has(def.id) && !nearEntrance(player, def);
+	const reason = refusal(player, def, remoteJoin);
 	if (reason !== undefined) return tell(player, reason);
-	if (op !== "solo") return joinLobby(player, op === "open", remoteJoin);
+	if (op !== "solo") return joinLobby(player, def, op === "open", remoteJoin);
 	leaveLobby(player);
-	if (!startRun([player])) tell(player, "試煉場都滿了，請稍後再試");
+	if (!startRun(def, [player])) tell(player, "試煉場都滿了，請稍後再試");
 });
 
-buildEntrance().Triggered.Connect((player) => {
-	const reason = refusal(player);
-	if (reason !== undefined) return tell(player, reason);
-	send(player, { kind: "menu", lobby: lobbyView(), rewardsLeft: math.max(0, REWARDS_PER_DAY - usedToday(player.UserId)) });
-});
+for (const def of listDungeons()) {
+	buildEntrance(def).Triggered.Connect((player) => {
+		const reason = refusal(player, def);
+		if (reason !== undefined) return tell(player, reason);
+		send(player, {
+			kind: "menu", dungeonId: def.id, lobby: lobbyView(def.id),
+			rewardsLeft: math.max(0, def.rewards.rewardsPerDay - usedToday(player.UserId)),
+		});
+	});
+}
 
 EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
 	const run = enemyRun.get(model);
 	if (run === undefined) return;
 	enemyRun.delete(model);
 	run.living.delete(model);
-	// 擊殺算在最後出手的成員身上（隨行武將的攻擊也記在主人身上）。
 	if (killer !== undefined && !run.over) {
 		const stat = run.stats.get(killer.UserId);
 		if (stat !== undefined) stat.kills++;
@@ -908,13 +902,11 @@ EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
 
 // ---------- 玩家 ----------
 
-/** 復活後送回場內；如果試煉在倒地時就結束了，送回原位。 */
 function onCharacter(player: Player, character: Model): void {
 	task.spawn(() => {
 		if (!runOf.has(player) && !homeAfterSpawn.has(player)) return;
 		const root = character.WaitForChild("HumanoidRootPart", 10);
 		while (root !== undefined && character.Parent !== undefined && !character.IsDescendantOf(Workspace)) task.wait();
-		// 等引擎把角色放到重生點之後再移動，否則會被蓋掉。
 		task.wait(0.1);
 		if (player.Character !== character) return;
 		const run = runOf.get(player);
@@ -945,22 +937,24 @@ Players.PlayerRemoving.Connect((player) => {
 	homeAfterSpawn.delete(player);
 	lastRequest.delete(player);
 });
-if (math.abs(Players.RespawnTime - RESPAWN_SECONDS) > 0.01) warn(`[dungeon] Players.RespawnTime is ${Players.RespawnTime}, expected ${RESPAWN_SECONDS}`);
+const defaultRespawn = getDungeonDef(DEFAULT_DUNGEON_ID).respawnSeconds;
+if (math.abs(Players.RespawnTime - defaultRespawn) > 0.01) warn(`[dungeon] Players.RespawnTime is ${Players.RespawnTime}, expected ${defaultRespawn}`);
 
 // ---------- 除錯（只在 Studio） ----------
 
 if (RunService.IsStudio()) {
 	Workspace.GetAttributeChangedSignal("DebugDungeonStart").Connect(() => {
-		if (Workspace.GetAttribute("DebugDungeonStart") !== "solo") return;
+		const raw = Workspace.GetAttribute("DebugDungeonStart");
+		if (!typeIs(raw, "string")) return;
+		if (raw !== "solo" && raw.sub(1, 5) !== "solo:") return;
 		Workspace.SetAttribute("DebugDungeonStart", undefined);
 		const player = Players.GetPlayers()[0];
 		if (player === undefined) return;
-		// 只免除「站在入口旁」，其他條件照樣檢查。
-		const reason = refusal(player, true);
+		const def = getDungeonDef(raw === "solo" ? DEFAULT_DUNGEON_ID : raw.sub(6));
+		const reason = refusal(player, def, true);
 		if (reason !== undefined) print(`[dungeon] debug start refused: ${reason}`);
-		else startRun([player], true);
+		else startRun(def, [player], true);
 	});
-	// 等同時間到。
 	Workspace.GetAttributeChangedSignal("DebugDungeonEnd").Connect(() => {
 		if (Workspace.GetAttribute("DebugDungeonEnd") !== true) return;
 		Workspace.SetAttribute("DebugDungeonEnd", undefined);
@@ -971,7 +965,7 @@ if (RunService.IsStudio()) {
 while (true) {
 	task.wait(TICK);
 	const now = Workspace.GetServerTimeNow();
-	updateLobby(now);
+	updateLobbies(now);
 	const active: Run[] = [];
 	for (const [, run] of runs) active.push(run);
 	for (const run of active) updateRun(run, now);

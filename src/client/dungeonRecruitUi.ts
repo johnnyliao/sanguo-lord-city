@@ -1,7 +1,7 @@
-// 黃巾試煉的召集與邀請畫面：入口面板上的「召集路人」「邀請好友」按鈕，以及收到召集時畫面上方中央的橫幅
-//（「一鍵加入」直接送 join、「✕」關掉，約 12 秒後自動消失）。伺服器（dungeon.server.ts）決定誰能召集、誰能加入。
-import { DUNGEON_NAME, MAX_PLAYERS } from "shared/dungeonConfig";
-import { getDungeonRemotes, type DungeonOp, type LobbyView } from "shared/dungeonNet";
+// 副本的召集與邀請畫面：入口面板上的「召集路人」「邀請好友」按鈕，以及收到召集時畫面上方中央的橫幅
+//（「一鍵加入」直接送 join、「✕」關掉，約 12 秒後自動消失）。依 msg.dungeonId 顯示對應副本名稱與人數上限。
+import { DEFAULT_DUNGEON_ID, getDungeonDef, type DungeonDef, type DungeonId } from "shared/dungeons";
+import { getDungeonRemotes, IN_DUNGEON, type DungeonOp, type LobbyView } from "shared/dungeonNet";
 import { outlined, toy, TOY } from "./hudArt";
 import { notify } from "./notice";
 import { play as cue } from "./sfx";
@@ -11,14 +11,13 @@ const SocialService = game.GetService("SocialService");
 const player = Players.LocalPlayer;
 const remotes = getDungeonRemotes();
 
-/** 和伺服器的召集冷卻一樣長：按下後按鈕顯示剩餘秒數。 */
 const RECRUIT_COOLDOWN = 15;
-/** 橫幅停留秒數。 */
 const BANNER_SECONDS = 12;
 const BANNER_HEIGHT = 60;
 const MENUS = ["RosterOpen", "InventoryOpen", "ArmoryOpen", "DailyOpen", "StarterPackOpen", "FieldInputLocked"];
 
 export interface RecruitMsg {
+	dungeonId?: DungeonId;
 	leaderId: number;
 	leaderName: string;
 	count: number;
@@ -26,9 +25,9 @@ export interface RecruitMsg {
 	startsAt: number;
 }
 
-function request(op: DungeonOp): void {
+function request(op: DungeonOp, dungeonId?: DungeonId): void {
 	cue("click");
-	remotes.DungeonRequest.FireServer(op);
+	remotes.DungeonRequest.FireServer(op, dungeonId);
 }
 
 function button(parent: Instance, name: string, word: string, color: Color3, size: UDim2, pos: UDim2, textSize: number): { button: TextButton; word: TextLabel } {
@@ -78,11 +77,11 @@ const join = button(banner, "Join", "一鍵加入", TOY.green, UDim2.fromOffset(
 const dismiss = button(banner, "Dismiss", "✕", TOY.grey, UDim2.fromOffset(46, 46), new UDim2(1, -52, 0.5, -25), 22);
 
 const state = {
-	/** 橫幅顯示中的那支隊伍的出發時間；undefined 表示沒顯示。 */
+	dungeonId: DEFAULT_DUNGEON_ID as DungeonId,
 	startsAt: undefined as number | undefined,
 	shownAt: 0,
-	/** 本地按下召集的時間，用來顯示冷卻倒數。 */
 	recruitedAt: undefined as number | undefined,
+	menuDungeonId: DEFAULT_DUNGEON_ID as DungeonId,
 };
 
 function hideBanner(): void {
@@ -92,8 +91,9 @@ function hideBanner(): void {
 
 join.button.Activated.Connect(() => {
 	if (state.startsAt === undefined) return;
+	const target = state.dungeonId;
 	hideBanner();
-	request("join");
+	request("join", target);
 });
 dismiss.button.Activated.Connect(() => {
 	cue("click");
@@ -101,7 +101,7 @@ dismiss.button.Activated.Connect(() => {
 });
 
 function busy(): boolean {
-	if (player.GetAttribute("InDungeon") === true || player.GetAttribute("InTutorial") === true) return true;
+	if (player.GetAttribute(IN_DUNGEON) === true || player.GetAttribute("InTutorial") === true) return true;
 	for (const name of MENUS) if (player.GetAttribute(name) === true) return true;
 	return false;
 }
@@ -110,13 +110,9 @@ function busy(): boolean {
 
 export interface LobbyButtons {
 	/** 依目前隊伍狀態和入口面板是否開著更新按鈕；橫幅也順便檢查是否該收起。 */
-	refresh(lobby: LobbyView | undefined, menuOpen: boolean, inRun: boolean): void;
+	refresh(lobby: LobbyView | undefined, menuOpen: boolean, inRun: boolean, def?: DungeonDef, allLobbies?: ReadonlyMap<DungeonId, LobbyView | undefined>): void;
 }
 
-/**
- * 在入口面板加上一排「召集路人」「邀請好友」，並把面板加高 extra 像素。
- * 面板原本的內容不動，新的一排接在原本底部下方。
- */
 export function addLobbyButtons(panel: Frame, baseHeight: number, rowY: number, width: number): LobbyButtons {
 	panel.Size = UDim2.fromOffset(width, baseHeight);
 	const recruit = button(panel, "Recruit", "召集路人", TOY.blue, UDim2.fromOffset(184, 46), UDim2.fromOffset(18, rowY), 20);
@@ -127,7 +123,7 @@ export function addLobbyButtons(panel: Frame, baseHeight: number, rowY: number, 
 		const now = os.clock();
 		if (state.recruitedAt !== undefined && now - state.recruitedAt < RECRUIT_COOLDOWN) return;
 		state.recruitedAt = now;
-		request("recruit");
+		request("recruit", state.menuDungeonId);
 	});
 	invite.button.Activated.Connect(() => {
 		cue("click");
@@ -143,19 +139,23 @@ export function addLobbyButtons(panel: Frame, baseHeight: number, rowY: number, 
 	});
 
 	return {
-		refresh(lobby, menuOpen, inRun) {
+		refresh(lobby, menuOpen, inRun, def, allLobbies) {
+			const activeDef = def ?? getDungeonDef(DEFAULT_DUNGEON_ID);
+			state.menuDungeonId = activeDef.id;
 			const mine = lobby !== undefined && lobby.members.includes(player.UserId);
 			recruit.button.Visible = mine;
-			// 在隊伍裡時兩顆並排；否則「邀請好友」置中。
 			invite.button.Position = UDim2.fromOffset(mine ? width - 202 : (width - 184) / 2, rowY);
 			const left = state.recruitedAt === undefined ? 0 : RECRUIT_COOLDOWN - (os.clock() - state.recruitedAt);
 			const cooling = left > 0;
 			recruit.word.Text = cooling ? string.format("召集 (%ds)", math.ceil(left)) : "召集路人";
-			recruit.button.BackgroundColor3 = cooling || (lobby !== undefined && lobby.members.size() >= MAX_PLAYERS) ? TOY.grey : TOY.blue;
+			recruit.button.BackgroundColor3 = cooling || (lobby !== undefined && lobby.members.size() >= activeDef.maxPlayers) ? TOY.grey : TOY.blue;
 
 			if (state.startsAt !== undefined) {
-				const gone = lobby === undefined || lobby.startsAt !== state.startsAt || lobby.members.size() >= MAX_PLAYERS;
-				if (gone || mine || inRun || menuOpen || busy() || os.clock() - state.shownAt >= BANNER_SECONDS) hideBanner();
+				const bDef = getDungeonDef(state.dungeonId);
+				const bLobby = allLobbies !== undefined ? allLobbies.get(state.dungeonId) : state.dungeonId === activeDef.id ? lobby : undefined;
+				const bMine = bLobby !== undefined && bLobby.members.includes(player.UserId);
+				const gone = bLobby === undefined || bLobby.startsAt !== state.startsAt || bLobby.members.size() >= bDef.maxPlayers;
+				if (gone || mine || bMine || inRun || menuOpen || busy() || os.clock() - state.shownAt >= BANNER_SECONDS) hideBanner();
 			}
 		},
 	};
@@ -166,9 +166,11 @@ export function showRecruit(msg: RecruitMsg, lobby: LobbyView | undefined, menuO
 	if (inRun || menuOpen || busy()) return;
 	if (lobby !== undefined && (lobby.members.includes(player.UserId) || lobby.members.size() >= msg.max)) return;
 	if (msg.leaderId === player.UserId) return;
+	const def = getDungeonDef(msg.dungeonId);
+	state.dungeonId = def.id;
 	state.startsAt = msg.startsAt;
 	state.shownAt = os.clock();
-	text.Text = string.format("「%s」召集《%s》（%d/%d）", msg.leaderName, DUNGEON_NAME, msg.count, msg.max);
+	text.Text = string.format("「%s」召集《%s》（%d/%d）", msg.leaderName, def.name, msg.count, msg.max);
 	gui.Enabled = true;
 	cue("knock");
 }
