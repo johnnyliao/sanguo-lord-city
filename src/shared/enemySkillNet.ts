@@ -5,7 +5,7 @@ const RunService = game.GetService("RunService");
 export const ENEMY_SKILL_NET_FOLDER = "EnemySkillNet";
 
 export type EnemyTelegraphKind = "circle" | "sector" | "lane" | "aimLine";
-export type EnemyImpactKind = "slam" | "shockwave" | "chargeEnd" | "projectile" | "projectileHit" | "enrage";
+export type EnemyImpactKind = "slam" | "shockwave" | "chargeEnd" | "projectile" | "projectileHit" | "enrage" | "transform";
 
 export interface EnemyTelegraphPayload {
 	id: number;
@@ -34,6 +34,10 @@ export interface EnemyImpactPayload {
 	/** 箭矢編號：projectile 與 projectileHit 用同一個值對應。 */
 	projectileId?: number;
 	label?: string;
+	/** 變身演出時長（秒）。 */
+	duration?: number;
+	/** 純氣勢推開速度（不扣血、不顯示傷害）。 */
+	pushVelocity?: Vector3;
 }
 
 export interface PerfectDodgePayload {

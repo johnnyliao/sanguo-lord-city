@@ -23,10 +23,12 @@ interface JointMap {
 	all: Joint[];
 }
 
+type PoseKind = EnemyTelegraphKind | "transform";
+
 interface PoseEntry {
 	id: number;
 	model: Model;
-	kind: EnemyTelegraphKind;
+	kind: PoseKind;
 	phase: PosePhase;
 	startedAt: number;
 	windupDur: number;
@@ -224,6 +226,72 @@ function evalLaneCharge(entry: PoseEntry, now: number, basis: CFrame, inv: CFram
 	return true;
 }
 
+/** 關主半血魔化變身：右手高舉戰戟、軀幹仰天後傾、左手張開聚勢，爆發後平滑還原。 */
+function evalBossTransform(entry: PoseEntry, now: number, basis: CFrame, inv: CFrame): boolean {
+	const j = entry.joints;
+	if (entry.phase === "windup") {
+		const elapsed = now - entry.startedAt;
+		const w = smooth01(elapsed / 0.35);
+		const build = smooth01(elapsed / math.max(0.4, entry.windupDur));
+		// 1.1s 魔化放大瞬間多一段仰天爆發張力
+		const surge = math.exp(-(((elapsed - 1.1) / 0.2) ** 2)) * 0.18;
+		const quiver = elapsed > 0.35 ? math.sin(now * 38) * (0.02 + 0.03 * build) : 0;
+		applyJoint(j.waist, worldRot(basis, inv, -0.34 - surge, -0.1, quiver * 0.5), w);
+		applyJoint(j.rightShoulder, worldRot(basis, inv, 2.62 + surge * 0.6 + quiver, 0, 0.24), w);
+		applyJoint(j.rightElbow, worldRot(basis, inv, 0.34, 0, 0), w);
+		applyJoint(j.leftShoulder, worldRot(basis, inv, 1.12 + surge * 0.5, -0.22, -0.46 - quiver), w);
+		applyJoint(j.leftElbow, worldRot(basis, inv, 0.55, 0, 0), w);
+		if (elapsed >= entry.windupDur - 0.15) {
+			entry.phase = "recover";
+			entry.phaseStartedAt = now;
+			entry.phaseDur = 0.38;
+		}
+		return true;
+	}
+	const t = (now - entry.phaseStartedAt) / math.max(0.08, entry.phaseDur);
+	if (t >= 1) return false;
+	const w = 1 - smooth01(t);
+	applyJoint(j.waist, worldRot(basis, inv, 0.14, 0.08, 0), w);
+	applyJoint(j.rightShoulder, worldRot(basis, inv, 1.45, 0, 0.48), w);
+	applyJoint(j.rightElbow, worldRot(basis, inv, 0.3, 0, 0), w);
+	applyJoint(j.leftShoulder, worldRot(basis, inv, 0.65, -0.35, -0.62), w);
+	applyJoint(j.leftElbow, worldRot(basis, inv, 0.35, 0, 0), w);
+	return true;
+}
+
+/** 關主魔化變身起手：播放舉戟仰天蓄力姿勢，並綁定死亡／移除清理。 */
+export function startBossTransformPose(model: Model, duration: number): void {
+	if (!model || !model.Parent) return;
+	const hum = model.FindFirstChildOfClass("Humanoid");
+	if (!hum || hum.Health <= 0) return;
+
+	cleanupModel(model, false);
+	const joints = collectJoints(model);
+	if (joints.all.size() === 0) return;
+
+	const conns: RBXScriptConnection[] = [
+		hum.Died.Once(() => cleanupModel(model, true)),
+		model.AncestryChanged.Connect((_, parent) => {
+			if (!parent || !model.IsDescendantOf(Workspace)) cleanupModel(model, true);
+		}),
+	];
+
+	const now = os.clock();
+	const dur = math.max(0.4, duration);
+	posesByModel.set(model, {
+		id: -1,
+		model,
+		kind: "transform",
+		phase: "windup",
+		startedAt: now,
+		windupDur: dur,
+		phaseStartedAt: now,
+		phaseDur: dur,
+		joints,
+		conns,
+	});
+}
+
 /** 收到紅區預警時啟動對應骨架前搖姿勢。 */
 export function startEnemySkillPose(payload: EnemyTelegraphPayload, lag: number): void {
 	const model = payload.enemyModel;
@@ -288,6 +356,12 @@ export function onEnemySkillImpactPose(kind: EnemyImpactKind, model: Model | und
 		entry.phase = "recover";
 		entry.phaseStartedAt = now;
 		entry.phaseDur = 0.26;
+		return;
+	}
+	if (kind === "enrage" && entry.kind === "transform") {
+		entry.phase = "recover";
+		entry.phaseStartedAt = now;
+		entry.phaseDur = 0.38;
 	}
 }
 
@@ -334,7 +408,8 @@ RunService.PreSimulation.Connect(() => {
 		const basis = root.CFrame.Rotation;
 		const inv = basis.Inverse();
 		let alive: boolean;
-		if (entry.kind === "aimLine") alive = evalAimLine(entry, now, basis, inv);
+		if (entry.kind === "transform") alive = evalBossTransform(entry, now, basis, inv);
+		else if (entry.kind === "aimLine") alive = evalAimLine(entry, now, basis, inv);
 		else if (entry.kind === "lane") alive = evalLaneCharge(entry, now, basis, inv);
 		else alive = evalHeavyWindup(entry, now, basis, inv);
 		if (!alive) done.push(model);
