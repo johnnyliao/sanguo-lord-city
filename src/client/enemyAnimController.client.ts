@@ -38,6 +38,7 @@ import {
 	type EnemyJointMap,
 } from "./enemySkillPose";
 import { cleanupAllSpearGripVisuals, cleanupSpearGripVisual, updateSpearGripVisual } from "./spearGripVisual";
+import { SPEAR_ALERT_BASE_SLIDE, SPEAR_THRUST_DURATION, evalSpearLanNaZhaPose } from "./spearLanNaZhaPose";
 import {
 	BOSS_COMBO_DURATION,
 	HEAVY_CLEAVE_DURATION,
@@ -59,7 +60,6 @@ const fieldRemotes = getFieldRemotes();
 /** 超過此距離（studs）略過關節補間並歸還 Transform，兼顧手機幀率與發熱。 */
 const MAX_ANIM_DIST = 95;
 const BOW_BASH_DURATION = 0.55;
-const SPEAR_THRUST_DURATION = 0.5;
 const STEAL_FOLDER_NAME = "StealGenerals";
 
 interface CachedTrack {
@@ -443,9 +443,9 @@ function stepBowBashPose(entry: TrackedEnemy, now: number, basis: CFrame, inv: C
 	return true;
 }
 
-/** 長槍步兵普攻（刺槍術）：雙手持槍微側身架勢下，0~26% 後拉蓄力 → 26~54% 爆發前刺 → 54~100% 迅速收槍回警戒。 */
-function stepSpearThrustPose(entry: TrackedEnemy, now: number, dt: number, basis: CFrame, inv: CFrame): boolean {
-	if (now >= entry.spearThrustUntil) return false;
+/** 長槍步兵普攻（中華長槍「攔拿扎」：攔拿小圓蓄力 → 左弓步腰胯滑把彈刺 → 白蠟桿抖槍彈震 → 急速抽回警戒）。 */
+function stepSpearThrustPose(entry: TrackedEnemy, now: number, dt: number, basis: CFrame, inv: CFrame): number | undefined {
+	if (now >= entry.spearThrustUntil) return undefined;
 	const basicCfg = entry.profile.slots.basicAttack;
 	if (hasCustomAnimId(basicCfg)) {
 		cleanupSpearGripVisual(entry.model);
@@ -453,72 +453,14 @@ function stepSpearThrustPose(entry: TrackedEnemy, now: number, dt: number, basis
 			entry.spearThrustTrackPlayedAt = entry.spearThrustStartedAt;
 			playCustomSlotIfConfigured(entry, "basicAttack", 1);
 		}
-		return true;
+		return 18;
 	}
 
 	const t = math.clamp((now - entry.spearThrustStartedAt) / SPEAR_THRUST_DURATION, 0, 1);
-	const j = entry.joints;
-	let waistPitch = 0.04;
-	let waistYaw = -0.34;
-	let lsPitch = 0.94;
-	let lsYaw = 0.24;
-	let lsRoll = 0.12;
-	let lePitch = 0.58;
-	let rsPitch = 0.42;
-	let rsYaw = -0.18;
-	let rsRoll = -0.16;
-	let rePitch = 0.86;
-	let thrustSlide = 0;
-
-	if (t < 0.26) {
-		// 0~26% 微蓄力後拉：雙手與腰部向後收槍蓄勁
-		const k = smootherstep(t / 0.26);
-		waistPitch = lerpNum(0.04, -0.08, k);
-		waistYaw = lerpNum(-0.34, -0.52, k);
-		lsPitch = lerpNum(0.94, 0.78, k);
-		lsYaw = lerpNum(0.24, 0.34, k);
-		lePitch = lerpNum(0.58, 0.82, k);
-		rsPitch = lerpNum(0.42, 0.16, k);
-		rsYaw = lerpNum(-0.18, -0.26, k);
-		rePitch = lerpNum(0.86, 1.18, k);
-		thrustSlide = lerpNum(0, -0.45, k);
-	} else if (t < 0.54) {
-		// 26~54% 爆發前刺伸展：身體前壓、雙手直線送槍刺出
-		const k = smootherstep((t - 0.26) / 0.28);
-		waistPitch = lerpNum(-0.08, 0.26, k);
-		waistYaw = lerpNum(-0.52, 0.16, k);
-		lsPitch = lerpNum(0.78, 1.24, k);
-		lsYaw = lerpNum(0.34, 0.08, k);
-		lePitch = lerpNum(0.82, 0.16, k);
-		rsPitch = lerpNum(0.16, 1.18, k);
-		rsYaw = lerpNum(-0.26, 0.12, k);
-		rePitch = lerpNum(1.18, 0.22, k);
-		thrustSlide = lerpNum(-0.45, 0.96, k);
-	} else {
-		// 54~100% 迅速收槍回雙手警戒架勢
-		const k = smootherstep((t - 0.54) / 0.46);
-		waistPitch = lerpNum(0.26, 0.04, k);
-		waistYaw = lerpNum(0.16, -0.34, k);
-		lsPitch = lerpNum(1.24, 0.94, k);
-		lsYaw = lerpNum(0.08, 0.24, k);
-		lePitch = lerpNum(0.16, 0.58, k);
-		rsPitch = lerpNum(1.18, 0.42, k);
-		rsYaw = lerpNum(0.12, -0.18, k);
-		rePitch = lerpNum(0.22, 0.86, k);
-		thrustSlide = lerpNum(0.96, 0, k);
-	}
-
-	const waistWorld = worldRot(basis, inv, waistPitch, waistYaw, 0);
-	const waistInv = waistWorld.Inverse();
-	applyOverrideJoint(j.waist, waistWorld, 1);
-	applyOverrideJoint(j.neck, worldRot(basis, inv, 0.03, 0, 0).mul(waistInv), 1);
-	applyOverrideJoint(j.leftShoulder, worldRot(basis, inv, lsPitch, lsYaw, lsRoll).mul(waistInv), 1);
-	applyOverrideJoint(j.leftElbow, worldRot(basis, inv, lePitch, 0, 0), 1);
-	applyOverrideJoint(j.rightShoulder, worldRot(basis, inv, rsPitch, rsYaw, rsRoll).mul(waistInv), 1);
-	applyOverrideJoint(j.rightElbow, worldRot(basis, inv, rePitch, 0, 0), 1);
-
-	updateSpearGripVisual(entry.model, { combatBlend: 1, thrustSlide, pitchBias: -0.02 }, dt);
-	return true;
+	const scale = math.max(entry.model.GetScale(), 0.1);
+	const res = evalSpearLanNaZhaPose(entry.joints, t, scale, basis, inv, applyOverrideJoint);
+	updateSpearGripVisual(entry.model, res.gripTarget, dt);
+	return res.smoothRate;
 }
 
 /** 重甲菁英普攻：慢蓄力停頓半拍 → 雙手大劈砍／橫掃 → 沉穩收勢（優先檢查正式 basicAttack.animId）。 */
@@ -643,26 +585,26 @@ function stepAmbientPose(entry: TrackedEnemy, now: number, dt: number, basis: CF
 			breath * profile.idle.waistPitchAmp * idleW +
 			(0.04 + profile.run.forwardLean * rw + strideBob + breath * 0.02 * (1 - rw)) * combatW +
 			f.waistBackPitch * flinchWeight;
-		const waistYaw = (-0.34 + strideSway) * combatW + f.waistYaw * flinchWeight;
+		const waistYaw = (-0.36 + strideSway) * combatW + f.waistYaw * flinchWeight;
 
 		const waistWorld = worldRot(basis, inv, waistPitch, waistYaw, 0);
 		const waistInv = waistWorld.Inverse();
 		applyOverrideJoint(j.waist, waistWorld, 1);
 		applyOverrideJoint(j.neck, worldRot(basis, inv, 0.02 + f.waistBackPitch * 0.35 * flinchWeight, 0, 0).mul(waistInv), combatW > 0.05 ? combatW : 0.4);
 
-		// 左手：待機垂放；警戒／跑步／受擊前伸托住長槍前段
+		// 左手：待機垂放；警戒／跑步／受擊前伸扶穩長槍前 1/3～中段
 		const lsPitch =
-			lerpNum(profile.idle.leftArmHoldPitch, 0.94 + strideBob * 0.9, combatW) + f.leftShoulderKick * flinchWeight;
+			lerpNum(profile.idle.leftArmHoldPitch, 0.96 + strideBob * 0.9, combatW) + f.leftShoulderKick * flinchWeight;
 		const lsYaw = lerpNum(0, 0.24, combatW);
 		const lsRoll = lerpNum(breath * profile.idle.shoulderRollAmp, 0.12, combatW);
-		const lePitch = lerpNum(0.08, 0.58 + strideBob * 0.5, combatW);
+		const lePitch = lerpNum(0.08, 0.52 + strideBob * 0.5, combatW);
 
-		// 右手：待機握垂直撐地長槍中段；警戒／跑步／受擊在後側握槍尾推進
+		// 右手：待機握垂直撐地長槍中段；警戒／跑步／受擊寬距握持槍尾後段預留滑把前伸餘裕
 		const rsPitch =
-			lerpNum(profile.idle.rightArmHoldPitch, 0.42 + strideBob * 0.8, combatW) + f.rightShoulderKick * flinchWeight;
-		const rsYaw = lerpNum(-0.08, -0.18, combatW);
+			lerpNum(profile.idle.rightArmHoldPitch, 0.32 + strideBob * 0.8, combatW) + f.rightShoulderKick * flinchWeight;
+		const rsYaw = lerpNum(-0.08, -0.22, combatW);
 		const rsRoll = lerpNum(-0.1 - breath * profile.idle.shoulderRollAmp, -0.16, combatW);
-		const rePitch = lerpNum(0.38, 0.86 + strideBob * 0.4, combatW);
+		const rePitch = lerpNum(0.38, 0.96 + strideBob * 0.4, combatW);
 
 		applyOverrideJoint(j.leftShoulder, worldRot(basis, inv, lsPitch, lsYaw, lsRoll).mul(waistInv), 1);
 		applyOverrideJoint(j.leftElbow, worldRot(basis, inv, lePitch, 0, 0), 1);
@@ -673,7 +615,8 @@ function stepAmbientPose(entry: TrackedEnemy, now: number, dt: number, basis: CF
 			entry.model,
 			{
 				combatBlend: combatW,
-				thrustSlide: rw > 0.01 ? math.sin(entry.stridePhase) * 0.12 * rw : 0,
+				thrustSlide: SPEAR_ALERT_BASE_SLIDE + (rw > 0.01 ? math.sin(entry.stridePhase) * 0.12 * rw : 0),
+				aimLift: 0.075,
 				pitchBias: strideBob * 0.6 + flinchWeight * 0.14,
 			},
 			dt,
@@ -905,8 +848,9 @@ RunService.PreSimulation.Connect(() => {
 		}
 
 		if (entry.profile.id === "spear_infantry") {
-			if (stepSpearThrustPose(entry, now, dt, basis, inv)) {
-				commitSmoothedJoints(entry, dt, 20);
+			const thrustRate = stepSpearThrustPose(entry, now, dt, basis, inv);
+			if (thrustRate !== undefined) {
+				commitSmoothedJoints(entry, dt, thrustRate);
 				continue;
 			}
 		}

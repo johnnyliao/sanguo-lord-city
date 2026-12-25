@@ -1,7 +1,11 @@
-// 客戶端：長槍步兵（spear_infantry）長槍握持姿態控制器。
-// 透過平滑調整 WeaponGrip（Weld.C0）在「待機垂直撐地（槍尾貼地、槍尖朝上）」與
-// 「警戒／跑步／刺槍術／受擊雙手水平前指（槍頭筆直朝前）」之間自然切換；
+// 客戶端：長槍步兵（spear_infantry）長槍握持與「攔拿扎」滑把／抖槍控制器。
+// 透過平滑調整 WeaponGrip（Weld.C0）支援：
+// 1) 待機垂直撐地（槍尾貼地、槍尖朝上）；
+// 2) 警戒／跑步／受擊雙手寬距水平前指（右手握槍尾、左手扶前中段、槍頭微挑朝前）；
+// 3) 刺槍術「攔拿」槍尖小圓劃弧、「滑把扎槍」沿槍軸急速前推與急抽回握、滿刺白蠟桿高頻「抖槍彈震」。
 // 不停用 Weld、不設 Anchored，並在死亡／超距裁切／離開副本／模型移除時完整還原原始 C0。
+
+const GuiService = game.GetService("GuiService");
 
 interface SpearGripRig {
 	weld: Weld;
@@ -14,6 +18,7 @@ interface SpearGripRig {
 	origC1: CFrame;
 	inverseBasis: CFrame;
 	gripLocal: Vector3;
+	shaftLen: number;
 	buttDist: number;
 	combatBlend: number;
 	currentSlide: number;
@@ -79,7 +84,8 @@ function findSpearRig(model: Model): SpearGripRig | undefined {
 	const tipAxisLocal = axisVec(ai).mul(sign);
 	const flatNormalLocal = axisVec(ni);
 	const inverseBasis = CFrame.fromMatrix(Vector3.zero, tipAxisLocal, flatNormalLocal).Inverse();
-	const halfLen = comp(s, ai) * 0.5;
+	const shaftLen = comp(s, ai);
+	const halfLen = shaftLen * 0.5;
 	const buttDist = halfLen + g * sign;
 
 	const leftHandInst = model.FindFirstChild("LeftHand");
@@ -96,6 +102,7 @@ function findSpearRig(model: Model): SpearGripRig | undefined {
 		origC1: weld.C1,
 		inverseBasis,
 		gripLocal,
+		shaftLen,
 		buttDist,
 		combatBlend: 0,
 		currentSlide: 0,
@@ -108,10 +115,22 @@ function findSpearRig(model: Model): SpearGripRig | undefined {
 export interface SpearGripTarget {
 	/** 0 = 待機垂直撐地；1 = 警戒／跑步／刺槍術／受擊雙手水平前指。 */
 	readonly combatBlend: number;
-	/** 沿槍身軸向位移（studs，正值朝槍尖前刺、負值後拉蓄力）。 */
+	/** 沿槍身軸向位移（studs，正值朝槍尖前推滑把、負值後拉蓄力）。 */
 	readonly thrustSlide: number;
+	/** 戰鬥姿態基礎仰角（弧度，正值槍頭微上挑瞄準敵人上胸，預設 +0.075 ≈ +4.3°）。 */
+	readonly aimLift?: number;
 	/** 額外仰角微調（弧度，受擊或跑步微幅起伏）。 */
 	readonly pitchBias?: number;
+	/** 攔拿起手槍尖水平小圓偏擺（弧度，正值右撥「攔」、負值左扣「拿」）。 */
+	readonly lanNaYaw?: number;
+	/** 攔拿起手槍尖上下小圓偏擺（弧度）。 */
+	readonly lanNaPitch?: number;
+	/** 滿刺急停白蠟桿「抖槍彈震」高頻上下角偏移（弧度，遵守 ReducedMotionEnabled）。 */
+	readonly whipPitch?: number;
+	/** 姿態與滑把追隨阻尼速率（預設 14；爆發扎槍／急抽可拉高至 30–38 確保甩鞭俐落）。 */
+	readonly responseRate?: number;
+	/** 雙手連線貼合權重（預設 0.30；攔拿與滑把扎槍時調低至 0.10 確保槍尖軌跡精準）。 */
+	readonly handLineWeight?: number;
 }
 
 /** 依目前長槍兵狀態平滑更新 WeaponGrip.C0。 */
@@ -131,8 +150,10 @@ export function updateSpearGripVisual(model: Model, target: SpearGripTarget | un
 		if (!rig) return;
 	}
 
-	const smoothAlpha = 1 - math.exp(-math.clamp(dt, 0, 0.1) * 12);
-	rig.combatBlend = rig.combatBlend + (math.clamp(target.combatBlend, 0, 1) - rig.combatBlend) * smoothAlpha;
+	const clampedDt = math.clamp(dt, 0, 0.1);
+	const blendAlpha = 1 - math.exp(-clampedDt * 12);
+	const respAlpha = 1 - math.exp(-clampedDt * (target.responseRate ?? 14));
+	rig.combatBlend = rig.combatBlend + (math.clamp(target.combatBlend, 0, 1) - rig.combatBlend) * blendAlpha;
 
 	const rootCf = rig.root.CFrame;
 	const F = unitOr(new Vector3(rootCf.LookVector.X, 0, rootCf.LookVector.Z), new Vector3(0, 0, -1));
@@ -148,37 +169,53 @@ export function updateSpearGripVisual(model: Model, target: SpearGripTarget | un
 	const currentButtY = handGripWorldPos.Y - rig.buttDist * idleDir.Y;
 	const idleSlide = math.clamp((desiredButtY - currentButtY) / math.max(0.5, idleDir.Y), -2.4 * scale, 2.4 * scale);
 
-	// 2) 雙手水平前指：槍頭筆直朝向攻擊方向 F（微仰 4°），若有左手則微微貼合雙手連線且夾角不超過 8°。
+	// 2) 雙手水平前指：槍頭筆直朝向攻擊方向 F（微挑瞄準敵人上胸）並疊加攔拿小圓偏擺。
+	const reduced = GuiService.ReducedMotionEnabled;
+	const aimLift = target.aimLift ?? 0.075;
 	const pitchBias = target.pitchBias ?? 0;
-	let combatDir = unitOr(F.add(U.mul(0.07 + pitchBias)).sub(S.mul(0.05)), F);
-	if (rig.leftHand && rig.leftHand.Parent) {
+	const lanNaYaw = (target.lanNaYaw ?? 0) * (reduced ? 0.45 : 1);
+	const lanNaPitch = (target.lanNaPitch ?? 0) * (reduced ? 0.45 : 1);
+	let combatDir = unitOr(F.add(U.mul(aimLift + pitchBias + lanNaPitch)).add(S.mul(-0.04 + lanNaYaw)), F);
+
+	const handLineWeight = target.handLineWeight ?? 0.3;
+	if (handLineWeight > 0.01 && rig.leftHand && rig.leftHand.Parent) {
 		const toLeft = rig.leftHand.Position.sub(handGripWorldPos);
 		if (toLeft.Magnitude > 0.35 * scale) {
 			const handLine = toLeft.Unit;
 			if (handLine.Dot(F) > 0.55) {
-				// 僅取小比例（30%）讓槍身自然穿過左手掌心，同時確保槍尖仍穩穩筆直指向正前方。
-				combatDir = unitOr(combatDir.Lerp(handLine, 0.3), combatDir);
+				combatDir = unitOr(combatDir.Lerp(handLine, handLineWeight), combatDir);
 			}
 		}
 	}
 
 	const cb = rig.combatBlend;
 	const desiredShaft = unitOr(idleDir.Lerp(combatDir, cb), combatDir);
-	const desiredSlide = idleSlide * (1 - cb) + target.thrustSlide * scale * cb;
+	// 限制滑把上限不超出槍尾端點（保留至少 0.10*scale 握距），避免槍尾脫手浮空。
+	const maxCombatSlide = math.max(rig.buttDist - 0.1 * scale, 1.45 * scale);
+	const minCombatSlide = -math.max(rig.shaftLen * 0.32, 0.8 * scale);
+	const clampedCombatSlide = math.clamp(target.thrustSlide * scale, minCombatSlide, maxCombatSlide);
+	const desiredSlide = idleSlide * (1 - cb) + clampedCombatSlide * cb;
 
-	rig.currentShaft = unitOr(rig.currentShaft.Lerp(desiredShaft, math.max(smoothAlpha, 0.25)), desiredShaft);
-	rig.currentSlide = rig.currentSlide + (desiredSlide - rig.currentSlide) * math.max(smoothAlpha, 0.3);
+	rig.currentShaft = unitOr(rig.currentShaft.Lerp(desiredShaft, math.max(respAlpha, 0.28)), desiredShaft);
+	rig.currentSlide = rig.currentSlide + (desiredSlide - rig.currentSlide) * math.max(respAlpha, 0.32);
+
+	// 滿刺「抖槍彈震」直接疊加在最終槍軸上（不經低通平滑衰減），確保 28–30 Hz 白蠟桿急停彈抖俐落分明。
+	const whipPitch = reduced ? 0 : (target.whipPitch ?? 0) * cb;
+	const finalShaft =
+		math.abs(whipPitch) > 0.0005
+			? unitOr(rig.currentShaft.add(U.mul(whipPitch)), rig.currentShaft)
+			: rig.currentShaft;
 
 	// 計算穩定的平面法線（避免槍頭翻轉）
-	let normal = S.sub(rig.currentShaft.mul(S.Dot(rig.currentShaft)));
-	if (normal.Magnitude < 0.05) normal = U.sub(rig.currentShaft.mul(U.Dot(rig.currentShaft)));
+	let normal = S.sub(finalShaft.mul(S.Dot(finalShaft)));
+	if (normal.Magnitude < 0.05) normal = U.sub(finalShaft.mul(U.Dot(finalShaft)));
 	normal = unitOr(normal, S);
 
-	const wb = CFrame.fromMatrix(Vector3.zero, rig.currentShaft, normal);
+	const wb = CFrame.fromMatrix(Vector3.zero, finalShaft, normal);
 	const desiredPartRot = wb.mul(rig.inverseBasis);
-	// 雙手持槍時微微往身體中線收攏 0.14*s，讓後手與前手穩穩夾住槍桿不穿右臂。
+	// 雙手持槍時微微往身體中線收攏，讓後手與前手穩穩夾住槍桿不穿右臂。
 	const inwardShift = S.mul(-0.12 * scale * cb).add(U.mul(0.06 * scale * cb));
-	const gripPos = handGripWorldPos.add(inwardShift).add(rig.currentShaft.mul(rig.currentSlide));
+	const gripPos = handGripWorldPos.add(inwardShift).add(finalShaft.mul(rig.currentSlide));
 	const desiredPartPos = gripPos.sub(desiredPartRot.VectorToWorldSpace(rig.gripLocal));
 	const desiredPartCf = new CFrame(desiredPartPos).mul(desiredPartRot);
 
