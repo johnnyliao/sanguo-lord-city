@@ -17,6 +17,7 @@ import { pushRoster } from "./displayService";
 import { dressArena } from "./dungeonArenaArt";
 import { EnemyDefeated, spawnBandit, spawnWildGeneral, withdrawGuard, type EnemyKind, type EnemyRole } from "./enemies";
 import { registerBossPhase2Hook } from "./enemySkills";
+import { getEnemySkillRemotes } from "shared/enemySkillNet";
 import { getProfile, isHolding, updateProfile } from "./profile";
 
 const Players = game.GetService("Players");
@@ -615,6 +616,16 @@ function spawnBoss(run: Run, plan: WavePlan): Model {
 	if (bossDef.phase2Reinforcements !== undefined && bossDef.phase2Reinforcements.size() > 0) {
 		registerBossPhase2Hook(boss, () => summonBossReinforcements(run, boss));
 	}
+	// 副本關主出場落地：延遲 0.12s 待落地後向該副本成員廣播揚塵震波。
+	task.delay(0.12, () => {
+		if (run.over || !boss.Parent) return;
+		const root = boss.FindFirstChild("HumanoidRootPart");
+		const origin = root?.IsA("BasePart") ? root.Position : run.centre;
+		const impactRemote = getEnemySkillRemotes().Impact;
+		for (const [member] of run.members) {
+			if (member.Parent) impactRemote.FireClient(member, { kind: "bossLand", origin, radius: 13, enemyModel: boss });
+		}
+	});
 	return boss;
 }
 
@@ -747,226 +758,3 @@ function startRun(def: DungeonDef, players: Player[], anywhere = false, fromFar?
 }
 
 // ---------- 組隊（分副本大廳） ----------
-
-function lobbyOf(player: Player): Lobby | undefined {
-	for (const [, group] of lobbies) if (group.members.includes(player)) return group;
-	return undefined;
-}
-function lobbyView(dungeonId: DungeonId): LobbyView | undefined {
-	const group = lobbies.get(dungeonId);
-	return group && { members: group.members.map((p) => p.UserId), startsAt: group.startsAt };
-}
-function sendLobby(dungeonId: DungeonId): void {
-	const view = lobbyView(dungeonId);
-	for (const player of Players.GetPlayers()) send(player, { kind: "lobby", dungeonId, lobby: view });
-}
-function leaveLobby(player: Player): boolean {
-	const group = lobbyOf(player);
-	if (group === undefined) return false;
-	group.members = group.members.filter((p) => p !== player);
-	group.remote.delete(player);
-	if (group.members.size() === 0) lobbies.delete(group.dungeonId);
-	sendLobby(group.dungeonId);
-	return true;
-}
-function launchLobby(dungeonId: DungeonId): void {
-	const group = lobbies.get(dungeonId);
-	if (group === undefined) return;
-	lobbies.delete(dungeonId);
-	sendLobby(dungeonId);
-	const def = getDungeonDef(dungeonId);
-	if (!startRun(def, group.members, false, group.remote)) {
-		for (const player of group.members) tell(player, "試煉場都滿了，請稍後再試");
-	}
-}
-function joinLobby(player: Player, def: DungeonDef, create: boolean, fromFar = false): void {
-	const current = lobbyOf(player);
-	if (current !== undefined && current.dungeonId !== def.id) leaveLobby(player);
-	let group = lobbies.get(def.id);
-	if (group === undefined) {
-		if (!create) return tell(player, "隊伍已經出發了");
-		if (freeArena(def) === undefined) return tell(player, "試煉場都滿了，請稍後再試");
-		group = { dungeonId: def.id, members: [], startsAt: Workspace.GetServerTimeNow() + def.lobbySeconds, remote: new Set(), recruitedAt: undefined };
-		lobbies.set(def.id, group);
-	}
-	if (group.members.includes(player)) return;
-	group.members.push(player);
-	if (fromFar) {
-		group.remote.add(player);
-		const left = math.max(0, math.ceil(group.startsAt - Workspace.GetServerTimeNow()));
-		tell(player, string.format("已加入%s隊伍，%d 秒後出發", def.name, left));
-	}
-	if (group.members.size() >= def.maxPlayers) launchLobby(def.id);
-	else sendLobby(def.id);
-}
-function updateLobbies(now: number): void {
-	for (const [dungeonId, group] of [...lobbies]) {
-		const def = getDungeonDef(dungeonId);
-		for (const player of [...group.members]) {
-			const reason = refusal(player, def, group.remote.has(player));
-			if (reason === undefined) continue;
-			leaveLobby(player);
-			tell(player, `已離開隊伍：${reason}`);
-		}
-		const latest = lobbies.get(dungeonId);
-		if (latest !== undefined && now >= latest.startsAt) launchLobby(dungeonId);
-	}
-}
-
-// ---------- 召集 ----------
-
-function nearEntrance(player: Player, def: DungeonDef): boolean {
-	const root = liveRoot(player);
-	return root !== undefined && flat(root.Position.sub(def.entrance.position)).Magnitude <= def.entrance.range;
-}
-
-function recruit(player: Player): void {
-	const group = lobbyOf(player);
-	if (group === undefined) return tell(player, "先加入隊伍才能召集");
-	const def = getDungeonDef(group.dungeonId);
-	const now = Workspace.GetServerTimeNow();
-	if (group.recruitedAt !== undefined && now - group.recruitedAt < RECRUIT_COOLDOWN) {
-		return tell(player, string.format("請等 %d 秒後再召集", math.ceil(RECRUIT_COOLDOWN - (now - group.recruitedAt))));
-	}
-	group.recruitedAt = now;
-	const leader = group.members[0];
-	const msg: DungeonStateMsg = {
-		kind: "recruit", dungeonId: def.id, leaderId: leader.UserId, leaderName: leader.DisplayName !== "" ? leader.DisplayName : leader.Name,
-		count: group.members.size(), max: def.maxPlayers, startsAt: group.startsAt,
-	};
-	let sent = 0;
-	for (const other of Players.GetPlayers()) {
-		if (group.members.includes(other) || runOf.has(other)) continue;
-		if (refusal(other, def, true) !== undefined) continue;
-		send(other, msg);
-		sent++;
-	}
-	tell(player, sent > 0 ? string.format("已向 %d 位玩家發出召集", sent) : "目前沒有可以召集的玩家");
-}
-
-// ---------- 請求與入口 ----------
-
-remotes.DungeonRequest.OnServerEvent.Connect((player, op, rawDungeonId) => {
-	const now = os.clock();
-	if (now - (lastRequest.get(player) ?? -1) < REQUEST_GAP) return;
-	lastRequest.set(player, now);
-	if (op === "start") {
-		const group = lobbyOf(player);
-		if (group === undefined || group.members[0] !== player) return;
-		launchLobby(group.dungeonId);
-		return;
-	}
-	if (op === "recruit") {
-		recruit(player);
-		return;
-	}
-	if (op === "leave") {
-		if (leaveLobby(player)) return;
-		const run = runOf.get(player);
-		if (run !== undefined) depart(run, player);
-		return;
-	}
-	if (op !== "open" && op !== "solo" && op !== "join") return;
-	const def = getDungeonDef(rawDungeonId);
-	const remoteJoin = op === "join" && lobbies.has(def.id) && !nearEntrance(player, def);
-	const reason = refusal(player, def, remoteJoin);
-	if (reason !== undefined) return tell(player, reason);
-	if (op !== "solo") return joinLobby(player, def, op === "open", remoteJoin);
-	leaveLobby(player);
-	if (!startRun(def, [player])) tell(player, "試煉場都滿了，請稍後再試");
-});
-
-for (const def of listDungeons()) {
-	buildEntrance(def).Triggered.Connect((player) => {
-		const reason = refusal(player, def);
-		if (reason !== undefined) return tell(player, reason);
-		send(player, {
-			kind: "menu", dungeonId: def.id, lobby: lobbyView(def.id),
-			rewardsLeft: math.max(0, def.rewards.rewardsPerDay - usedToday(player.UserId)),
-		});
-	});
-}
-
-EnemyDefeated.Event.Connect((model: Model, killer: Player | undefined) => {
-	const run = enemyRun.get(model);
-	if (run === undefined) return;
-	enemyRun.delete(model);
-	run.living.delete(model);
-	if (killer !== undefined && !run.over) {
-		const stat = run.stats.get(killer.UserId);
-		if (stat !== undefined) stat.kills++;
-	}
-	unwatchDamage(run, model, killer);
-	if (!run.over) sendRun(run);
-});
-
-// ---------- 玩家 ----------
-
-function onCharacter(player: Player, character: Model): void {
-	task.spawn(() => {
-		if (!runOf.has(player) && !homeAfterSpawn.has(player)) return;
-		const root = character.WaitForChild("HumanoidRootPart", 10);
-		while (root !== undefined && character.Parent !== undefined && !character.IsDescendantOf(Workspace)) task.wait();
-		task.wait(0.1);
-		if (player.Character !== character) return;
-		const run = runOf.get(player);
-		if (run !== undefined) {
-			safeTeleport(player, arrival(run, slotOf(run, player)), 0, ENTER_SETTLE_SECONDS);
-			return;
-		}
-		const back = homeAfterSpawn.get(player);
-		homeAfterSpawn.delete(player);
-		if (back === undefined || player.Character !== character) return;
-		safeTeleport(player, back, RETURN_LIFT);
-	});
-}
-function watch(player: Player): void {
-	player.CharacterAdded.Connect((character) => onCharacter(player, character));
-}
-Players.PlayerAdded.Connect(watch);
-for (const player of Players.GetPlayers()) watch(player);
-Players.PlayerRemoving.Connect((player) => {
-	leaveLobby(player);
-	const run = runOf.get(player);
-	if (run !== undefined) {
-		unwatchDeaths(run, player);
-		run.members.delete(player);
-		runOf.delete(player);
-		if (!run.over && run.started) sendRun(run);
-	}
-	homeAfterSpawn.delete(player);
-	lastRequest.delete(player);
-});
-const defaultRespawn = getDungeonDef(DEFAULT_DUNGEON_ID).respawnSeconds;
-if (math.abs(Players.RespawnTime - defaultRespawn) > 0.01) warn(`[dungeon] Players.RespawnTime is ${Players.RespawnTime}, expected ${defaultRespawn}`);
-
-// ---------- 除錯（只在 Studio） ----------
-
-if (RunService.IsStudio()) {
-	Workspace.GetAttributeChangedSignal("DebugDungeonStart").Connect(() => {
-		const raw = Workspace.GetAttribute("DebugDungeonStart");
-		if (!typeIs(raw, "string")) return;
-		if (raw !== "solo" && raw.sub(1, 5) !== "solo:") return;
-		Workspace.SetAttribute("DebugDungeonStart", undefined);
-		const player = Players.GetPlayers()[0];
-		if (player === undefined) return;
-		const def = getDungeonDef(raw === "solo" ? DEFAULT_DUNGEON_ID : raw.sub(6));
-		const reason = refusal(player, def, true);
-		if (reason !== undefined) print(`[dungeon] debug start refused: ${reason}`);
-		else startRun(def, [player], true);
-	});
-	Workspace.GetAttributeChangedSignal("DebugDungeonEnd").Connect(() => {
-		if (Workspace.GetAttribute("DebugDungeonEnd") !== true) return;
-		Workspace.SetAttribute("DebugDungeonEnd", undefined);
-		for (const [, run] of runs) if (run.started) run.endsAt = 0;
-	});
-}
-
-while (true) {
-	task.wait(TICK);
-	const now = Workspace.GetServerTimeNow();
-	updateLobbies(now);
-	const active: Run[] = [];
-	for (const [, run] of runs) active.push(run);
-	for (const run of active) updateRun(run, now);
-}

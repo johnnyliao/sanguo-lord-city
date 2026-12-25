@@ -38,6 +38,7 @@ import { isHolding } from "./profile";
 import { IN_DUNGEON } from "shared/dungeonNet";
 import { banditCampCounts } from "./worldMap";
 import { wildCampStatus } from "./wildGenerals";
+import { attachStarGate } from "./portalArt";
 
 const Players = game.GetService("Players");
 const CollectionService = game.GetService("CollectionService");
@@ -448,6 +449,7 @@ function buildPad(folder: Folder, pad: PadDef): void {
 	CollectionService.AddTag(prompt, "TeleportPrompt");
 
 	visuals.set(pad.id, { outer, inner, emitter });
+	attachStarGate(model, pad.position, pad.radius, pad.kind === "market");
 }
 
 // ---------- channels ----------

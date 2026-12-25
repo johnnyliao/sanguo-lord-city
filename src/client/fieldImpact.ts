@@ -475,8 +475,14 @@ export function buddyImpact(target: Model | undefined, fallback: Vector3, kind: 
 
 const SHIELD_BLUE = Color3.fromRGB(184,228,255);
 let shieldGui: BillboardGui | undefined;
+let shieldPulseListener: ((lord: Model) => void) | undefined;
+/** 註冊織光護盾受擊脈衝回呼，由 aegisShieldFx.client.ts 掛載。 */
+export function onShieldFlash(fn: (lord: Model) => void) {
+	shieldPulseListener = fn;
+}
 /** The lord's shield took (part of) a blow: a short blue-white hexagon around him and a light tick. No flinch, flash or burst. */
 export function shieldFlash(lord: Model) {
+	shieldPulseListener?.(lord);
 	const root = lord.FindFirstChild("HumanoidRootPart");
 	if (!root?.IsA("BasePart")) return;
 	shieldGui?.Destroy();

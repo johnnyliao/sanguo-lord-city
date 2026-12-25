@@ -5,7 +5,7 @@ const RunService = game.GetService("RunService");
 export const ENEMY_SKILL_NET_FOLDER = "EnemySkillNet";
 
 export type EnemyTelegraphKind = "circle" | "sector" | "lane" | "aimLine";
-export type EnemyImpactKind = "slam" | "shockwave" | "chargeEnd" | "projectile" | "projectileHit" | "enrage" | "transform";
+export type EnemyImpactKind = "slam" | "shockwave" | "chargeEnd" | "projectile" | "projectileHit" | "enrage" | "transform" | "bossLand";
 
 export interface EnemyTelegraphPayload {
 	id: number;
