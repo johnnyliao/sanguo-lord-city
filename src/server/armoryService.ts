@@ -1,3 +1,4 @@
+import { ARMORY_SITE } from "shared/mapLayout";
 import { openInventoryService } from "./inventory";
 import { ARMORY_RANGE, armById, useArm } from "shared/armory";
 import { generalModel } from "./generalModel";
@@ -6,8 +7,8 @@ import { sendWeapon } from "./fieldCombatService";
 import { isStunned } from "./stealService";
 
 const rgb = Color3.fromHex;
-const site = new Vector3(-15, 0.8, 53);
-const facing = CFrame.lookAt(site, new Vector3(0, site.Y, 45));
+const site = new Vector3(ARMORY_SITE.X, 0.8, ARMORY_SITE.Z);
+const facing = CFrame.lookAt(site, new Vector3(0, site.Y, 0));
 const shop = new Instance("Model");
 shop.Name = "Armory";
 const wood = rgb("582529");

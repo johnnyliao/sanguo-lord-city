@@ -297,6 +297,9 @@ export function dressCity(world: Folder) {
 	}
 	const arena = world.FindFirstChild("ArenaEntrance")!;
 	gate(root,at((arena.FindFirstChild("Lintel") as Part).CFrame,0,-12.5,0));
+	// North gate sign: marks the north side as the dungeon district. Hung under the lintel, facing the city centre;
+	// decoration only (CanCollide/CanQuery false), and the Model keeps its name "ArenaEntrance".
+	plaque(root,at((arena.FindFirstChild("Lintel") as Part).CFrame,0,-3.6,-1.75),10,2.6,"副 本 區");
 	for (let i=0;i<PLOT_COUNT;i++) avenue(root,i);
 	frontier(world,root);
 	// Keep the skyline visible even when nearby plots stream out.

@@ -1,3 +1,4 @@
+import { ITEM_SHOP_SITE } from "shared/mapLayout";
 import { healLord } from "./contribution";
 import {
 	ARMORY_RANGE, ITEMS, POTION, QUICK_SLOTS, SCROLL, addItem, armById, itemCount, itemId, placeQuick, useArm, type ItemId,
@@ -10,7 +11,7 @@ import { isStunned } from "./stealService";
 
 export function openInventoryService(shop: Model, origin: CFrame) {
 	shop.Name = "ItemShop";
-	const target = CFrame.lookAt(new Vector3(15, 0.8, 53), new Vector3(0, 0.8, 45));
+	const target = CFrame.lookAt(new Vector3(ITEM_SHOP_SITE.X, 0.8, ITEM_SHOP_SITE.Z), new Vector3(0, 0.8, 0));
 	for (const part of shop.GetChildren()) {
 		if (!part.IsA("BasePart")) continue;
 		part.CFrame = target.mul(origin.ToObjectSpace(part.CFrame));

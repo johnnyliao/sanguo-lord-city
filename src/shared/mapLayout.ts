@@ -151,6 +151,16 @@ export function zoneIndexOf(id: ZoneId): number {
 	error(`unknown zone ${id}`);
 }
 
+// ---------- main city quadrants (主城四象限) ----------
+// South (+Z): welcome plaza (spawn, leaderboards). North (-Z): dungeon entrances. West (-X): growth facilities
+// (armory, item shop, mutation altar). East (+X): market teleport pad.
+/** 兵器部（軍械鋪，張飛）：西側 r 54、165°，門面朝主城中心。 */
+export const ARMORY_SITE = polarAt(54, 165);
+/** 道具商店：西側 r 54、195°，門面朝主城中心。 */
+export const ITEM_SHOP_SITE = polarAt(54, 195);
+/** 異變祭壇（MutationAltar）：西側 r 54、135°，與兩間商店組成西側養成整備區。 */
+export const MUTATION_ALTAR_SITE = polarAt(54, 135);
+
 /** Centre of the market pad, standing on GROUND_Y. */
 export function marketPadPosition(): Vector3 {
 	return polarAt(MARKET_PAD_RADIUS, MARKET_PAD_DEG);
