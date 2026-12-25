@@ -14,6 +14,7 @@ import { attackFor, effectiveWeapon } from "shared/loadout";
 import { LORD_MAX_LEVEL, LORD_XP, addLordXp } from "shared/rank";
 import { getProfile, isHolding, updateProfile } from "./profile";
 import { clearEnemies, damageEnemy, knockEnemy, livingEnemies, NUDGE_TIME, spawnBandit, visibleTo } from "./enemies";
+import { registerPerfectDodgeReducer } from "./enemySkills";
 import { isStunned, stealTargets, type StealHit } from "./stealService";
 
 const Players = game.GetService("Players");
@@ -477,6 +478,29 @@ export function resetCityUltimate(player: Player, level?: number): void {
 	nextUltimate.delete(player);
 	remotes.Ultimate.FireClient(player, level);
 }
+
+/** 安全縮短必殺技「仍在冷卻中的剩餘秒數」並同步給該玩家客戶端，不造成負值也不影響未在冷卻中的玩家。 */
+export function reduceUltimateCooldown(player: Player, seconds: number): { reducedSec: number; remainingCd: number } {
+	if (seconds <= 0) return { reducedSec: 0, remainingCd: 0 };
+	const now = os.clock();
+	const readyAt = nextUltimate.get(player);
+	if (readyAt === undefined || readyAt <= now) {
+		return { reducedSec: 0, remainingCd: 0 };
+	}
+	const before = readyAt - now;
+	const nextReady = math.max(now, readyAt - seconds);
+	const remainingCd = math.max(0, nextReady - now);
+	const reducedSec = math.max(0, before - remainingCd);
+	if (remainingCd <= 0) {
+		nextUltimate.delete(player);
+	} else {
+		nextUltimate.set(player, nextReady);
+	}
+	remotes.Ultimate.FireClient(player, undefined, remainingCd);
+	return { reducedSec, remainingCd };
+}
+
+registerPerfectDodgeReducer((player, seconds) => reduceUltimateCooldown(player, seconds));
 
 // Tell each client which weapon the server uses (for its local visuals and cooldown ring).
 export function sendWeapon(player: Player): void {

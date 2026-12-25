@@ -871,14 +871,37 @@ export function spawnBandit(position: Vector3, home?: Vector3, owner?: number, k
  * A wild general of charId (a RAW_CHARACTERS id) at `position`, on the same AI as the bandits and leashed to `home`.
  * Its model is the stored general avatar (generalModel). Its weapon is attached on the client (src/client/enemyWeapons.client.ts).
  * opts.hpMult scales the max HP (set before the fight starts); opts.title prefixes the shown name. Yields once (rig build).
+ * opts.scale multiplies the body size (before the weapon is attached); opts.mutationId shows that mutation look (native pipeline).
  */
-export function spawnWildGeneral(position: Vector3, home: Vector3, charId: string, opts?: { hpMult?: number; title?: string }): Model {
+export function spawnWildGeneral(
+	position: Vector3,
+	home: Vector3,
+	charId: string,
+	opts?: { hpMult?: number; title?: string; scale?: number; mutationId?: string },
+): Model {
 	const def = RAW_CHARACTERS.find((d) => d.id === charId);
 	if (def === undefined) error(`unknown general ${charId}`);
 	const cloth = Color3.fromHex(string.format("%06x", COUNTRY_INFO[def.country].color));
 	const model = generalModel(charId, cloth);
 	prepareNpc(model);
 	model.SetAttribute("CharId", charId);
+	// 可選體型倍率（副本關主用）：在掛武器之前縮放，武器（張遼戰戟）才會依最終 GetScale() 等比放大、握點不偏。
+	// 放大後樞紐離腳底的距離也變大，出生點同步抬高，腳底離地高度與原本相同，不會插進地板。
+	const scale = opts?.scale ?? 1;
+	if (scale > 0 && scale !== 1) {
+		const humanoid = model.FindFirstChildOfClass("Humanoid");
+		const root = model.FindFirstChild("HumanoidRootPart");
+		const footDrop = humanoid !== undefined && root?.IsA("BasePart") ? humanoid.HipHeight + root.Size.Y * 0.5 : 0;
+		const before = model.GetScale();
+		model.ScaleTo(before * scale);
+		position = position.add(new Vector3(0, footDrop * (model.GetScale() / before - 1), 0));
+	}
+	// 可選異變外觀：沿用原生異變管線（MutationId 屬性＋MutationFx 標籤），由客戶端 mutationFx.client.ts 建立外觀。
+	const mutationId = opts?.mutationId;
+	if (mutationId !== undefined && mutationId !== "normal") {
+		model.SetAttribute("MutationId", mutationId);
+		CollectionService.AddTag(model, "MutationFx");
+	}
 	attachEnemyWeapon(model, charId);
 	const attackId = GENERAL_ATTACK_IDS[charId] ?? BANDIT_ATTACK_ID;
 	const name = opts?.title !== undefined ? `${opts.title} ${def.name}` : def.name;

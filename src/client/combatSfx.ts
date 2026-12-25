@@ -1,0 +1,167 @@
+// 副本與技能分層音效：100% 沿用 sfx.ts 中已驗證可播的 Roblox Creator Store 音檔，
+// 透過 PlaybackSpeed、Volume、疊層與距離衰減做出清晰回饋，並附節流防止多隻敵人同時出招爆音。
+import type { EnemyTelegraphKind } from "shared/enemySkillNet";
+import { soundTemplate } from "./sfx";
+
+const Debris = game.GetService("Debris");
+const TweenService = game.GetService("TweenService");
+
+const lastPlayed = new Map<string, number>();
+
+interface LayerOpts {
+	volume: number;
+	speed?: number;
+	timePos?: number;
+	maxLen?: number;
+	dist?: number;
+	maxDist?: number;
+}
+
+function allowGap(gapKey: string, gap: number): boolean {
+	const now = os.clock();
+	const prev = lastPlayed.get(gapKey);
+	if (prev !== undefined && now - prev < gap) return false;
+	lastPlayed.set(gapKey, now);
+	return true;
+}
+
+function distanceAtten(dist: number | undefined, maxDist: number): number {
+	if (dist === undefined) return 1;
+	if (dist > maxDist) return 0;
+	return math.clamp(1 - (dist / maxDist) * 0.78, 0.16, 1);
+}
+
+function playLayer(cueKey: string, opts: LayerOpts): void {
+	const atten = distanceAtten(opts.dist, opts.maxDist ?? 130);
+	if (atten <= 0) return;
+	const tpl = soundTemplate(cueKey);
+	if (!tpl) return;
+	const s = tpl.Clone();
+	s.Parent = tpl.Parent;
+	s.Volume = opts.volume * atten;
+	if (opts.speed !== undefined) s.PlaybackSpeed = opts.speed;
+	if (opts.timePos !== undefined) s.TimePosition = opts.timePos;
+	s.Ended.Once(() => s.Destroy());
+	s.Play();
+	if (opts.maxLen !== undefined && opts.maxLen > 0) {
+		task.delay(opts.maxLen, () => {
+			if (!s.Parent) return;
+			TweenService.Create(s, new TweenInfo(0.14), { Volume: 0 }).Play();
+		});
+		Debris.AddItem(s, opts.maxLen + 0.25);
+	} else {
+		Debris.AddItem(s, 6);
+	}
+}
+
+/** 紅區預警起手警示音（多敵人同時預警時節流防爆音）。 */
+export function playTelegraphAlert(kind: EnemyTelegraphKind, dist: number): void {
+	if (kind === "aimLine") {
+		if (!allowGap("tel_aim", 0.28)) return;
+		playLayer("pow_suck", { volume: 0.22, speed: 1.45, maxLen: 0.36, dist, maxDist: 115 });
+		playLayer("alarm", { volume: 0.14, speed: 1.38, maxLen: 0.28, dist, maxDist: 115 });
+		return;
+	}
+	if (kind === "lane") {
+		if (!allowGap("tel_lane", 0.28)) return;
+		playLayer("alarm", { volume: 0.2, speed: 0.96, maxLen: 0.35, dist, maxDist: 125 });
+		playLayer("pow_suck", { volume: 0.24, speed: 1.05, maxLen: 0.42, dist, maxDist: 125 });
+		return;
+	}
+	if (!allowGap("tel_heavy", 0.28)) return;
+	playLayer("alarm", { volume: 0.22, speed: 0.82, maxLen: 0.4, dist, maxDist: 135 });
+	playLayer("pow_suck", { volume: 0.25, speed: 0.9, maxLen: 0.48, dist, maxDist: 135 });
+}
+
+/** 黃巾弓兵箭矢破空音。 */
+export function playArrowRelease(dist: number): void {
+	if (!allowGap("arrow_out", 0.12)) return;
+	const pitch = 1.08 + (math.random() - 0.5) * 0.12;
+	playLayer("sunquan_volley", { volume: 0.36, speed: pitch, maxLen: 0.55, dist, maxDist: 125 });
+}
+
+/** 黃巾弓兵箭矢落地／命中音。 */
+export function playArrowHit(dist: number): void {
+	if (!allowGap("arrow_hit", 0.1)) return;
+	const pitch = 1.06 + (math.random() - 0.5) * 0.12;
+	playLayer("sunquan_block", { volume: 0.3, speed: pitch, maxLen: 0.42, dist, maxDist: 110 });
+}
+
+/** 砸地、扇形衝擊波與衝鋒結束重擊音。 */
+export function playSlamImpact(kind: "slam" | "shockwave" | "chargeEnd", dist: number): void {
+	if (!allowGap("impact_" + kind, 0.16)) return;
+	if (kind === "slam") {
+		playLayer("pow_boom", { volume: 0.4, speed: 0.88, maxLen: 0.85, dist, maxDist: 145 });
+		playLayer("pow_rock", { volume: 0.34, speed: 0.94, maxLen: 0.72, dist, maxDist: 145 });
+		return;
+	}
+	if (kind === "shockwave") {
+		playLayer("pow_deep", { volume: 0.38, speed: 1.04, maxLen: 0.82, dist, maxDist: 145 });
+		playLayer("pow_clang", { volume: 0.26, speed: 0.92, maxLen: 0.52, dist, maxDist: 145 });
+		return;
+	}
+	playLayer("simayi_land", { volume: 0.34, speed: 1.06, maxLen: 0.62, dist, maxDist: 130 });
+	playLayer("pow_boom", { volume: 0.26, speed: 1.12, maxLen: 0.48, dist, maxDist: 130 });
+}
+
+/** 張遼二階段狂暴怒吼與震響音。 */
+export function playBossEnrage(dist: number): void {
+	if (!allowGap("boss_enrage", 0.8)) return;
+	playLayer("zhangliao_fear", { volume: 0.56, speed: 0.92, maxLen: 1.85, dist, maxDist: 165 });
+	playLayer("pow_rumble", { volume: 0.44, speed: 0.86, maxLen: 1.65, dist, maxDist: 165 });
+}
+
+/** 完美閃避專屬清脆高亮提示音（不依距離衰減）。 */
+export function playPerfectDodge(): void {
+	if (!allowGap("perfect_dodge", 0.25)) return;
+	playLayer("ready", { volume: 0.72, speed: 1.42, timePos: 0.43, maxLen: 0.52 });
+	playLayer("zhugeliang_hit", { volume: 0.46, speed: 1.54, maxLen: 0.42 });
+	playLayer("daqiao_summon", { volume: 0.24, speed: 1.36, maxLen: 0.32 });
+}
+
+// ---------- 必殺長按蓄力音 ----------
+
+let chargeSound: Sound | undefined;
+let chargeToken = 0;
+
+/** 進入必殺長按瞄準時播放蓄力起步音，持續 0.35s 後補一聲蓄力就緒提示音。 */
+export function startUltimateCharge(): void {
+	stopUltimateCharge();
+	const token = ++chargeToken;
+	const tpl = soundTemplate("zhugeliang_charge");
+	if (tpl) {
+		const s = tpl.Clone();
+		s.Name = "UltHoldCharge";
+		s.Parent = tpl.Parent;
+		s.Volume = 0.02;
+		s.PlaybackSpeed = 1.14;
+		s.Looped = false;
+		s.Ended.Once(() => {
+			if (chargeSound === s) chargeSound = undefined;
+			s.Destroy();
+		});
+		s.Play();
+		TweenService.Create(s, new TweenInfo(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Volume: 0.26 }).Play();
+		chargeSound = s;
+		Debris.AddItem(s, 5);
+	}
+	task.delay(0.35, () => {
+		if (token !== chargeToken) return;
+		playLayer("ready", { volume: 0.34, speed: 1.3, timePos: 0.43, maxLen: 0.32 });
+	});
+}
+
+/** 放開施放、取消、死亡或離開副本時立即乾淨停止蓄力音。 */
+export function stopUltimateCharge(): void {
+	chargeToken++;
+	const s = chargeSound;
+	chargeSound = undefined;
+	if (!s || !s.Parent) return;
+	TweenService.Create(s, new TweenInfo(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Volume: 0 }).Play();
+	task.delay(0.14, () => {
+		if (s.Parent) {
+			s.Stop();
+			s.Destroy();
+		}
+	});
+}

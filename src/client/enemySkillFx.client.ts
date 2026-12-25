@@ -5,7 +5,22 @@ import {
 	getEnemySkillRemotes,
 	type EnemyImpactPayload,
 	type EnemyTelegraphPayload,
+	type PerfectDodgePayload,
 } from "shared/enemySkillNet";
+import {
+	playArrowHit,
+	playArrowRelease,
+	playBossEnrage,
+	playSlamImpact,
+	playTelegraphAlert,
+} from "./combatSfx";
+import {
+	cancelEnemySkillPose,
+	clearAllEnemySkillPoses,
+	onEnemySkillImpactPose,
+	startEnemySkillPose,
+} from "./enemySkillPose";
+import { cleanupPerfectDodgeFx, playPerfectDodgeFx } from "./perfectDodgeFx";
 
 const Players = game.GetService("Players");
 const RunService = game.GetService("RunService");
@@ -128,11 +143,18 @@ function removeTelegraph(id: number): void {
 	entry.folder.Destroy();
 }
 
+function distToLocal(pos: Vector3): number {
+	const root = player.Character?.FindFirstChild("HumanoidRootPart");
+	return root?.IsA("BasePart") ? root.Position.sub(pos).Magnitude : 9999;
+}
+
 function clearAllTelegraphs(): void {
 	for (const [, entry] of activeTelegraphs) {
 		entry.folder.Destroy();
 	}
 	activeTelegraphs.clear();
+	clearAllEnemySkillPoses();
+	cleanupPerfectDodgeFx();
 	player.FindFirstChildOfClass("PlayerGui")?.FindFirstChild("BossEnrageBanner")?.Destroy();
 }
 
@@ -329,10 +351,13 @@ remotes.Telegraph.OnClientEvent.Connect((payload: EnemyTelegraphPayload) => {
 		duration: math.max(0.05, payload.duration),
 		update: updater,
 	});
+	startEnemySkillPose(payload, lag);
+	playTelegraphAlert(payload.kind, distToLocal(payload.origin));
 });
 
 remotes.Cancel.OnClientEvent.Connect((telegraphId: number) => {
 	removeTelegraph(telegraphId);
+	cancelEnemySkillPose(telegraphId);
 });
 
 // ---------- 命中與狂暴演出 ----------
@@ -470,6 +495,7 @@ function playProjectile(origin: Vector3, endPos: Vector3, speed: number, id?: nu
 		conn?.Disconnect();
 		if (id !== undefined) liveArrows.delete(id);
 		if (!arrow.Parent) return;
+		playArrowHit(distToLocal(endPos));
 		arrow.PivotTo(CFrame.lookAt(endPos, endPos.add(dir), up));
 		trail.Enabled = false;
 		for (const d of arrow.GetDescendants()) {
@@ -505,34 +531,46 @@ function attachBossEnrageAura(boss: Model): void {
 
 remotes.Impact.OnClientEvent.Connect((p: EnemyImpactPayload) => {
 	if (!p) return;
+	const dist = distToLocal(p.origin);
+	onEnemySkillImpactPose(p.kind, p.enemyModel);
 	if (p.kind === "projectile" && p.endPos) {
+		playArrowRelease(dist);
 		playProjectile(p.origin, p.endPos, p.speed ?? 70, p.projectileId);
 		return;
 	}
 	if (p.kind === "projectileHit") {
 		if (p.projectileId !== undefined) removeArrow(p.projectileId);
+		playArrowHit(dist);
 		return;
 	}
 	if (p.kind === "slam") {
+		playSlamImpact("slam", dist);
 		playSlamBurst(p.origin, p.radius ?? 10, RED_EDGE, p.enemyModel);
 		return;
 	}
 	if (p.kind === "shockwave") {
+		playSlamImpact("shockwave", dist);
 		playSlamBurst(p.origin, (p.radius ?? 14) * 0.85, Color3.fromRGB(255, 132, 68), p.enemyModel);
 		return;
 	}
 	if (p.kind === "chargeEnd") {
+		playSlamImpact("chargeEnd", dist);
 		playSlamBurst(p.origin, 5, Color3.fromRGB(255, 150, 90), p.enemyModel);
 		return;
 	}
 	if (p.kind === "enrage") {
+		playBossEnrage(dist);
 		playSlamBurst(p.origin, 16, GOLD_ENRAGE, p.enemyModel);
 		if (p.enemyModel) attachBossEnrageAura(p.enemyModel);
-		const myRoot = player.Character?.FindFirstChild("HumanoidRootPart");
-		if (p.label && myRoot?.IsA("BasePart") && myRoot.Position.sub(p.origin).Magnitude <= 150) {
+		if (p.label && dist <= 150) {
 			showEnrageBanner(p.label);
 		}
 	}
+});
+
+remotes.PerfectDodge.OnClientEvent.Connect((payload: PerfectDodgePayload) => {
+	if (!payload) return;
+	playPerfectDodgeFx(payload);
 });
 
 // 每幀更新預警進度並自動清理已死亡／消失敵人的預警。

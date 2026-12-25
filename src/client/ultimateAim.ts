@@ -11,6 +11,7 @@ import type { LordWeapon } from "shared/net";
 import { aimSteers, hardLockDirection } from "./fieldAim";
 import { cancelPlace, controlSizes } from "./hudLayout";
 import { TOY } from "./hudArt";
+import { startUltimateCharge, stopUltimateCharge } from "./combatSfx";
 
 const player = game.GetService("Players").LocalPlayer;
 const input = game.GetService("UserInputService");
@@ -443,6 +444,7 @@ export function mountUltimateAim(opts: UltimateAimOptions): void {
 	function finish(): void {
 		mode = "idle";
 		touch = undefined;
+		stopUltimateCharge();
 		hidePreview();
 		hideUi();
 		run.UnbindFromRenderStep(STEP);
@@ -486,6 +488,7 @@ export function mountUltimateAim(opts: UltimateAimOptions): void {
 		if (mode === "pending") {
 			if (now - pressedAt < TAP_TIME && !dragged && !cancelled) return;
 			mode = "aiming";
+			startUltimateCharge();
 			if (source === "touch") {
 				cancelZone.Visible = true;
 				knobRing.Visible = true;

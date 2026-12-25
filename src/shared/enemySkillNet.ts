@@ -1,4 +1,4 @@
-// 敵人技能預警與特效網路介面：伺服器廣播地上紅區預警（circle / sector / lane / aimLine）、中斷取消與命中／狂暴特效。
+// 敵人技能預警與特效網路介面：伺服器廣播地上紅區預警（circle / sector / lane / aimLine）、中斷取消、命中／狂暴特效與完美閃避回饋。
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
 const RunService = game.GetService("RunService");
 
@@ -36,10 +36,17 @@ export interface EnemyImpactPayload {
 	label?: string;
 }
 
+export interface PerfectDodgePayload {
+	reducedSec: number;
+	remainingCd: number;
+	origin: Vector3;
+}
+
 export interface EnemySkillRemotes {
 	Telegraph: RemoteEvent;
 	Cancel: RemoteEvent;
 	Impact: RemoteEvent;
+	PerfectDodge: RemoteEvent;
 }
 
 export function getEnemySkillRemotes(): EnemySkillRemotes {
@@ -50,7 +57,7 @@ export function getEnemySkillRemotes(): EnemySkillRemotes {
 			folder.Name = ENEMY_SKILL_NET_FOLDER;
 			folder.Parent = ReplicatedStorage;
 		}
-		for (const name of ["Telegraph", "Cancel", "Impact"] as const) {
+		for (const name of ["Telegraph", "Cancel", "Impact", "PerfectDodge"] as const) {
 			if (!folder.FindFirstChild(name)) {
 				const r = new Instance("RemoteEvent");
 				r.Name = name;
@@ -61,6 +68,7 @@ export function getEnemySkillRemotes(): EnemySkillRemotes {
 			Telegraph: folder.FindFirstChild("Telegraph") as RemoteEvent,
 			Cancel: folder.FindFirstChild("Cancel") as RemoteEvent,
 			Impact: folder.FindFirstChild("Impact") as RemoteEvent,
+			PerfectDodge: folder.FindFirstChild("PerfectDodge") as RemoteEvent,
 		};
 	}
 	const folder = ReplicatedStorage.WaitForChild(ENEMY_SKILL_NET_FOLDER) as Folder;
@@ -68,5 +76,6 @@ export function getEnemySkillRemotes(): EnemySkillRemotes {
 		Telegraph: folder.WaitForChild("Telegraph") as RemoteEvent,
 		Cancel: folder.WaitForChild("Cancel") as RemoteEvent,
 		Impact: folder.WaitForChild("Impact") as RemoteEvent,
+		PerfectDodge: folder.WaitForChild("PerfectDodge") as RemoteEvent,
 	};
 }

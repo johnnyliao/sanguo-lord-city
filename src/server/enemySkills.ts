@@ -112,6 +112,7 @@ interface ActiveSkill {
 	chargeTraveled: number;
 	chargeMax: number;
 	hitPlayers: Set<Player>;
+	dodgedPlayers: Set<Player>;
 }
 
 interface ExtraRing {
@@ -147,7 +148,21 @@ interface Projectile {
 	damage: number;
 	knock: number;
 	hit: boolean;
+	dodgedPlayers: Set<Player>;
 }
+
+export type PerfectDodgeReducer = (player: Player, seconds: number) => { reducedSec: number; remainingCd: number };
+const PERFECT_DODGE_CD_REDUCE = 2;
+const PERFECT_DODGE_THROTTLE = 0.6;
+let perfectDodgeReducer: PerfectDodgeReducer | undefined;
+const lastPerfectDodge = new Map<Player, number>();
+
+/** 由 fieldCombatService 註冊必殺冷卻扣除函式，避免循環引用。 */
+export function registerPerfectDodgeReducer(fn: PerfectDodgeReducer): void {
+	perfectDodgeReducer = fn;
+}
+
+Players.PlayerRemoving.Connect((p) => lastPerfectDodge.delete(p));
 
 const states = new Map<Model, SkillState>();
 const phase2Hooks = new Map<Model, () => void>();
@@ -206,7 +221,24 @@ function broadcastImpact(model: Model, origin: Vector3, payload: EnemyImpactPayl
 	return sent;
 }
 
-/** 統一技能傷害結算：先檢查閃避無敵幀（isDodgeInvulnerable），無敵時零傷害零擊退。 */
+function tryTriggerPerfectDodge(player: Player, origin: Vector3, dodgedPlayers?: Set<Player>): void {
+	if (dodgedPlayers?.has(player)) return;
+	const now = os.clock();
+	const last = lastPerfectDodge.get(player);
+	if (last !== undefined && now - last < PERFECT_DODGE_THROTTLE) return;
+	dodgedPlayers?.add(player);
+	lastPerfectDodge.set(player, now);
+	const res = perfectDodgeReducer
+		? perfectDodgeReducer(player, PERFECT_DODGE_CD_REDUCE)
+		: { reducedSec: 0, remainingCd: 0 };
+	remotes.PerfectDodge.FireClient(player, {
+		reducedSec: res.reducedSec,
+		remainingCd: res.remainingCd,
+		origin,
+	});
+}
+
+/** 統一技能傷害結算：先檢查閃避無敵幀（isDodgeInvulnerable），無敵時觸發完美閃避、零傷害零擊退。 */
 function applySkillHit(
 	attacker: Model,
 	player: Player,
@@ -215,10 +247,14 @@ function applySkillHit(
 	baseDamage: number,
 	knockDir: Vector3,
 	knockSpeed: number,
+	dodgedPlayers?: Set<Player>,
 ): boolean {
 	if (hum.Health <= 0 || player.GetAttribute("Capturing") === true) return false;
 	if (!visibleTo(attacker, player)) return false;
-	if (isDodgeInvulnerable(player.Character)) return false;
+	if (isDodgeInvulnerable(player.Character)) {
+		tryTriggerPerfectDodge(player, root.Position, dodgedPlayers);
+		return false;
+	}
 
 	const id = player.GetAttribute("CompanionChar");
 	let absorbed = 0;
@@ -532,14 +568,15 @@ function startTelegraph(
 
 function resolveCircle(e: SkillHost, origin: Vector3, radius: number, damage: number, knock: number): void {
 	if (e.dead || e.humanoid.Health <= 0) return;
-	broadcastImpact(e.model, origin, { kind: "slam", origin, radius });
+	broadcastImpact(e.model, origin, { kind: "slam", origin, radius, enemyModel: e.model });
+	const dodged = new Set<Player>();
 	forEligiblePlayers(e.model, (p, hum, root) => {
 		const delta = root.Position.sub(origin);
 		if (math.abs(delta.Y) > 8) return;
 		const planar = new Vector3(delta.X, 0, delta.Z);
 		if (planar.Magnitude <= radius + 1.0) {
 			const dir = planar.Magnitude > 0.05 ? planar.Unit : Vector3.zAxis;
-			applySkillHit(e.model, p, hum, root, damage, dir, knock);
+			applySkillHit(e.model, p, hum, root, damage, dir, knock, dodged);
 		}
 	});
 }
@@ -548,8 +585,9 @@ function resolveSector(e: SkillHost, origin: Vector3, dir: Vector3, radius: numb
 	if (e.dead || e.humanoid.Health <= 0) return;
 	npcSweep(e.model);
 	e.anims.attack?.Play(0.06);
-	broadcastImpact(e.model, origin, { kind: "shockwave", origin, dir, radius, angleDeg });
+	broadcastImpact(e.model, origin, { kind: "shockwave", origin, dir, radius, angleDeg, enemyModel: e.model });
 	const minCos = math.cos(math.rad(angleDeg * 0.5));
+	const dodged = new Set<Player>();
 	forEligiblePlayers(e.model, (p, hum, root) => {
 		const delta = root.Position.sub(origin);
 		if (math.abs(delta.Y) > 7) return;
@@ -558,7 +596,7 @@ function resolveSector(e: SkillHost, origin: Vector3, dir: Vector3, radius: numb
 		if (dist > radius + 1.0) return;
 		if (dist > 0.25 && planar.Unit.Dot(dir) < minCos) return;
 		const kDir = dist > 0.05 ? planar.Unit : dir;
-		applySkillHit(e.model, p, hum, root, damage, kDir, knock);
+		applySkillHit(e.model, p, hum, root, damage, kDir, knock, dodged);
 	});
 }
 
@@ -578,6 +616,7 @@ function fireProjectile(e: SkillHost, dir: Vector3): void {
 		dir,
 		endPos,
 		speed: CFG.rangedBoltSpeed,
+		enemyModel: e.model,
 	});
 	projectiles.push({
 		id,
@@ -591,6 +630,7 @@ function fireProjectile(e: SkillHost, dir: Vector3): void {
 		damage: CFG.rangedDamage,
 		knock: CFG.rangedKnock,
 		hit: false,
+		dodgedPlayers: new Set(),
 	});
 }
 
@@ -617,7 +657,7 @@ export function stepProjectiles(dt: number): void {
 			const dx = root.Position.X - closest.X;
 			const dz = root.Position.Z - closest.Z;
 			if (dx * dx + dz * dz <= CFG.rangedBoltRadius * CFG.rangedBoltRadius) {
-				if (applySkillHit(pr.ownerModel, p, hum, root, pr.damage, pr.dir, pr.knock)) {
+				if (applySkillHit(pr.ownerModel, p, hum, root, pr.damage, pr.dir, pr.knock, pr.dodgedPlayers)) {
 					pr.hit = true;
 					for (const viewer of pr.viewers) {
 						if (!viewer.Parent) continue;
@@ -672,6 +712,7 @@ function tryStartRanged(e: SkillHost, s: SkillState, t: BasePart, now: number): 
 				chargeTraveled: 0,
 				chargeMax: 0,
 				hitPlayers: new Set(),
+			dodgedPlayers: new Set(),
 			};
 			return true;
 		}
@@ -725,6 +766,7 @@ function tryStartElite(e: SkillHost, s: SkillState, t: BasePart, now: number): b
 				chargeTraveled: 0,
 				chargeMax: safeDist,
 				hitPlayers: new Set(),
+			dodgedPlayers: new Set(),
 			};
 			return true;
 		}
@@ -754,6 +796,7 @@ function tryStartElite(e: SkillHost, s: SkillState, t: BasePart, now: number): b
 			chargeTraveled: 0,
 			chargeMax: 0,
 			hitPlayers: new Set(),
+			dodgedPlayers: new Set(),
 		};
 		return true;
 	}
@@ -796,6 +839,7 @@ function tryStartBoss(e: SkillHost, s: SkillState, t: BasePart, now: number): bo
 			chargeTraveled: 0,
 			chargeMax: 0,
 			hitPlayers: new Set(),
+			dodgedPlayers: new Set(),
 		};
 		if (s.phase2) {
 			s.extraRings.push({
@@ -837,6 +881,7 @@ function tryStartBoss(e: SkillHost, s: SkillState, t: BasePart, now: number): bo
 			chargeTraveled: 0,
 			chargeMax: 0,
 			hitPlayers: new Set(),
+			dodgedPlayers: new Set(),
 		};
 		return true;
 	}
@@ -867,6 +912,7 @@ function tryStartBoss(e: SkillHost, s: SkillState, t: BasePart, now: number): bo
 			chargeTraveled: 0,
 			chargeMax: safeDist,
 			hitPlayers: new Set(),
+			dodgedPlayers: new Set(),
 		};
 		return true;
 	}
@@ -940,7 +986,7 @@ function stepActive(e: SkillHost, s: SkillState, now: number, dt: number): void 
 	const wall = Workspace.Raycast(prevPos.add(new Vector3(0, 1.0, 0)), a.dir.mul(stepDist + 2.2), params);
 	if (wall || stepDist <= 0.01) {
 		e.root.AssemblyLinearVelocity = Vector3.zero;
-		broadcastImpact(e.model, e.root.Position, { kind: "chargeEnd", origin: e.root.Position, dir: a.dir });
+		broadcastImpact(e.model, e.root.Position, { kind: "chargeEnd", origin: e.root.Position, dir: a.dir, enemyModel: e.model });
 		finishActive(e, s, now);
 		return;
 	}
@@ -963,14 +1009,14 @@ function stepActive(e: SkillHost, s: SkillState, now: number, dt: number): void 
 		const dx = root.Position.X - closest.X;
 		const dz = root.Position.Z - closest.Z;
 		if (dx * dx + dz * dz <= halfW * halfW) {
-			if (applySkillHit(e.model, p, hum, root, a.damage, a.dir, a.knock)) {
+			if (applySkillHit(e.model, p, hum, root, a.damage, a.dir, a.knock, a.dodgedPlayers)) {
 				a.hitPlayers.add(p);
 			}
 		}
 	});
 
 	if (a.chargeTraveled >= a.chargeMax - 0.1) {
-		broadcastImpact(e.model, e.root.Position, { kind: "chargeEnd", origin: e.root.Position, dir: a.dir });
+		broadcastImpact(e.model, e.root.Position, { kind: "chargeEnd", origin: e.root.Position, dir: a.dir, enemyModel: e.model });
 		finishActive(e, s, now);
 	}
 }
