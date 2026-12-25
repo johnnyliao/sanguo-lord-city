@@ -10,6 +10,7 @@ import { COUNTRY_INFO, RAW_CHARACTERS } from "shared/combat/data";
 import { ANIM_PROFILE_ATTR, BOSS_COMBO_SEQ_ATTR, BOW_BASH_SEQ_ATTR, ENEMY_ALERT_ATTR, HEAVY_CLEAVE_SEQ_ATTR, SPEAR_THRUST_SEQ_ATTR, getEnemyAnimProfile, hasCustomAnimId, resolveEnemyAnimProfileId } from "shared/enemyAnimProfiles";
 import { factionColor } from "shared/factionColor";
 import { applyBlow, recordHit, startFight } from "./contribution";
+import { lordCombatStats, lordLevelOf } from "shared/rank";
 import { GUARD } from "shared/armory";
 import { attachEnemyPlate } from "./enemyPlate";
 import { attachEnemyWeapon, npcHit, npcSweep } from "./enemyWeapon";
@@ -559,7 +560,7 @@ export function blowLord(model: Model, player: Player, hum: Humanoid, target: Ba
 	if (player.GetAttribute("Capturing")) return;
 	const id = player.GetAttribute("CompanionChar");
 	let absorbed = 0;
-	let damage = id === "xuchu" ? amount * 0.92 : amount;
+	let damage = (id === "xuchu" ? amount * 0.92 : amount) * lordCombatStats(lordLevelOf(player)).damageTakenMult;
 	player.SetAttribute("FieldCombatAt", os.clock());
 	if (((player.GetAttribute("GuardUntil") as number | undefined) ?? 0) > game.Workspace.GetServerTimeNow()) damage *= 1 - GUARD.cut;
 	if (id === "sunquan") {

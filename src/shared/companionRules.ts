@@ -1,7 +1,10 @@
+import { lordCombatStats, lordLevelOf } from "./rank";
+
 // Field ultimates recharge by time. Faster recharge shortens the same timer on both peers.
 export function rechargeTime(player: Player, seconds: number) {
 	const id = player.GetAttribute("CompanionChar");
-	return id === "simayi" ? seconds * 0.92 : id === "zhugeliang" ? seconds / 1.12 : seconds;
+	const base = id === "simayi" ? seconds * 0.92 : id === "zhugeliang" ? seconds / 1.12 : seconds;
+	return base / lordCombatStats(lordLevelOf(player)).ultChargeMult;
 }
 
 export const SUPPORT: Record<string, string> = {

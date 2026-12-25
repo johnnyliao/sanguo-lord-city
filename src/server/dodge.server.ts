@@ -1,7 +1,7 @@
 // 伺服器：閃避。收到 Dodge 後檢查冷卻、存活、搬運中，通過就給 0.32 秒無敵幀（看不見的 ForceField 擋下 TakeDamage），
 // 並把閃避方向廣播給其他玩家播殘影。位移由玩家自己的客戶端用 LinearVelocity 做（角色的網路擁有者是玩家本人）。
 import { isHolding } from "./profile";
-import { DODGE_COOLDOWN, DODGE_FIELD_NAME, DODGE_IFRAMES, DODGE_INVULN_ATTR, getDodgeRemotes } from "shared/dodgeNet";
+import { DODGE_FIELD_NAME, DODGE_IFRAMES, DODGE_INVULN_ATTR, dodgeCooldownFor, getDodgeRemotes } from "shared/dodgeNet";
 
 const Players = game.GetService("Players");
 const Workspace = game.GetService("Workspace");
@@ -27,7 +27,7 @@ remotes.Dodge.OnServerEvent.Connect((player, dirArg) => {
 	if (isHolding(player.UserId) || player.GetAttribute("Capturing") === true) return;
 	const now = os.clock();
 	const last = lastDodge.get(player);
-	if (last !== undefined && now - last < DODGE_COOLDOWN - SLACK) return;
+	if (last !== undefined && now - last < dodgeCooldownFor(player) - SLACK) return;
 	lastDodge.set(player, now);
 
 	const token = (tokens.get(character) ?? 0) + 1;

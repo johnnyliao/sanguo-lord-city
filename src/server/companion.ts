@@ -1,4 +1,5 @@
 import { healLord } from "./contribution";
+import { applyLordMaxHealth } from "./lordStats";
 import { fieldIdleOf } from "shared/charAnims";
 import { scaleDisplay } from "shared/mutationVisual";
 import { RAW_CHARACTERS } from "shared/combat/data";
@@ -50,12 +51,12 @@ function dismiss(player: Player, keep = false) {
 	if (!b) return;
 	party.delete(player);
 	if (!keep) b.model.Destroy();
-	if (b.lord.Parent) {
-		b.lord.MaxHealth -= b.hp;
-		if (b.speed !== 0) removeCompanionSpeed(player, b.lord, b.speed);
-	}
 	player.SetAttribute("CompanionChar", undefined);
 	player.SetAttribute("GuardHP", undefined);
+	if (b.lord.Parent) {
+		applyLordMaxHealth(player, "delta");
+		if (b.speed !== 0) removeCompanionSpeed(player, b.lord, b.speed);
+	}
 }
 
 function summon(player: Player, lord: Humanoid, g: OwnedGeneral) {
@@ -95,9 +96,9 @@ function summon(player: Player, lord: Humanoid, g: OwnedGeneral) {
 	model.Parent = world;
 	root.SetNetworkOwner(undefined);
 	const anim = playMoveAnims(hum, "rbxassetid://100367276490268", fieldIdleOf(g.charId));
-	const hp = g.charId === "sunce" ? lord.MaxHealth * 0.1 : 0;
-	lord.MaxHealth += hp;
+	const hp = 0;
 	player.SetAttribute("CompanionChar", g.charId);
+	applyLordMaxHealth(player, "delta");
 	party.set(player, { id: g.instanceId, lord, model, hum, root, anim, hp, speed: 0,
 		until: 0, ready: 0, swingUntil: 0, scanAt: 0, auto: false, lastActive: os.clock(), power: def.stats.power,
 		pulse: os.clock() + 5 });

@@ -97,7 +97,7 @@ export interface DungeonAtmosphereDef {
 export interface DungeonRewardsDef {
 	/** 依本場死亡次數評級上限：S <= S、A <= A、B <= B、其餘 C。 */
 	gradeMaxDeaths: { readonly S: number; readonly A: number; readonly B: number };
-	gradeRewards: Record<DungeonGrade, { gold: number; shards: number }>;
+	gradeRewards: Record<DungeonGrade, { gold: number; shards: number; xp: number }>;
 	/** 每人每日領獎上限（記在伺服器記憶體，不動存檔格式）。 */
 	rewardsPerDay: number;
 }
@@ -211,10 +211,10 @@ const YELLOW_TURBAN: DungeonDef = {
 	rewards: {
 		gradeMaxDeaths: { S: 0, A: 2, B: 5 },
 		gradeRewards: {
-			S: { gold: 100, shards: 4 },
-			A: { gold: 80, shards: 3 },
-			B: { gold: 60, shards: 2 },
-			C: { gold: 40, shards: 1 },
+			S: { gold: 100, shards: 4, xp: 120 },
+			A: { gold: 80, shards: 3, xp: 90 },
+			B: { gold: 60, shards: 2, xp: 60 },
+			C: { gold: 40, shards: 1, xp: 40 },
 		},
 		rewardsPerDay: 3,
 	},
@@ -302,10 +302,10 @@ const CHIBI_FIRE: DungeonDef = {
 	rewards: {
 		gradeMaxDeaths: { S: 0, A: 2, B: 5 },
 		gradeRewards: {
-			S: { gold: 150, shards: 6 },
-			A: { gold: 120, shards: 5 },
-			B: { gold: 90, shards: 3 },
-			C: { gold: 60, shards: 2 },
+			S: { gold: 150, shards: 6, xp: 180 },
+			A: { gold: 120, shards: 5, xp: 140 },
+			B: { gold: 90, shards: 3, xp: 100 },
+			C: { gold: 60, shards: 2, xp: 60 },
 		},
 		rewardsPerDay: 3,
 	},

@@ -11,6 +11,7 @@ import {
 	DODGE_COOLDOWN,
 	DODGE_SECONDS,
 	DODGE_SPEED,
+	dodgeCooldownFor,
 	getDodgeRemotes,
 } from "shared/dodgeNet";
 
@@ -375,7 +376,8 @@ function tryDodge(): void {
 	if (carrying()) return;
 	const dir = (hum.MoveDirection.Magnitude > 0.1 ? flat(hum.MoveDirection) : undefined) ?? flat(root.CFrame.LookVector);
 	if (!dir) return;
-	readyAt = now + DODGE_COOLDOWN;
+	activeCooldown = dodgeCooldownFor(player);
+	readyAt = now + activeCooldown;
 
 	root.FindFirstChild("EnemyHitKnock")?.Destroy();
 	root.FindFirstChild("DodgeDash")?.Destroy();
@@ -409,13 +411,14 @@ UserInputService.InputBegan.Connect((input, processed) => {
 	if (input.KeyCode === Enum.KeyCode.Q || input.KeyCode === Enum.KeyCode.ButtonB) tryDodge();
 });
 
+let activeCooldown = DODGE_COOLDOWN;
 let shownReady = true;
 RunService.RenderStepped.Connect(() => {
 	refreshVisible();
 	const left = math.max(0, readyAt - os.clock());
 	const isReady = left <= 0;
 	shade.Visible = !isReady;
-	shade.Size = new UDim2(1, 0, math.clamp(left / DODGE_COOLDOWN, 0, 1), 0);
+	shade.Size = new UDim2(1, 0, math.clamp(left / math.max(0.01, activeCooldown), 0, 1), 0);
 	cdText.Text = isReady ? "" : string.format("%.1f", left);
 	if (isReady !== shownReady) {
 		shownReady = isReady;

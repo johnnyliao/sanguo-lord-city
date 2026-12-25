@@ -1,5 +1,6 @@
 import { play as cue } from "./sfx";
 import { LORD_MAX_LEVEL, xpToNext } from "shared/rank";
+import { mountLordStatsPanel } from "./lordStatsPanel";
 import { getCityRemotes } from "shared/cityNet";
 import type { FieldRemotes } from "shared/fieldNet";
 import { TITLE_ATTRIBUTE } from "shared/starterPack";
@@ -194,6 +195,7 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 	me.GetAttributeChangedSignal("LordLevel").Connect(refreshXp);
 	me.GetAttributeChangedSignal("LordXp").Connect(refreshXp);
 	refreshXp();
+	mountLordStatsPanel(root, lord);
 	// The target: its name over one bar. The capture hint only appears once it is close to earned.
 	const enemy = frame(root, UDim2.fromOffset(200, 40), UDim2.fromOffset(0, TOP), ink, 1);
 	enemy.Name = "Target";

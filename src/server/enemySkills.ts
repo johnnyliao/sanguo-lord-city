@@ -9,6 +9,7 @@ import {
 	type EnemyTelegraphPayload,
 } from "shared/enemySkillNet";
 import { applyBlow } from "./contribution";
+import { lordCombatStats, lordLevelOf } from "shared/rank";
 import { updateEnemyPlateScale } from "./enemyPlate";
 import { attachEnemyWeapon, npcHit, npcSweep } from "./enemyWeapon";
 
@@ -272,7 +273,7 @@ function applySkillHit(
 
 	const id = player.GetAttribute("CompanionChar");
 	let absorbed = 0;
-	let damage = id === "xuchu" ? baseDamage * 0.92 : baseDamage;
+	let damage = (id === "xuchu" ? baseDamage * 0.92 : baseDamage) * lordCombatStats(lordLevelOf(player)).damageTakenMult;
 	player.SetAttribute("FieldCombatAt", os.clock());
 	if (((player.GetAttribute("GuardUntil") as number | undefined) ?? 0) > Workspace.GetServerTimeNow()) {
 		damage *= 1 - GUARD.cut;

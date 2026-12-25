@@ -19,6 +19,8 @@ import { EnemyDefeated, spawnBandit, spawnWildGeneral, withdrawGuard, type Enemy
 import { registerBossPhase2Hook } from "./enemySkills";
 import { getEnemySkillRemotes } from "shared/enemySkillNet";
 import { getProfile, isHolding, updateProfile } from "./profile";
+import { addLordXp } from "shared/rank";
+import { notifyLordLevelUp } from "./fieldCombatService";
 
 const Players = game.GetService("Players");
 const RunService = game.GetService("RunService");
@@ -528,15 +530,22 @@ function usedToday(dungeonId: DungeonId, userId: number): number {
 }
 
 /** 先記「已發」再加獎勵，所以重複呼叫也不會多發。回傳是否真的發了。 */
-function reward(run: Run, player: Player, gold: number, shards: number): boolean {
+function reward(run: Run, player: Player, gold: number, shards: number, xp: number): boolean {
 	const used = usedToday(run.def.id, player.UserId);
 	if (player.Parent !== Players || getProfile(player) === undefined || !canReward(run.id, player.UserId, used, paid, run.def)) return false;
 	paid.add(rewardKey(run.id, player.UserId));
 	rewardsToday.set(rewardDayKey(run.def.id, player.UserId), { day: today(), count: used + 1 });
+	let beforeLevel = 1;
+	let afterLevel = 1;
+	let advanced = false;
 	updateProfile(player, (p) => {
 		p.coins += gold;
 		p.shards.common += shards;
+		beforeLevel = p.lordLevel;
+		advanced = xp > 0 && addLordXp(p, xp);
+		afterLevel = p.lordLevel;
 	});
+	if (advanced) notifyLordLevelUp(player, beforeLevel, afterLevel);
 	pushRoster(player);
 	return true;
 }
@@ -551,9 +560,9 @@ function finishRun(run: Run, won: boolean, reason: EndReason = won ? "cleared" :
 		const deaths = run.deaths.get(player) ?? 0;
 		const grade = computeDungeonGrade(deaths, run.def);
 		const tier = getDungeonRewardForGrade(grade, run.def);
-		const got = won && reward(run, player, tier.gold, tier.shards);
+		const got = won && reward(run, player, tier.gold, tier.shards, tier.xp);
 		send(player, {
-			kind: "result", dungeonId: run.def.id, won, reason: won ? "cleared" : reason, gold: got ? tier.gold : 0, shards: got ? tier.shards : 0, limited: won && !got,
+			kind: "result", dungeonId: run.def.id, won, reason: won ? "cleared" : reason, gold: got ? tier.gold : 0, shards: got ? tier.shards : 0, xp: got ? tier.xp : 0, limited: won && !got,
 			grade, deaths, clearSeconds, scoreboard: scoreboard(run),
 		});
 	}

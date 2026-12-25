@@ -1,6 +1,7 @@
 import { captureProgress, effectiveHeal, SUPPORT_WEIGHT } from "shared/captureRules";
 import { rarityOf, type Rarity } from "shared/mutationRules";
 import { getCityRemotes } from "shared/cityNet";
+import { lordCombatStats, lordLevelOf } from "shared/rank";
 
 const players = game.GetService("Players");
 const remote = getCityRemotes().CaptureProgress;
@@ -88,7 +89,8 @@ export function applyBlow(model: Model, player: Player, hum: Humanoid, damage: n
 export function healLord(player: Player, hum: Humanoid, amount: number): void {
 	if (hum.Health <= 0 || amount <= 0) return;
 	syncHealth(hum);
-	const restored = math.min(amount, hum.MaxHealth - hum.Health);
+	const scaled = amount * lordCombatStats(lordLevelOf(player)).healMult;
+	const restored = math.min(scaled, hum.MaxHealth - hum.Health);
 	if (restored <= 0) return;
 	const wounds = injuries.get(hum);
 	if (wounds) wounds.health = hum.Health + restored;

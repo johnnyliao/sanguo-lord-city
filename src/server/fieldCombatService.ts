@@ -11,7 +11,8 @@ import { getFieldRemotes } from "shared/fieldNet";
 import { SPEAR_STROKES, isFinisher, spearStep } from "shared/spearCombo";
 import type { LordWeapon } from "shared/net";
 import { attackFor, effectiveWeapon } from "shared/loadout";
-import { LORD_MAX_LEVEL, LORD_XP, addLordXp } from "shared/rank";
+import { LORD_MAX_LEVEL, LORD_XP, addLordXp, lordAttackMult, lordLevelOf } from "shared/rank";
+import { applyLordMaxHealth } from "./lordStats";
 import { getProfile, isHolding, updateProfile } from "./profile";
 import { clearEnemies, damageEnemy, knockEnemy, livingEnemies, NUDGE_TIME, spawnBandit, visibleTo } from "./enemies";
 import { registerPerfectDodgeReducer } from "./enemySkills";
@@ -369,7 +370,7 @@ remotes.Attack.OnServerEvent.Connect((player, aim, spearFocus: unknown) => {
 	const weapon = weaponOf(player);
 	const def = ATTACKS[weapon];
 	const item = activeArm(player, weapon);
-	const damage = armDamage(def.damage, item);
+	const damage = math.max(1, math.round(armDamage(def.damage, item) * lordAttackMult(lordLevelOf(player))));
 	const haste = player.GetAttribute("CompanionChar") === "zhangliao" ? 1.08 : 1;
 	const origin = root.Position;
 	if (weapon === "spear") {
@@ -413,7 +414,7 @@ remotes.Ultimate.OnServerEvent.Connect((player, aim) => {
 	const weapon = weaponOf(player);
 	const def = ULTIMATES[weapon];
 	const item = activeArm(player, weapon);
-	const damage = armDamage(def.damage, item);
+	const damage = math.max(1, math.round(armDamage(def.damage, item) * lordAttackMult(lordLevelOf(player))));
 	nextUltimate.set(player, os.clock() + rechargeTime(player, def.cooldown));
 	const origin = root.Position;
 	combos.delete(player);
@@ -459,19 +460,27 @@ RunService.Heartbeat.Connect((dt) => {
 	}
 });
 
+/** 升級瞬間統一處理：套用新血量上限並回滿、重置必殺冷卻、通知客戶端跳出升級與戰力提升提示。 */
+export function notifyLordLevelUp(player: Player, beforeLevel: number, afterLevel: number): void {
+	if (afterLevel <= beforeLevel || player.Parent !== Players) return;
+	applyLordMaxHealth(player, "full");
+	nextUltimate.delete(player);
+	remotes.Ultimate.FireClient(player, afterLevel, undefined, beforeLevel);
+}
+
 /** Settle loot and experience in one profile update. Only a real level gain triggers the burst. */
 export function rewardDefeat(player: Player, kind: keyof typeof LORD_XP, gold = 0): void {
 	const current = getProfile(player);
 	if (!current || player.Parent !== Players || (gold === 0 && current.lordLevel >= LORD_MAX_LEVEL)) return;
+	let beforeLevel = current.lordLevel;
 	let advanced = false;
 	const profile = updateProfile(player, (p) => {
 		p.coins += gold;
+		beforeLevel = p.lordLevel;
 		advanced = addLordXp(p, LORD_XP[kind]);
 	});
 	if (!advanced) return;
-	const hum = player.Character?.FindFirstChildOfClass("Humanoid");
-	if (hum && hum.Health > 0) hum.Health = hum.MaxHealth;
-	resetCityUltimate(player, profile.lordLevel);
+	notifyLordLevelUp(player, beforeLevel, profile.lordLevel);
 }
 
 export function resetCityUltimate(player: Player, level?: number): void {
