@@ -5,7 +5,7 @@ const RunService = game.GetService("RunService");
 export const ENEMY_SKILL_NET_FOLDER = "EnemySkillNet";
 
 export type EnemyTelegraphKind = "circle" | "sector" | "lane" | "aimLine";
-export type EnemyImpactKind = "slam" | "shockwave" | "chargeEnd" | "projectile" | "enrage";
+export type EnemyImpactKind = "slam" | "shockwave" | "chargeEnd" | "projectile" | "projectileHit" | "enrage";
 
 export interface EnemyTelegraphPayload {
 	id: number;
@@ -31,6 +31,8 @@ export interface EnemyImpactPayload {
 	radius?: number;
 	angleDeg?: number;
 	enemyModel?: Model;
+	/** 箭矢編號：projectile 與 projectileHit 用同一個值對應。 */
+	projectileId?: number;
 	label?: string;
 }
 

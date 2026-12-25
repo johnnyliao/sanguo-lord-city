@@ -135,6 +135,9 @@ interface SkillState {
 }
 
 interface Projectile {
+	id: number;
+	/** 收到發射訊息的玩家，命中訊息只送給同一批人。 */
+	viewers: Player[];
 	ownerModel: Model;
 	origin: Vector3;
 	dir: Vector3;
@@ -150,6 +153,7 @@ const states = new Map<Model, SkillState>();
 const phase2Hooks = new Map<Model, () => void>();
 const projectiles: Projectile[] = [];
 let nextTelegraphId = 1;
+let nextProjectileId = 1;
 
 function visibleTo(model: Model, player: Player): boolean {
 	const owner = model.GetAttribute("TutorialOwner");
@@ -187,14 +191,19 @@ function broadcastCancel(telegraphId: number): void {
 	remotes.Cancel.FireAllClients(telegraphId);
 }
 
-function broadcastImpact(model: Model, origin: Vector3, payload: EnemyImpactPayload): void {
+function broadcastImpact(model: Model, origin: Vector3, payload: EnemyImpactPayload): Player[] {
+	// 客戶端用施法者腳底高度決定地面特效貼在哪。
+	payload.enemyModel = model;
+	const sent: Player[] = [];
 	for (const p of Players.GetPlayers()) {
 		if (!visibleTo(model, p)) continue;
 		const root = p.Character?.FindFirstChild("HumanoidRootPart");
 		if (root?.IsA("BasePart") && root.Position.sub(origin).Magnitude <= CFG.broadcastRange) {
 			remotes.Impact.FireClient(p, payload);
+			sent.push(p);
 		}
 	}
+	return sent;
 }
 
 /** 統一技能傷害結算：先檢查閃避無敵幀（isDodgeInvulnerable），無敵時零傷害零擊退。 */
@@ -561,14 +570,18 @@ function fireProjectile(e: SkillHost, dir: Vector3): void {
 	const wallDist = hit ? math.max(0.5, hit.Distance) : CFG.rangedBoltRange;
 	const endPos = start.add(dir.mul(wallDist));
 	e.anims.attack?.Play(0.06);
-	broadcastImpact(e.model, start, {
+	const id = nextProjectileId++;
+	const viewers = broadcastImpact(e.model, start, {
 		kind: "projectile",
+		projectileId: id,
 		origin: start,
 		dir,
 		endPos,
 		speed: CFG.rangedBoltSpeed,
 	});
 	projectiles.push({
+		id,
+		viewers,
 		ownerModel: e.model,
 		origin: start,
 		dir,
@@ -606,6 +619,10 @@ export function stepProjectiles(dt: number): void {
 			if (dx * dx + dz * dz <= CFG.rangedBoltRadius * CFG.rangedBoltRadius) {
 				if (applySkillHit(pr.ownerModel, p, hum, root, pr.damage, pr.dir, pr.knock)) {
 					pr.hit = true;
+					for (const viewer of pr.viewers) {
+						if (!viewer.Parent) continue;
+						remotes.Impact.FireClient(viewer, { kind: "projectileHit", origin: root.Position, projectileId: pr.id });
+					}
 				}
 			}
 		});

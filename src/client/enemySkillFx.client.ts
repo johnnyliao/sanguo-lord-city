@@ -30,19 +30,43 @@ const rayParams = new RaycastParams();
 rayParams.FilterType = Enum.RaycastFilterType.Exclude;
 rayParams.RespectCanCollide = true;
 
-function floorYAt(pos: Vector3): number {
+/**
+ * 施法者腳下的地面高度。比腳底高出 1.5 以上的命中物（營地擺設頂端等）會穿過去繼續往下找，
+ * 找不到就用腳底高度；地形與施法者所在的斜坡面照常採用。
+ */
+function floorYAt(pos: Vector3, caster?: Model): number {
+	let feet = pos.Y - 3;
+	let stand = pos;
+	const root = caster?.FindFirstChild("HumanoidRootPart");
+	const hum = caster?.FindFirstChildOfClass("Humanoid");
+	if (root?.IsA("BasePart") && hum) {
+		const leg = hum.RigType === Enum.HumanoidRigType.R6 ? caster!.FindFirstChild("Left Leg") : undefined;
+		feet = root.Position.Y - root.Size.Y * 0.5 - (leg?.IsA("BasePart") ? leg.Size.Y : hum.HipHeight);
+		stand = root.Position;
+	}
 	const skip: Instance[] = [fxFolder];
 	rayParams.FilterDescendantsInstances = skip;
-	const from = new Vector3(pos.X, pos.Y + 4, pos.Z);
-	for (let i = 0; i < 6; i++) {
+	const from = new Vector3(pos.X, math.max(pos.Y, stand.Y) + 4, pos.Z);
+	for (let i = 0; i < 8; i++) {
 		const hit = Workspace.Raycast(from, new Vector3(0, -60, 0), rayParams);
 		if (!hit) break;
 		const model = hit.Instance.FindFirstAncestorOfClass("Model");
-		if (!model?.FindFirstChildOfClass("Humanoid")) return hit.Position.Y;
-		skip.push(model);
+		if (model?.FindFirstChildOfClass("Humanoid")) {
+			skip.push(model);
+		} else {
+			const at = hit.Position;
+			const n = hit.Normal;
+			if (at.Y <= feet + 1.5 || hit.Instance.IsA("Terrain")) return at.Y;
+			// 斜坡：把命中面延伸回施法者位置，若剛好接到腳底就是同一片地面。
+			if (n.Y > 0.7) {
+				const planeY = at.Y + (n.X * (at.X - stand.X) + n.Z * (at.Z - stand.Z)) / n.Y;
+				if (math.abs(planeY - feet) <= 1.5) return at.Y;
+			}
+			skip.push(hit.Instance);
+		}
 		rayParams.FilterDescendantsInstances = skip;
 	}
-	return pos.Y - 3;
+	return feet;
 }
 
 function solidRayDist(from: Vector3, dir: Vector3, maxDist: number): number {
@@ -113,7 +137,7 @@ function clearAllTelegraphs(): void {
 }
 
 function buildCircleTelegraph(p: EnemyTelegraphPayload, holder: Folder): (alpha: number) => void {
-	const y = floorYAt(p.origin) + LIFT;
+	const y = floorYAt(p.origin, p.enemyModel) + LIFT;
 	const part = makePart("Circle", holder, new Vector3(p.radius * 2, 0.04, p.radius * 2), RED_FILL, Enum.Material.SmoothPlastic, 1);
 	part.CFrame = new CFrame(p.origin.X, y, p.origin.Z);
 	const gui = makeSurface(part);
@@ -156,7 +180,7 @@ function buildLaneTelegraph(p: EnemyTelegraphPayload, holder: Folder): (alpha: n
 	const width = p.width ?? 5.5;
 	const length = p.radius;
 	const mid = p.origin.add(p.dir.mul(length * 0.5));
-	const y = floorYAt(mid) + LIFT;
+	const y = floorYAt(mid, p.enemyModel) + LIFT;
 	const part = makePart("Lane", holder, new Vector3(width, 0.04, length), RED_FILL, Enum.Material.SmoothPlastic, 1);
 	const center = new Vector3(mid.X, y, mid.Z);
 	part.CFrame = CFrame.lookAt(center, center.add(p.dir));
@@ -205,7 +229,7 @@ function buildLaneTelegraph(p: EnemyTelegraphPayload, holder: Folder): (alpha: n
 function buildSectorTelegraph(p: EnemyTelegraphPayload, holder: Folder): (alpha: number) => void {
 	const radius = p.radius;
 	const halfRad = math.rad((p.angleDeg ?? 100) * 0.5);
-	const y = floorYAt(p.origin) + LIFT;
+	const y = floorYAt(p.origin, p.enemyModel) + LIFT;
 	const originFlat = new Vector3(p.origin.X, y, p.origin.Z);
 
 	// 兩條側邊亮紅線
@@ -355,8 +379,8 @@ function showEnrageBanner(label: string): void {
 	});
 }
 
-function playSlamBurst(origin: Vector3, radius: number, color: Color3): void {
-	const y = floorYAt(origin) + LIFT + 0.06;
+function playSlamBurst(origin: Vector3, radius: number, color: Color3, caster?: Model): void {
+	const y = floorYAt(origin, caster) + LIFT + 0.06;
 	const ring = makePart("SlamBurst", fxFolder, new Vector3(0.18, radius * 0.4, radius * 0.4), color, Enum.Material.Neon, 0.15);
 	ring.Shape = Enum.PartType.Cylinder;
 	ring.CFrame = new CFrame(origin.X, y, origin.Z).mul(CFrame.Angles(0, 0, math.pi / 2));
@@ -373,8 +397,19 @@ const ARROW_FLETCH = Color3.fromRGB(232, 196, 64);
 const ARROW_TRAIL = Color3.fromRGB(255, 226, 150);
 const ARROW_TRAIL_LIFE = 0.16;
 
+/** 飛行中的箭：飛完或命中就移出。 */
+const liveArrows = new Map<number, Model>();
+
+/** 伺服器通知命中：箭與光尾立刻移除。找不到（沒收到發射訊息或已飛完）就忽略。 */
+function removeArrow(id: number): void {
+	const arrow = liveArrows.get(id);
+	if (!arrow) return;
+	liveArrows.delete(id);
+	arrow.Destroy();
+}
+
 /** 遠程弓兵的箭矢：箭桿＋箭頭＋箭羽，尾端帶光尾，箭頭朝飛行方向（本地 -Z）。命中後箭身立刻移除，光尾淡出後整組銷毀。 */
-function playProjectile(origin: Vector3, endPos: Vector3, speed: number): void {
+function playProjectile(origin: Vector3, endPos: Vector3, speed: number, id?: number): void {
 	const delta = endPos.sub(origin);
 	const dist = delta.Magnitude;
 	if (dist < 0.2) return;
@@ -416,6 +451,7 @@ function playProjectile(origin: Vector3, endPos: Vector3, speed: number): void {
 	trail.Parent = shaft;
 
 	arrow.Parent = fxFolder;
+	if (id !== undefined) liveArrows.set(id, arrow);
 
 	// 全部零件都錨定，用 PivotTo 整支箭一起移動，不依賴焊接在錨定零件上的跟隨。
 	const startedAt = os.clock();
@@ -432,6 +468,7 @@ function playProjectile(origin: Vector3, endPos: Vector3, speed: number): void {
 	});
 	task.delay(travelTime, () => {
 		conn?.Disconnect();
+		if (id !== undefined) liveArrows.delete(id);
 		if (!arrow.Parent) return;
 		arrow.PivotTo(CFrame.lookAt(endPos, endPos.add(dir), up));
 		trail.Enabled = false;
@@ -469,23 +506,27 @@ function attachBossEnrageAura(boss: Model): void {
 remotes.Impact.OnClientEvent.Connect((p: EnemyImpactPayload) => {
 	if (!p) return;
 	if (p.kind === "projectile" && p.endPos) {
-		playProjectile(p.origin, p.endPos, p.speed ?? 70);
+		playProjectile(p.origin, p.endPos, p.speed ?? 70, p.projectileId);
+		return;
+	}
+	if (p.kind === "projectileHit") {
+		if (p.projectileId !== undefined) removeArrow(p.projectileId);
 		return;
 	}
 	if (p.kind === "slam") {
-		playSlamBurst(p.origin, p.radius ?? 10, RED_EDGE);
+		playSlamBurst(p.origin, p.radius ?? 10, RED_EDGE, p.enemyModel);
 		return;
 	}
 	if (p.kind === "shockwave") {
-		playSlamBurst(p.origin, (p.radius ?? 14) * 0.85, Color3.fromRGB(255, 132, 68));
+		playSlamBurst(p.origin, (p.radius ?? 14) * 0.85, Color3.fromRGB(255, 132, 68), p.enemyModel);
 		return;
 	}
 	if (p.kind === "chargeEnd") {
-		playSlamBurst(p.origin, 5, Color3.fromRGB(255, 150, 90));
+		playSlamBurst(p.origin, 5, Color3.fromRGB(255, 150, 90), p.enemyModel);
 		return;
 	}
 	if (p.kind === "enrage") {
-		playSlamBurst(p.origin, 16, GOLD_ENRAGE);
+		playSlamBurst(p.origin, 16, GOLD_ENRAGE, p.enemyModel);
 		if (p.enemyModel) attachBossEnrageAura(p.enemyModel);
 		const myRoot = player.Character?.FindFirstChild("HumanoidRootPart");
 		if (p.label && myRoot?.IsA("BasePart") && myRoot.Position.sub(p.origin).Magnitude <= 150) {
