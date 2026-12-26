@@ -1,7 +1,7 @@
 // Field combat tuning and pure hit rules (studs, seconds). No Instances here: positions and look vectors in, hit target ids out.
 // The server calls these with server-side positions; the client only uses the numbers for its cooldown ring.
 import type { LordWeapon } from "shared/net";
-import { SPEAR_CHAIN_GRACE, SPEAR_STROKES, spearStep, type SpearStroke } from "shared/spearCombo";
+import { comboLength, isFinisher, SPEAR_CHAIN_GRACE, SPEAR_STROKES, spearStep, type SpearStroke } from "shared/spearCombo";
 import { SWORD_CONTACT_TIME, SWORD_COOLDOWN, SWORD_FINISHER, SWORD_STROKES } from "shared/swordCombo";
 import { STORM_FIRST, STORM_HITS, STORM_KNOCKBACK, STORM_RADIUS, STORM_TIME, stormTickAt } from "shared/thousandSlashes";
 import { LANCE_FINISH_PUSH, LANCE_HITS, LANCE_RADIUS, LANCE_SUSTAIN_END, LANCE_TICK, lanceDamage, lanceTickAt } from "shared/thunderLances";
@@ -263,6 +263,9 @@ export function selfTestFieldCombat(): string[] {
 	check("spear ultimate hits round the array only", ultimateHits("spear", o, fwd, [at(1, 0, 11), at(2, -11, 0), at(3, 0, 13)]).size() === 2);
 	check("dps of the three weapons within 5 percent", math.abs(dps("sword") - dps("spear")) / dps("sword") < 0.05 && math.abs(dps("sword") - dps("fan")) / dps("sword") < 0.05);
 	check("combo resets and wraps", comboStep(3, 0.7) === 4 && comboStep(4, 0.5) === 1 && comboStep(2, 1.2) === 1);
+	const fan = comboLength("fan");
+	check("fan finishes only on five", fan === 5 && !isFinisher("fan", 4) && isFinisher("fan", 5));
+	check("fan chains, wraps and resets", comboStep(4, 0.6, fan) === 5 && comboStep(5, 0.6, fan) === 1 && comboStep(4, 1.2, fan) === 1);
 	check("sword combo wraps after five", SWORD_FINISHER === 5 && comboStep(4, 0.5, SWORD_FINISHER) === 5 && comboStep(5, 0.5, SWORD_FINISHER) === 1 && comboStep(3, 1.2, SWORD_FINISHER) === 1);
 	check("sword strokes follow each other in the clip", SWORD_STROKES.every((s, i) => s.start === (i > 0 ? SWORD_STROKES[i - 1].ready : 0) && s.start < s.contact && s.contact < s.ready && s.contactTime < s.cooldown));
 	let spearDamage = 0;

@@ -254,12 +254,13 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 	};
 }
 
-/** The sweeps of the fan's four cuts (SwingShape); the last is one large crescent. */
+/** The sweeps of the fan's five cuts (SwingShape); the last is one large crescent. */
 const FAN_ARCS = [
 	{ from: -8, to: 62, radius: 5, lift: 0.5, front: 0.7, roll: -1.9, width: 0.65 },
 	{ from: -58, to: 52, radius: 5, lift: 0.6, front: 0.3, roll: 0.25, width: 0.65 },
 	{ from: 70, to: -75, radius: 5, lift: 0.7, front: 0.2, roll: -0.5, width: 0.65 },
-	{ from: -62, to: 55, radius: 6, lift: 0.5, front: 0.4, roll: -2.8, width: 0.95 },
+	{ from: -62, to: 55, radius: 5, lift: 0.5, front: 0.4, roll: -2.8, width: 0.65 },
+	{ from: -62, to: 88, radius: 6, lift: 0.65, front: 0.25, roll: 0.55, width: 0.95 },
 ];
 /** Seconds the arc of a cut takes to vanish once the cut is over. */
 const ARC_FADE = 0.1;

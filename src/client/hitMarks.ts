@@ -564,7 +564,7 @@ export function hitRing(kind: LordWeapon, point: Vector3, dir: Vector3 | undefin
 		const from = known ? tip! : point.sub(ahead.mul(5));
 		const to = known ? point.add(point.sub(tip!).Unit.mul(2.5)) : point.add(ahead.mul(3));
 		line(from, to, { colour, edge: 0.2, core: 0.065, life: 0.14 });
-	} else if (!(kind === "fan" && swing === 4)) {
+	} else if (!(kind === "fan" && swing === FAN_COMBO.size())) {
 		const reach = lean(view, cutOf(kind, view, ahead, swing).d).mul(1.6 * power);
 		const middle = point.sub(view.UpVector.mul(0.5));
 		line(middle.sub(reach), middle.add(reach), { colour, edge: 0.6 * power, core: 0.18 * power, life: 0.11 });
@@ -610,7 +610,7 @@ export function hitMark(kind: LordWeapon, point: Vector3, dir: Vector3 | undefin
 	}
 	if (kind === "fan") {
 		const size = FAN[scale];
-		if (swing === 4) {
+		if (swing === FAN_COMBO.size()) {
 			// One large crescent over the chest, a little tilted.
 			const tilt = math.rad(-12);
 			const tint = { edge: hotOf(colour), body: colour, deep: colour };
@@ -679,7 +679,7 @@ function echo(kind: LordWeapon, point: Vector3, view: View, ahead: Vector3, swin
 		});
 		return;
 	}
-	if (kind === "fan" && swing === 4) return; // one crescent only
+	if (kind === "fan" && swing === FAN_COMBO.size()) return; // one crescent only
 	const { d, bow } = cutOf(kind, view, ahead, swing);
 	const size = kind === "sword" ? SWORD[scale] : FAN[scale];
 	crescent(point.sub(bow.mul(0.65)), d, bow, size.length * 0.9, size.bulge, {

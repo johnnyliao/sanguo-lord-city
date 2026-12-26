@@ -1,10 +1,9 @@
-// The four cuts of a fan combo, played by bladePose.playStroke. Each cut ends where the following one winds up, so a held attack key
+// The five cuts of a fan combo, played by bladePose.playStroke. Each cut ends where the following one winds up, so a held attack key
 // reads as one continuous flow of the body. Contact times match the server (FAN_CONTACT). Grip, blade and body keys: see BladeStroke.
 // The sword combo is a clip of its own (swordClipPose.ts).
 import { comboStep, FAN_CONTACT } from "shared/fieldCombat";
 import type { LordWeapon } from "shared/net";
-import { SPEAR_STROKES, spearStep } from "shared/spearCombo";
-import { SWORD_FINISHER } from "shared/swordCombo";
+import { comboLength, SPEAR_STROKES, spearStep } from "shared/spearCombo";
 import type { BladeStroke } from "./bladePose";
 
 const v = (x: number, y: number, z = 0) => new Vector3(x, y, z);
@@ -24,7 +23,7 @@ export const SWORD_COMBO: { cut: Vector2 }[] = [
 ];
 
 // Staff reference 1.7-8.4 s, retimed to launch at F and chain at 0.6 s.
-// The third cast circles overhead into the finisher. The beam keeps its own timing.
+// The third cast circles overhead into the spin. The beam keeps its own timing.
 export const FAN_COMBO: BladeStroke[] = [
 	{ // Open out from a raised guard, then draw back across the chest.
 		id: "fan1", followFeet: true, time: fanTime, cut: new Vector2(1, -0.45),
@@ -52,11 +51,19 @@ export const FAN_COMBO: BladeStroke[] = [
 	},
 	{ // Drop from overhead and pivot through a full turn with the arm extended.
 		id: "fan4", followFeet: true, spin: true, time: [F * 0.46, F * 0.76, F, 0.32, 0.56, 0.86], cut: new Vector2(1, -0.65),
-		grip: [v(-0.21, 0.91, 0.28), v(-0.49, 0.47, 0.69), v(-0.28, -0.06, 0.92), v(0.36, -0.08, 0.89), v(0.86, -0.06, 0.36)],
-		blade: [v(-92, 18), v(-54, 34), v(-5, -3), v(35, 0), v(88, 4)],
+		grip: [v(-0.21, 0.91, 0.28), v(-0.49, 0.47, 0.69), v(-0.28, -0.06, 0.92), v(0.64, 0.04, 0.72), v(-0.55, -0.16, 0.63)],
+		blade: [v(-92, 18), v(-54, 34), v(-5, -3), v(64, 0), v(-70, -9)],
 		hipYaw: v(12, 8, -12), waistYaw: v(29, 18, -27), lean: v(-10, 15, 5),
 		leftShoulder: v(4, -12, 14), leftElbow: v(38, 42, 58),
 		step: 1.12, forward: 0.42, drop: 0.22,
+	},
+	{ // 7.7-8.9 s: unwind across the chest, cast sideways, then lift back to guard.
+		id: "fan5", followFeet: true, time: [F * 0.48, F * 0.78, F, 0.23, 0.55, 0.82], cut: new Vector2(1, 0.14),
+		grip: [v(-0.55, -0.16, 0.63), v(-0.18, -0.09, 0.91), v(0.29, 0.01, 0.95), v(0.92, 0.02, 0.29), v(0.12, 0.14, 0.6)],
+		blade: [v(-70, -9), v(-30, -5), v(9, 1), v(88, 4), v(16, 61)],
+		hipYaw: v(10, -5, -17), waistYaw: v(24, -16, -34), lean: v(7, 13, 3),
+		leftShoulder: v(16, -18, -25), leftElbow: v(45, 30, 24),
+		step: 1.5, forward: 0.68, drop: 0.26,
 	},
 ];
 
@@ -81,7 +88,7 @@ export function nextSpearStroke(model: Model): number {
 /** Advance on swings only. Hit notifications can be late, repeated or absent. */
 export function nextBasicStroke(model: Model, weapon: "sword" | "fan"): number {
 	const last = chains.get(model);
-	return last?.weapon === weapon ? comboStep(last.n, os.clock() - last.at, weapon === "sword" ? SWORD_FINISHER : FAN_COMBO.size()) : 1;
+	return last?.weapon === weapon ? comboStep(last.n, os.clock() - last.at, comboLength(weapon)) : 1;
 }
 
 /** Other players use the stroke broadcast by the server. */

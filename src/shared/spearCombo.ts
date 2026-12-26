@@ -44,7 +44,13 @@ export function spearStep(previous: number, gap: number): number {
 	return last === undefined || gap > last.cooldown + SPEAR_CHAIN_GRACE ? 1 : (previous % SPEAR_FINISHER) + 1;
 }
 
+export const FAN_FINISHER = 5;
+
+export function comboLength(weapon: string): number {
+	return weapon === "spear" ? SPEAR_FINISHER : weapon === "sword" ? SWORD_FINISHER : FAN_FINISHER;
+}
+
 /** The blow that throws the target and carries the finisher feedback. */
 export function isFinisher(weapon: string, count: number): boolean {
-	return count === (weapon === "spear" ? SPEAR_FINISHER : weapon === "sword" ? SWORD_FINISHER : 4);
+	return count === comboLength(weapon);
 }
