@@ -735,6 +735,10 @@ function evalBossTransform(
 	return true;
 }
 
+export function readSkillPhase(model: Model): Readonly<PoseEntry> | undefined {
+	return posesByModel.get(model);
+}
+
 /** 回傳目前進行中技能的種類，供控制器決定長柄武器握點模式（例如衝鋒前指或揮擊原握點）。 */
 export function activeSkillPoseKind(model: Model): PoseKind | undefined {
 	return posesByModel.get(model)?.kind;

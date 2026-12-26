@@ -532,6 +532,7 @@ function faceTowards(root: BasePart, point: Vector3, dt: number, rate = TURN_RAT
 
 /** Starts a swing at `target`: the enemy stops, smoothly turns to it during WINDUP (keeping idle alive so there is no dead pose gap), then swings. */
 function startSwing(e: Enemy, target: BasePart, now: number): void {
+	if (e.model.GetAttribute("RiverKit")) e.model.SetAttribute("RiverImpact", Workspace.GetServerTimeNow() + WINDUP + IMPACT_AT);
 	e.nextAttack = now + e.cooldown;
 	e.swing = {
 		target,
@@ -550,6 +551,7 @@ function startSwing(e: Enemy, target: BasePart, now: number): void {
 
 /** Ends a swing early (knock-back, death). */
 function cancelSwing(e: Enemy): void {
+	if (e.swing && e.model.GetAttribute("RiverKit")) e.model.SetAttribute("RiverImpact", undefined);
 	e.swing = undefined;
 	e.humanoid.AutoRotate = true;
 	e.anims.attack?.Stop(0.08);
@@ -894,10 +896,23 @@ function spawnEnemy(
  * tutorial bandits pass `owner`, their UserId. kind "elite" uses ServerStorage.Avatars.xiaobing_huangjin_boss at 1.3x the size.
  * Yields once (rig build).
  */
-export function spawnBandit(position: Vector3, home?: Vector3, owner?: number, kind: EnemyKind = "normal", role: EnemyRole = "melee"): Model {
+export function spawnBandit(position: Vector3, home?: Vector3, owner?: number, kind: EnemyKind = "normal", role: EnemyRole = "melee",
+	kit?: "shield" | "spear" | "bow", veteran = false,
+): Model {
 	const elite = kind === "elite";
 	const isRanged = kind === "normal" && role === "ranged";
-	const model = buildBanditModel(elite ? "xiaobing_huangjin_boss" : "xiaobing_huangjin", elite ? ELITE_SIZE_MULT : 1, !isRanged);
+	const model = buildBanditModel(elite ? "xiaobing_huangjin_boss" : "xiaobing_huangjin", elite ? ELITE_SIZE_MULT : 1, !isRanged && !kit);
+	if (kit) {
+		model.SetAttribute("RiverKit", kit);
+		model.SetAttribute("RiverGold", elite || veteran);
+		if (isRanged) model.SetAttribute("EnemyRole", "ranged");
+		// 保留 R15 碰撞與 AI。客戶端組裝甲冑。
+		for (const d of model.GetDescendants()) {
+			if (d.IsA("BasePart") || d.IsA("Decal")) d.Transparency = 1;
+		}
+		const title = kit === "shield" ? "江東刀盾兵" : kit === "spear" ? "江東槍兵" : "江東弩兵";
+		return spawnEnemy(model, title, kind, position, home, owner, BANDIT_ATTACK_ID, undefined, 1, role);
+	}
 	if (isRanged) {
 		model.SetAttribute("EnemyRole", "ranged");
 		attachRangedVisual(model);
