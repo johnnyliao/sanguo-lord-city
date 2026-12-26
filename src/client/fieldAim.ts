@@ -1,4 +1,4 @@
-import { ATTACKS, BODY_RADIUS, FAN_OFFSET, MELEE_HEIGHT, fanAim, flatDir, spearFacing } from "shared/fieldCombat";
+import { ATTACKS, BODY_RADIUS, FAN_OFFSET, MELEE_HEIGHT, fanAim, fanRelease, flatDir, spearFacing } from "shared/fieldCombat";
 import { SPEAR_STROKES } from "shared/spearCombo";
 import { BEAM_LENGTH, BEAM_LOCK, BEAM_START } from "shared/chargedBeam";
 import { clearSight, ownerAllows } from "shared/fieldSight";
@@ -786,7 +786,7 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 	const delta = target.part.Position.sub(root.Position);
 	// Allow for interpolation of server-owned NPCs and the trip back to the server.
 	const delay = weapon === "fan" ? math.clamp(0.09 + player.GetNetworkPing(), 0.09, 0.2) : 0;
-	const dir = (weapon === "fan" ? fanAim(delta, target.part.AssemblyLinearVelocity, delay) : flatDir(delta)) ?? facing;
+	const dir = (weapon === "fan" ? fanAim(delta, target.part.AssemblyLinearVelocity, delay, stroke) : flatDir(delta)) ?? facing;
 	focus = target;
 	if (hard) hold(lord, root, enemies, range);
 	else {
@@ -795,7 +795,7 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 		steer(lord);
 		showMark(target.part);
 	}
-	const fixed = spear !== undefined ? spear.contacts[spear.contacts.size() - 1] + 0.09 : 0.115;
+	const fixed = spear !== undefined ? spear.contacts[spear.contacts.size() - 1] + 0.09 : weapon === "fan" ? fanRelease(stroke ?? 1) : 0.115;
 	const release = cooldown + LINGER;
 	turn = run.PreSimulation.Connect((dt) => {
 		const age = os.clock() - now;

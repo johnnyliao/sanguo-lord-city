@@ -132,7 +132,7 @@ export interface BladeStroke {
 	strideAngle?: number;
 	/** Hold the guard and planted stance until this time before returning to idle. */
 	guardUntil?: number;
-	/** One outward turn after contact. Keep the aim and physical root fixed. */
+	/** One outward turn before the casting sweep. Keep the aim and physical root fixed. */
 	spin?: boolean;
 	/** Degrees the rear heel lifts in the step; default 40. */
 	rearPush?: number;
@@ -1441,8 +1441,8 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 			}
 		}
 		// Rotate the solved rig as a unit so the grip, feet and head follow the same pivot.
-		if (stroke?.spin && rootJoint?.Attachment0 !== undefined && t > c.tI && t < c.tR) {
-			const angle = -2 * math.pi * smooth((t - c.tI) / (c.tR - c.tI));
+		if (stroke?.spin && rootJoint?.Attachment0 !== undefined && t < c.tW) {
+			const angle = -2 * math.pi * smooth(t / c.tW);
 			const pivot = fkWorld(rootJoint.Attachment0, 0);
 			const pose = rootJoint.Transform;
 			rootJoint.Transform = new CFrame(pose.Position).mul(inFrame(pivot, yawR(angle))).mul(pose.Rotation);

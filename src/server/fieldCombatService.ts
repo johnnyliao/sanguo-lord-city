@@ -2,7 +2,7 @@
 // The client only sends an aim direction; it never claims a hit. Plain server validation (no Server Authority).
 import { rechargeTime } from "shared/companionRules";
 import { focusEnemy } from "./companion";
-import { FAN_OFFSET, FAN_CONTACT, SWORD_CONTACT, spearFacing, spearHits, inLine, MELEE_HEIGHT, comboStep, attackHits, ATTACKS, COOLDOWN_SLACK, flatDir, isFinite, knockbackVelocity, segmentHits, BODY_RADIUS, ULTIMATES, stormDamage, type Target } from "shared/fieldCombat";
+import { FAN_OFFSET, fanRelease, SWORD_CONTACT, spearFacing, spearHits, inLine, MELEE_HEIGHT, comboStep, attackHits, ATTACKS, COOLDOWN_SLACK, flatDir, isFinite, knockbackVelocity, segmentHits, BODY_RADIUS, ULTIMATES, stormDamage, type Target } from "shared/fieldCombat";
 import { STORM_HITS, STORM_RADIUS, STORM_TIME, stormTickAt } from "shared/thousandSlashes";
 import { LANCE_AHEAD, LANCE_HITS, LANCE_PUSH, LANCE_RADIUS, lanceDamage, lanceTickAt } from "shared/thunderLances";
 import { BEAM_FINISH_PUSH, BEAM_HITS, BEAM_LOCK, beamDamage, beamTickAt } from "shared/chargedBeam";
@@ -387,7 +387,8 @@ remotes.Attack.OnServerEvent.Connect((player, aim, spearFocus: unknown) => {
 	const contact = () => {
 		if (player.Parent !== Players || aliveRoot(player) !== root || (isStunned(player) || player.GetAttribute("Capturing"))) return;
 		if (weapon === "fan") {
-			shots.push({ count, armId: item?.id, damage, owner: player, origin, pos: origin, dir, travelled: 0, seen });
+			const launch = root.Position;
+			shots.push({ count, armId: item?.id, damage, owner: player, origin: launch, pos: launch, dir, travelled: 0, seen });
 			return;
 		}
 		const t = targets(player);
@@ -401,7 +402,7 @@ remotes.Attack.OnServerEvent.Connect((player, aim, spearFocus: unknown) => {
 			stealHit(player, t, id, origin, dir, damage, weapon, () => count, item?.id);
 		}
 	};
-	task.delay(weapon === "fan" ? FAN_CONTACT : SWORD_CONTACT, contact);
+	task.delay(weapon === "fan" ? fanRelease(count) : SWORD_CONTACT, contact);
 	broadcast(player, "attack", weapon, origin, dir, count);
 });
 

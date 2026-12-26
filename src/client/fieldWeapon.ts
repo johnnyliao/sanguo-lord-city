@@ -7,6 +7,7 @@ import { gearById } from "shared/equipment";
 import { createGearSwing, type GearSwing } from "./gearSwing";
 import { initWeaponPose, setSpearCarry } from "./weaponPose";
 import { createBladePose } from "./bladePose";
+import { fanRelease } from "shared/fieldCombat";
 import { FAN_BEAM, FAN_COMBO } from "./comboStrokes";
 import { STORM_STROKES } from "./stormStrokes";
 import { createSpearClipPose } from "./spearClipPose";
@@ -161,6 +162,7 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 	const beamLife = tip?.IsA("Trail") ? tip.Lifetime : 0.15;
 	let swingNo = 0;
 	let swingAge = 0;
+	let releaseAt = 0;
 	const pose = createBladePose(model, fan, weld, fan, { onSlash: ribbon });
 	const carry = fanIdleFor(held);
 	if (carry) carry.attacking = () => pose.isPlaying();
@@ -170,6 +172,7 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 		const [from, to] = [mid * 0.9, contact + 0.08];
 		const mine = ++swingNo;
 		swingAge = 0;
+		releaseAt = fanRelease(n);
 		ribbon(false);
 		task.delay(from, () => {
 			if (swingNo !== mine || !root.Parent) return;
@@ -198,6 +201,9 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 				held3.played += elapsed;
 			}
 		}
+		// The previous wave can hit during this cast. Its hit stop must not delay the new
+		// wind-up past the server launch. The follow-through still uses the combat clock.
+		if (swingAge < releaseAt) elapsed = dt;
 		swingAge += elapsed;
 		pose.update(elapsed);
 	});
@@ -223,6 +229,7 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 			if (tip?.IsA("Trail")) tip.Lifetime = beamLife;
 			swingNo++;
 			carry?.release();
+			releaseAt = 0;
 			pose.playStroke(FAN_BEAM);
 			const mine = { began: os.clock(), played: 0 };
 			held3 = mine;
@@ -256,7 +263,7 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 
 /** The sweeps of the fan's five cuts (SwingShape); the last is one large crescent. */
 const FAN_ARCS = [
-	{ from: -8, to: 62, radius: 5, lift: 0.5, front: 0.7, roll: -1.9, width: 0.65 },
+	{ from: -55, to: 82, radius: 5, lift: 0.6, front: 0.6, roll: -1.7, width: 0.65 },
 	{ from: -58, to: 52, radius: 5, lift: 0.6, front: 0.3, roll: 0.25, width: 0.65 },
 	{ from: 70, to: -75, radius: 5, lift: 0.7, front: 0.2, roll: -0.5, width: 0.65 },
 	{ from: -62, to: 55, radius: 5, lift: 0.5, front: 0.4, roll: -2.8, width: 0.65 },

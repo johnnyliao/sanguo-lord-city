@@ -22,6 +22,11 @@ export const SPEAR_CONTACT = 0.145;
 export const SWORD_CONTACT = SWORD_CONTACT_TIME;
 export const FAN_CONTACT = 0.117;
 
+/** Seconds from an accepted swing to wave launch. The opener loads high, the fourth turns first. */
+export function fanRelease(stroke: number): number {
+	return stroke === 1 ? 0.235 : stroke === 4 ? 0.465 : FAN_CONTACT;
+}
+
 /** Keep a committed thrust inside a 60-degree turn, even if the target crosses behind us. */
 export function spearFacing(aim: Vector3, offset: Vector3): Vector3 {
 	const live = flatDir(offset);
@@ -194,10 +199,10 @@ export function dps(weapon: LordWeapon): number {
 }
 
 /** Lead the initial cast only. The wave still flies straight and can be dodged. */
-export function fanAim(delta: Vector3, velocity: Vector3, delay = 0): Vector3 | undefined {
+export function fanAim(delta: Vector3, velocity: Vector3, delay = 0, stroke = 1): Vector3 | undefined {
 	const offset = new Vector3(delta.X, 0, delta.Z);
 	const speed = ATTACKS.fan.speed;
-	const travel = (distance: number) => delay + FAN_CONTACT + math.max(0, distance - FAN_OFFSET) / speed;
+	const travel = (distance: number) => delay + fanRelease(stroke) + math.max(0, distance - FAN_OFFSET) / speed;
 	const motion = new Vector3(velocity.X, 0, velocity.Z);
 	// Short launches and knockback do not predict a sustained running direction.
 	if (motion.Magnitude > 24 || offset.Magnitude < 5) return flatDir(offset);
@@ -296,13 +301,17 @@ export function selfTestFieldCombat(): string[] {
 	}
 	check("spear tracks side movement", spearFacing(fwd, new Vector3(3, 1, -8)).X > 0.3);
 	check("spear never turns around mid-thrust", spearFacing(fwd, new Vector3(0, 0, 3)) === fwd);
-	const across = fanAim(new Vector3(0, 0, -30), new Vector3(16, 0, 0));
+	check("fan wave timing", fanRelease(1) > FAN_CONTACT && fanRelease(4) > fanRelease(1) && fanRelease(4) < ATTACKS.fan.cooldown / 1.08);
+	check("fan quick casts", fanRelease(2) === FAN_CONTACT && fanRelease(3) === FAN_CONTACT && fanRelease(5) === FAN_CONTACT);
+	const across = fanAim(new Vector3(0, 0, -30), new Vector3(16, 0, 0), 0, 2);
 	// The blade and the runner must be at the same place when the blade crosses the runner's line (30 studs ahead).
 	const flown = across !== undefined ? 30 / -across.Z : 0;
 	const runner = 16 * (FAN_CONTACT + (flown - FAN_OFFSET) / ATTACKS.fan.speed);
 	check("fan leads a running enemy", across !== undefined && across.X > 0.2 && across.Y === 0 && math.abs(across.X * flown - runner) < 0.1);
-	const delayed = fanAim(fwd.mul(30), new Vector3(16, 0, 0), 0.1);
+	const delayed = fanAim(fwd.mul(30), new Vector3(16, 0, 0), 0.1, 2);
 	check("fan accounts for replicated movement", delayed !== undefined && across !== undefined && delayed.X > across.X);
+	const turning = fanAim(fwd.mul(30), new Vector3(16, 0, 0), 0, 4);
+	check("fan leads through the turn", turning !== undefined && across !== undefined && turning.X > across.X);
 	check("fan ignores launch velocity", fanAim(fwd.mul(20), new Vector3(38, 21, 0)) === fwd);
 	check("fan skips coincident target", fanAim(Vector3.zero, Vector3.zero) === undefined);
 	check("flatDir rejects zero", flatDir(new Vector3(0, 5, 0)) === undefined);

@@ -1,7 +1,7 @@
 // The five cuts of a fan combo, played by bladePose.playStroke. Each cut ends where the following one winds up, so a held attack key
-// reads as one continuous flow of the body. Contact times match the server (FAN_CONTACT). Grip, blade and body keys: see BladeStroke.
+// reads as one continuous flow of the body. Contact times match the server (fanRelease). Grip, blade and body keys: see BladeStroke.
 // The sword combo is a clip of its own (swordClipPose.ts).
-import { comboStep, FAN_CONTACT } from "shared/fieldCombat";
+import { comboStep, FAN_CONTACT, fanRelease } from "shared/fieldCombat";
 import type { LordWeapon } from "shared/net";
 import { comboLength, SPEAR_STROKES, spearStep } from "shared/spearCombo";
 import type { BladeStroke } from "./bladePose";
@@ -10,7 +10,7 @@ const v = (x: number, y: number, z = 0) => new Vector3(x, y, z);
 
 type Times = BladeStroke["time"];
 const F = FAN_CONTACT;
-const fanTime: Times = [F * 0.34, F * 0.71, F, 0.25, 0.49, 0.94];
+const quickCast: Times = [F * 0.34, F * 0.71, F, 0.25, 0.49, 0.94];
 const fanSlamTime: Times = [F * 0.62, F * 0.83, F, 0.27, 0.7, 1.02];
 
 /** The sword's cuts are a keyframed clip (swordClip.ts); here only the way each one sweeps (right, up), for the hit marks. */
@@ -33,22 +33,22 @@ function counterArm(...keys: Guard[]) {
 	return { upper: keys.map((g) => g[0]), fore: keys.map((g) => g[1]) };
 }
 
-// Staff reference 1.7-8.4 s, retimed to launch at F and chain at 0.6 s.
+// Staff reference 1.7-8.4 s, retimed to each cast and chain at 0.6 s.
 // The third cast circles overhead into the spin. The beam keeps its own timing.
 export const FAN_COMBO: BladeStroke[] = [
-	{ // Open out from a raised guard, then draw back across the chest.
-		id: "fan1", followFeet: true, strideAngle: 20, guardUntil: 0.62, time: fanTime, cut: new Vector2(1, -0.45),
-		grip: [v(0.19, 0.32, 0.38), v(0.38, 0.24, 0.66), v(0.52, 0.01, 1.04), v(0.74, -0.11, 0.91), v(-0.4, 0.06, 0.59)],
-		blade: [v(15, 79), v(28, 52), v(12, 7), v(36, -12), v(-74, 12)],
-		hipYaw: v(-11, 3, 6), waistYaw: v(-23, 8, 12), lean: v(5, 21, 16),
+	{ // Raise the right elbow across the chest, then drive out to the right.
+		id: "fan1", followFeet: true, strideAngle: 20, guardUntil: 0.62, time: [0.15, 0.2, fanRelease(1), 0.32, 0.51, 0.94], cut: new Vector2(1, -0.45),
+		grip: [v(-0.7, 0.33, 0.66), v(-0.22, 0.33, 0.89), v(0.52, 0.06, 1.04), v(1.04, -0.08, 0.51), v(-0.4, 0.06, 0.59)],
+		blade: [v(-69, 35), v(-41, 30), v(18, 4), v(78, -8), v(-74, 12)],
+		hipYaw: v(16, -4, -13), waistYaw: v(34, -11, -28), lean: v(6, 21, 15),
 		leftShoulder: v(18, -14, -18), leftElbow: v(42, 28, 32),
 		step: 1.42, forward: 0.61, drop: 0.24, rearPush: 28,
-		left: counterArm(guard, pull, spread, tuck), loadBack: 0.05, loadDrop: 0.16,
-		elbow: [v(0.42, -0.78, -0.46), v(0.82, -0.54, 0.12), v(0.86, -0.35, 0.36), v(0.8, -0.51, 0.28), v(0.78, -0.34, 0.4)],
+		left: counterArm(guard, pull, spread, tuck), rise: 0.095, loadBack: 0.03, loadDrop: 0.16,
+		elbow: [v(-0.92, 0.84, 0.44), v(0.1, 0.8, 0.73), v(0.9, 0.14, 0.45), v(0.93, -0.45, 0.18), v(0.78, -0.34, 0.4)],
 		settle: { at: 0.06, share: 0.88 }, unwind: 0.9,
 	},
 	{ // Uncoil from chest height and extend the casting arm.
-		id: "fan2", followFeet: true, strideAngle: 20, guardUntil: 0.62, time: fanTime, cut: new Vector2(1, 0.05),
+		id: "fan2", followFeet: true, strideAngle: 20, guardUntil: 0.62, time: quickCast, cut: new Vector2(1, 0.05),
 		grip: [v(-0.4, 0.06, 0.59), v(-0.27, 0.04, 0.71), v(-0.06, 0.02, 1.19), v(0.03, 0.01, 1.16), v(0.74, 0.09, 0.36)],
 		blade: [v(-74, 12), v(-52, 5), v(0, 2), v(6, 3), v(78, 10)],
 		hipYaw: v(-6, 16, 18), waistYaw: v(-11, 31, 33), lean: v(8, 26, 21),
@@ -69,16 +69,16 @@ export const FAN_COMBO: BladeStroke[] = [
 		elbow: [v(0.5, -0.8), v(0.78, -0.4), v(0.83, -0.3), v(0.45, -0.45, 0.76), v(0.95, 0.12, 0.2)],
 		settle: { at: 0.055, share: 0.87 }, unwind: 0.82,
 	},
-	{ // Drop from overhead and pivot through a full turn with the arm extended.
-		id: "fan4", followFeet: true, strideAngle: 18, spin: true, time: [F * 0.36, F * 0.72, F, 0.29, 0.46, 0.86], cut: new Vector2(1, -0.65),
-		grip: [v(0.09, 0.95, 0.22), v(-0.49, 0.47, 0.69), v(-0.28, -0.06, 0.92), v(0.64, 0.04, 0.72), v(-0.55, -0.16, 0.63)],
+	{ // Turn under the raised fan, sweep right and only then release the wave.
+		id: "fan4", followFeet: true, strideAngle: 18, spin: true, time: [0.27, 0.32, 0.36, fanRelease(4) - 0.03, 0.575, 0.86], cut: new Vector2(1, -0.65),
+		grip: [v(0.09, 0.95, 0.22), v(-0.49, 0.47, 0.69), v(-0.28, -0.06, 0.92), v(0.84, 0.03, 0.69), v(-0.55, -0.16, 0.63)],
 		blade: [v(-92, 18), v(-54, 34), v(-5, -3), v(64, 0), v(-70, -9)],
 		hipYaw: v(5, 14, -6), waistYaw: v(9, 28, -14), lean: v(4, 24, 9),
 		leftShoulder: v(4, -12, 14), leftElbow: v(38, 42, 58),
 		step: 1.05, forward: 0.42, drop: 0.32,
 		left: counterArm(spread, pull, spread, tuck), rearPush: 36, lift: 1.35,
 		elbow: [v(0.95, 0.12, 0.2), v(0.8, 0.3, 0.4), v(0.7, -0.45), v(0.58, -0.65), v(0.8, -0.3, 0.4)],
-		unwind: 1,
+		settle: { at: 0.045, share: 0.94 }, unwind: 1,
 	},
 	{ // 7.7-8.9 s: unwind across the chest, cast sideways, then lift back to guard.
 		id: "fan5", followFeet: true, strideAngle: 25, time: [F * 0.32, F * 0.7, F, 0.215, 0.51, 0.85], cut: new Vector2(1, 0.14),

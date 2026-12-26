@@ -86,7 +86,7 @@ export function createLordAttackFx(model: Model, kind: LordWeapon, clock?: Previ
 		for (const s of strokes) s.beam.Enabled = false;
 	}
 
-	function play(): void {
+	function play(lead: number): void {
 		if (destroyed || !root?.IsA("BasePart")) return;
 		cancel();
 		// The legendary blade already traces its own crescent on the root.
@@ -122,8 +122,8 @@ export function createLordAttackFx(model: Model, kind: LordWeapon, clock?: Previ
 		}
 
 		const finish = sword ? secondCut + 5 : spear ? 11 : LORD_FAN_SPAWN_TICK + 5;
-		let elapsed = 0;
-		const startTime = clock?.time ?? 0;
+		let elapsed = -lead * TICK_RATE;
+		const startTime = (clock?.time ?? 0) + lead;
 		conn = RunService.RenderStepped.Connect((dt) => {
 			elapsed = clock !== undefined ? (clock.time - startTime) * TICK_RATE : elapsed + dt * TICK_RATE * getTimeScale();
 			if (elapsed >= finish || root.Parent === undefined) {
@@ -180,7 +180,7 @@ export function createLordAttackFx(model: Model, kind: LordWeapon, clock?: Previ
 	}
 
 	return {
-		play(_roll?: number, _lead?: number) { play(); },
+		play(_roll?: number, lead = 0) { play(lead); },
 		cancel() { cancel(); },
 		destroy() {
 			destroyed = true;

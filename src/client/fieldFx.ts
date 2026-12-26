@@ -9,7 +9,7 @@ import { STORM_CUTS, STORM_TIME } from "shared/thousandSlashes";
 import { castLances } from "./fieldUltimate";
 import { lancePreload } from "./thunderLancesFx";
 import { STUDS_PER_PX, type LordWeapon, type SimEventLite, type SnapZone } from "shared/net";
-import { ATTACKS, FAN_CONTACT, FAN_OFFSET, SPEAR_CONTACT, flatDir } from "shared/fieldCombat";
+import { ATTACKS, FAN_CONTACT, fanRelease, FAN_OFFSET, SPEAR_CONTACT, flatDir } from "shared/fieldCombat";
 import { SPEAR_STROKES } from "shared/spearCombo";
 import type { FieldFxKind } from "shared/fieldNet";
 import * as fx from "./fx";
@@ -168,7 +168,7 @@ export function createFieldFx(): FieldFx {
 					// The strokes are all sweeps and draw the blade's own trail; the forward lance belongs to the ultimate.
 					if (lance) strokes.play(0, 0.15 - SPEAR_CONTACT);
 					else strokes.cancel();
-				} else strokes.play();
+				} else strokes.play(0, fanRelease(cut) - FAN_CONTACT);
 				swing.play(cut, lance);
 			},
 		};
@@ -310,13 +310,16 @@ export function createFieldFx(): FieldFx {
 				if (weapon === "fan") {
 					const def = ATTACKS.fan;
 					const arm = armById(model.GetAttribute("FieldWeapon"));
-					task.delay(FAN_CONTACT, () => {
+					task.delay(fanRelease(cut), () => {
+						const root = rootOf(model);
+						if (!root || model.FindFirstChild("Weapon") !== attack.held) return;
+						const castOrigin = root.Position;
 						if (arm?.kind === "fan") {
-							createFanProjectile(arm.tier, origin.add(aim.mul(FAN_OFFSET)), aim, def.speed, def.range);
+							createFanProjectile(arm.tier, castOrigin.add(aim.mul(FAN_OFFSET)), aim, def.speed, def.range);
 							return;
 						}
-						fireEv("windpuffSpawn", idx, origin, aim);
-						launch("puff", origin.add(new Vector3(0, 0, 0)).add(aim.mul(FAN_OFFSET)), aim, def.speed, def.range);
+						fireEv("windpuffSpawn", idx, castOrigin, aim);
+						launch("puff", castOrigin.add(aim.mul(FAN_OFFSET)), aim, def.speed, def.range);
 					});
 				}
 				return;
