@@ -1,54 +1,26 @@
-// The four cuts of a sword or fan combo, played by bladePose.playStroke. Each cut ends where the following one winds up, so a held
-// attack key reads as one continuous flow of the body: down to the left, back up to the right, flat across, then the heavy overhead.
-// Contact times match the server (SWORD_CONTACT / FAN_CONTACT). Grip, blade and body keys: see BladeStroke.
-import { FAN_CONTACT, SWORD_CONTACT } from "shared/fieldCombat";
+// The four cuts of a fan combo, played by bladePose.playStroke. Each cut ends where the following one winds up, so a held attack key
+// reads as one continuous flow of the body. Contact times match the server (FAN_CONTACT). Grip, blade and body keys: see BladeStroke.
+// The sword combo is a clip of its own (swordClipPose.ts).
+import { FAN_CONTACT } from "shared/fieldCombat";
 import type { LordWeapon } from "shared/net";
 import { SPEAR_STROKES, spearStep } from "shared/spearCombo";
+import { SWORD_FINISHER } from "shared/swordCombo";
 import type { BladeStroke } from "./bladePose";
 
 const v = (x: number, y: number, z = 0) => new Vector3(x, y, z);
 
 type Times = BladeStroke["time"];
-const S = SWORD_CONTACT;
 const F = FAN_CONTACT;
-const cutTime: Times = [S * 0.55, S * 0.78, S, 0.26, 0.5, 0.76];
-const slamTime: Times = [S * 0.55, S * 0.74, S * 0.92, 0.24, 0.6, 0.9];
 const fanTime: Times = [F * 0.56, F * 0.8, F, 0.29, 0.62, 0.9];
 const fanSlamTime: Times = [F * 0.62, F * 0.83, F, 0.27, 0.7, 1.02];
 
-export const SWORD_COMBO: BladeStroke[] = [
-	{
-		id: "sword1", time: cutTime, cut: new Vector2(-1, -0.55),
-		grip: [v(0.35, 0.35, -0.4), v(0.45, 0.15, 0.55), v(-0.3, -0.15, 0.85), v(-0.8, -0.45, 0.35), v(-0.65, -0.3, 0.45)],
-		blade: [v(155, 45), v(95, 22), v(5, -3), v(-85, -28), v(-105, -18)],
-		hipYaw: v(-20, 14, 28), waistYaw: v(-32, 18, 38), lean: v(-6, 13, 10),
-		leftShoulder: v(50, -8, -12), leftElbow: v(25, 55, 60),
-		step: 1.0, forward: 0.6, drop: 0.2,
-	},
-	{
-		id: "sword2", time: cutTime, cut: new Vector2(1, 0.4),
-		grip: [v(-0.8, -0.3, 0.35), v(-0.4, -0.12, 0.75), v(0.15, 0, 0.9), v(0.65, 0.3, 0.4), v(0.5, 0.15, 0.3)],
-		blade: [v(-125, -25), v(-65, -12), v(0, 3), v(95, 30), v(110, 25)],
-		hipYaw: v(26, -4, -20), waistYaw: v(42, -4, -34), lean: v(12, 8, -2),
-		leftShoulder: v(35, 0, -18), leftElbow: v(55, 35, 40),
-		step: 1.15, forward: 0.65, drop: 0.18,
-	},
-	{
-		id: "sword3", time: cutTime, cut: new Vector2(-1, -0.08),
-		grip: [v(0.5, 0.05, -0.45), v(0.6, -0.05, 0.5), v(-0.15, -0.1, 0.9), v(-0.88, -0.05, 0.25), v(-0.5, 0.25, 0.4)],
-		blade: [v(160, 8), v(98, 3), v(5, 0), v(-110, 0), v(-120, 30)],
-		hipYaw: v(-28, 18, 32), waistYaw: v(-40, 20, 38), lean: v(2, 15, 12),
-		leftShoulder: v(55, -10, -15), leftElbow: v(30, 60, 55),
-		step: 1.35, forward: 0.85, drop: 0.28,
-	},
-	{
-		id: "sword4", time: slamTime, cut: new Vector2(-0.12, -1),
-		grip: [v(-0.1, 0.8, -0.05), v(-0.1, 0.72, 0.5), v(-0.25, 0.05, 0.93), v(-0.35, -0.7, 0.6), v(-0.1, -0.4, 0.6)],
-		blade: [v(170, 48), v(12, 72), v(0, 5), v(-8, -52), v(20, -12)],
-		hipYaw: v(-12, 6, 10), waistYaw: v(-24, 8, 14), lean: v(-16, 20, 27),
-		leftShoulder: v(95, -5, -22), leftElbow: v(45, 50, 55),
-		step: 2.0, forward: 1.2, drop: 0.6,
-	},
+/** The sword's cuts are a keyframed clip (swordClip.ts); here only the way each one sweeps (right, up), for the hit marks. */
+export const SWORD_COMBO: { cut: Vector2 }[] = [
+	{ cut: new Vector2(-1, 0) },
+	{ cut: new Vector2(1, 0.1) },
+	{ cut: new Vector2(-1, -0.08) },
+	{ cut: new Vector2(1, -0.7) },
+	{ cut: new Vector2(-0.35, -1) },
 ];
 
 // The fan is wide: its feathers stand up around the axis, so the sweeps stay lower and further ahead of the face than a blade's.
@@ -97,12 +69,12 @@ export function nextSpearStroke(model: Model): number {
 	return last !== undefined && last.weapon === "spear" ? spearStep(last.n, os.clock() - last.at) : 1;
 }
 
-/** Cut (1..4, spear 1..5) that `model` plays now. `stroke`: the spear stroke already decided (by the server for other players). */
+/** Cut (fan 1..4, sword and spear 1..5) that `model` plays now. `stroke`: the spear stroke already decided (by the server for other players). */
 export function advanceCombo(model: Model, weapon: LordWeapon, stroke?: number): number {
 	const now = os.clock();
 	const last = chains.get(model);
 	const n = weapon === "spear" ? stroke ?? nextSpearStroke(model)
-		: last !== undefined && last.weapon !== "spear" && now - last.at <= CHAIN_GAP ? (last.n % 4) + 1 : 1;
+		: last !== undefined && last.weapon !== "spear" && now - last.at <= CHAIN_GAP ? (last.n % (weapon === "sword" ? SWORD_FINISHER : 4)) + 1 : 1;
 	if (last === undefined) model.Destroying.Once(() => chains.delete(model));
 	chains.set(model, { n, at: now, weapon });
 	return n;

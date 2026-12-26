@@ -556,7 +556,7 @@ export function predictImpact(target: Model, point: Vector3, id: string | undefi
 	sparks(point, oldHitFx() ? look.tint : look.colour, heavy, true);
 }
 
-/** `count`: 0 ultimate, 1..4 combo (spear: stroke 1..5), -10..-29 tick -count-10 of the sword ultimate, -30..-49 tick -count-30 of the fan beam, <= -50 tick -count-50 of the spear array (each gives its own full hit). */
+/** `count`: 0 ultimate, 1..4 combo (sword and spear: 1..5), -10..-29 tick -count-10 of the sword ultimate, -30..-49 tick -count-30 of the fan beam, <= -50 tick -count-50 of the spear array (each gives its own full hit). */
 export function impact(target: Model | undefined, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number, kill: boolean, source?: Model) {
 	const root = count <= -10 && source === undefined ? target?.FindFirstChild("HumanoidRootPart") : undefined;
 	contact(target, root?.IsA("BasePart") ? chestOf(root) : point, id, weapon, count, kill, source);

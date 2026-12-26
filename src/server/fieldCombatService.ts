@@ -9,6 +9,7 @@ import { BEAM_FINISH_PUSH, BEAM_HITS, BEAM_LOCK, beamDamage, beamTickAt } from "
 import { armById, armDamage, type Arm } from "shared/armory";
 import { getFieldRemotes } from "shared/fieldNet";
 import { SPEAR_STROKES, isFinisher, spearStep } from "shared/spearCombo";
+import { SWORD_FINISHER } from "shared/swordCombo";
 import type { LordWeapon } from "shared/net";
 import { attackFor, effectiveWeapon } from "shared/loadout";
 import { LORD_MAX_LEVEL, LORD_XP, addLordXp } from "shared/rank";
@@ -31,7 +32,7 @@ function advance(player: Player, weapon: LordWeapon): number {
 	const prev = combos.get(player);
 	const character = player.Character;
 	if (!character) return 1;
-	const count = prev && prev.weapon === weapon && prev.character === character ? comboStep(prev.count, now - prev.at) : 1;
+	const count = prev && prev.weapon === weapon && prev.character === character ? comboStep(prev.count, now - prev.at, weapon === "sword" ? SWORD_FINISHER : 4) : 1;
 	combos.set(player, { weapon, count, at: now, character });
 	return count;
 }

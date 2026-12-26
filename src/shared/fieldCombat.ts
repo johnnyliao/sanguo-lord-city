@@ -2,6 +2,7 @@
 // The server calls these with server-side positions; the client only uses the numbers for its cooldown ring.
 import type { LordWeapon } from "shared/net";
 import { SPEAR_CHAIN_GRACE, SPEAR_STROKES, spearStep, type SpearStroke } from "shared/spearCombo";
+import { SWORD_CONTACT_TIME, SWORD_COOLDOWN, SWORD_FINISHER, SWORD_STROKES } from "shared/swordCombo";
 import { STORM_FIRST, STORM_HITS, STORM_KNOCKBACK, STORM_RADIUS, STORM_TIME, stormTickAt } from "shared/thousandSlashes";
 import { LANCE_FINISH_PUSH, LANCE_HITS, LANCE_RADIUS, LANCE_SUSTAIN_END, LANCE_TICK, lanceDamage, lanceTickAt } from "shared/thunderLances";
 import { BEAM_CHARGE, BEAM_EVERY, BEAM_HITS, BEAM_LENGTH, BEAM_LOCK, BEAM_PUSH, BEAM_START, BEAM_WIDTH, beamDamage, beamTickAt } from "shared/chargedBeam";
@@ -18,7 +19,7 @@ export function meleeGap(kind: unknown) {
 export const FAN_OFFSET = 1.5;
 export const SPEAR_CONTACT = 0.145;
 /** Seconds from the request to the sword contact and to the fan release. The poses land on the same moment (client comboStrokes.ts). */
-export const SWORD_CONTACT = 0.12;
+export const SWORD_CONTACT = SWORD_CONTACT_TIME;
 export const FAN_CONTACT = 0.117;
 
 /** Keep a committed thrust inside a 60-degree turn, even if the target crosses behind us. */
@@ -54,7 +55,7 @@ export interface UltimateDef {
 
 /** All three weapons land about 34 damage per second with their basic attack; only the feel differs. */
 export const ATTACKS: Record<LordWeapon, AttackDef> = {
-	sword: { shape: "arc", range: 7, arcDeg: 100, speed: 0, width: 0, cooldown: 0.35, damage: 12, knockback: 20 },
+	sword: { shape: "arc", range: 7, arcDeg: 100, speed: 0, width: 0, cooldown: SWORD_COOLDOWN, damage: 12, knockback: 20 },
 	spear: { shape: "thrust", range: 11.5, arcDeg: 0, speed: 0, width: 5, cooldown: 0.5, damage: 17, knockback: 45 },
 	fan: { shape: "projectile", range: 40, arcDeg: 0, speed: 80, width: 4.5, cooldown: 0.6, damage: 20, knockback: 15 },
 };
@@ -182,9 +183,9 @@ export function knockbackVelocity(from: Vector3, target: Vector3, look: Vector3,
 	return new Vector3(dir.X * strength, strength * 0.25, dir.Z * strength);
 }
 
-/** Count connected attacks, including the fourth finishing blow. */
-export function comboStep(previous: number, gap: number): number {
-	return gap > 1.05 ? 1 : previous % 4 + 1;
+/** Count connected attacks, including the finishing blow that closes a cycle of `length`. */
+export function comboStep(previous: number, gap: number, length = 4): number {
+	return gap > 1.05 ? 1 : previous % length + 1;
 }
 
 export function dps(weapon: LordWeapon): number {
@@ -262,6 +263,8 @@ export function selfTestFieldCombat(): string[] {
 	check("spear ultimate hits round the array only", ultimateHits("spear", o, fwd, [at(1, 0, 11), at(2, -11, 0), at(3, 0, 13)]).size() === 2);
 	check("dps of the three weapons within 5 percent", math.abs(dps("sword") - dps("spear")) / dps("sword") < 0.05 && math.abs(dps("sword") - dps("fan")) / dps("sword") < 0.05);
 	check("combo resets and wraps", comboStep(3, 0.7) === 4 && comboStep(4, 0.5) === 1 && comboStep(2, 1.2) === 1);
+	check("sword combo wraps after five", SWORD_FINISHER === 5 && comboStep(4, 0.5, SWORD_FINISHER) === 5 && comboStep(5, 0.5, SWORD_FINISHER) === 1 && comboStep(3, 1.2, SWORD_FINISHER) === 1);
+	check("sword strokes follow each other in the clip", SWORD_STROKES.every((s, i) => s.start === (i > 0 ? SWORD_STROKES[i - 1].ready : 0) && s.start < s.contact && s.contact < s.ready && s.contactTime < s.cooldown));
 	let spearDamage = 0;
 	let spearTime = 0;
 	for (const s of SPEAR_STROKES) {

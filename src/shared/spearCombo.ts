@@ -1,6 +1,8 @@
 // The five strokes of the field spear combo: one table for the server's hit tests and the client's motion, trail and cooldown.
 // Each stroke is a slice of one continuous 30 fps clip (client/spearClip.ts): an unbroken chain plays the clip straight through.
 // Seconds from the request, studs. Damage is a share of ATTACKS.spear.damage per contact.
+import { SWORD_FINISHER } from "shared/swordCombo";
+
 export interface SpearStroke {
 	id: string;
 	/** Frame of the clip the stroke starts at. */
@@ -44,5 +46,5 @@ export function spearStep(previous: number, gap: number): number {
 
 /** The blow that throws the target and carries the finisher feedback. */
 export function isFinisher(weapon: string, count: number): boolean {
-	return count === (weapon === "spear" ? SPEAR_FINISHER : 4);
+	return count === (weapon === "spear" ? SPEAR_FINISHER : weapon === "sword" ? SWORD_FINISHER : 4);
 }

@@ -7,12 +7,13 @@ import { gearById } from "shared/equipment";
 import { createGearSwing, type GearSwing } from "./gearSwing";
 import { initWeaponPose, setSpearCarry } from "./weaponPose";
 import { createBladePose } from "./bladePose";
-import { FAN_COMBO, SWORD_COMBO } from "./comboStrokes";
+import { FAN_COMBO } from "./comboStrokes";
 import { STORM_STROKES } from "./stormStrokes";
 import { createSpearClipPose } from "./spearClipPose";
 import { getTimeScale } from "./fx";
 import { arcTint, swingArc } from "./hitMarks";
 import { createSwordSmear } from "./swordSmear";
+import { createSwordClipPose } from "./swordClipPose";
 import type { AvatarView } from "./avatars";
 
 
@@ -64,7 +65,7 @@ for (const kind of ["fan", "sword"] as const) {
 }
 
 export interface WeaponSwing {
-	/** Plays cut `n` (1..4) of the combo. `ultimate` (spear): the lance thrust. */
+	/** Plays cut `n` (fan 1..4, sword and spear 1..5) of the combo. `ultimate` (spear): the lance thrust. */
 	play: (n: number, ultimate?: boolean) => void;
 	/** Sword only: plays entry `index` of STORM_STROKES (the ultimate). */
 	barrage?: (index: number) => void;
@@ -73,7 +74,7 @@ export interface WeaponSwing {
 	destroy: () => void;
 }
 
-/** The lord's own swing with the weapon in hand: four different cuts per weapon that flow into each other. */
+/** The lord's own swing with the weapon in hand: different cuts per weapon that flow into each other. */
 export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { time: number; speed: number }): WeaponSwing {
 	const root = model.FindFirstChild("HumanoidRootPart");
 	const idle = { play: () => {}, destroy: () => {} };
@@ -101,12 +102,14 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 		const view = { model, root, noAttackClip: false, previewAttackClock: clock, lordWeapon: "sword" } as unknown as AvatarView;
 		const swing: GearSwing | undefined = createGearSwing(view, gear, []);
 		if (swing === undefined) return idle;
-		// The four combo cuts first, then those of the ultimate.
-		// A pose does not solve while it plays: a key set asked for during a swing is asked for again later.
-		let busyUntil = 0;
-		prepareAll(held, 4 + STORM_STROKES.size(), (i) => swing.prepare(i < 4 ? SWORD_COMBO[i] : STORM_STROKES[i - 4].stroke), () => os.clock() < busyUntil);
 		const weld = held.FindFirstChild("WeaponGrip", true);
 		const blade = weld?.Parent;
+		// The five combo cuts are a keyframed clip; the key poses of bladePose serve the ultimate only. Never both on the body.
+		const body = weld?.IsA("Weld") && blade?.IsA("BasePart") ? createSwordClipPose(model, weld, blade, clock) : undefined;
+		// The ultimate's cuts are solved ahead.
+		// A pose does not solve while it plays: a key set asked for during a swing is asked for again later.
+		let busyUntil = 0;
+		prepareAll(held, STORM_STROKES.size(), (i) => swing.prepare(STORM_STROKES[i].stroke), () => os.clock() < busyUntil || body?.active() === true);
 		const arc = blade?.IsA("BasePart") ? createCutArc(model, root, blade, clock) : undefined;
 		// Basic cuts draw the smear (swordSmear.ts), the ultimate its own arc (createCutArc). The Trail stays off: at this pace it has corners.
 		const smear = blade?.IsA("BasePart") && weld?.IsA("Weld") && tip?.IsA("Trail") && tip.Attachment1
@@ -120,11 +123,15 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 		return {
 			play: (n) => {
 				busyUntil = os.clock() + 1.5;
-				swing.stroke(SWORD_COMBO[n - 1], true);
-				smear?.play(swing.trace());
+				// Puts the joints back before the clip takes them.
+				swing.cancel();
+				body?.play(n);
+				smear?.play(body?.trace());
 			},
 			barrage: (index) => {
 				smear?.stop();
+				// Joints and blade weld are the lord's own again before the ultimate reads them.
+				body?.stop();
 				busyUntil = os.clock() + 1.5;
 				const entry = STORM_STROKES[index];
 				swing.stroke(entry.stroke);
@@ -137,6 +144,7 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 			destroy: () => {
 				step.Disconnect();
 				smear?.destroy();
+				body?.destroy();
 				swing.cancel();
 				arc?.destroy();
 			},
