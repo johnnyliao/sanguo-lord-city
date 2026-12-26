@@ -18,6 +18,7 @@ export function strikeColour(look: SpearLook): ColorSequence {
 
 /** Turns that trail to thunder for `seconds` (the ultimate), then back to the chosen look. */
 export function thunderStrike(trail: Trail, seconds: number) {
+	if (trail.GetAttribute("CarrotLook")) return;
 	const ends = os.clock() + seconds;
 	trail.SetAttribute("ThunderUntil", ends);
 	trail.Color = strikeColour("thunder");

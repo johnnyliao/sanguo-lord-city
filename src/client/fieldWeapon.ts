@@ -51,8 +51,8 @@ game.GetService("Workspace").GetAttributeChangedSignal("SpearLook").Connect(() =
 	}
 });
 
-for (const kind of ["fan", "sword"] as const) {
-	const attribute = kind === "fan" ? "FanLook" : "SwordLook";
+for (const kind of ["fan", "sword", "spear"] as const) {
+	const attribute = kind === "fan" ? "FanLook" : kind === "sword" ? "SwordLook" : "CarrotLook";
 	game.GetService("Workspace").GetAttributeChangedSignal(attribute).Connect(() => {
 		for (const player of game.GetService("Players").GetPlayers()) {
 			const model = player.Character;

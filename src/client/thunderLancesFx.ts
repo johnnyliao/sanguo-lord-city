@@ -294,7 +294,17 @@ function emitter(parent: Instance, size: number, life: [number, number], speed: 
 }
 
 /** The lance: the spear's own mesh and surface maps, never its joints or scripts. */
-function lanceModel(parent: Instance, scale: number) {
+function lanceModel(parent: Instance, scale: number, drop?: MeshPart) {
+	if (drop) {
+		const carrot = drop.Clone();
+		carrot.Anchored = true;
+		carrot.CanCollide = carrot.CanTouch = carrot.CanQuery = carrot.CastShadow = false;
+		carrot.Size = drop.Size.mul(15 * scale / drop.Size.Y);
+		carrot.Transparency = 1;
+		carrot.Parent = parent;
+		// Align the point, so the impact and burial depth are identical to the lance.
+		return [{ part: carrot as BasePart, offset: new CFrame(0, TIP * scale - carrot.Size.Y / 2, 0) }];
+	}
 	const model = game.GetService("ReplicatedStorage").FindFirstChild("LookMeshes")?.FindFirstChild("lightning_weapon");
 	const pieces: { part: BasePart; offset: CFrame }[] = [];
 	if (model?.IsA("Model")) {
@@ -317,7 +327,7 @@ function lanceModel(parent: Instance, scale: number) {
 	return pieces;
 }
 
-function makeRig() {
+function makeRig(drop?: MeshPart) {
 	const root = new Instance("Model");
 	root.Name = "ThunderLances";
 	const host = part("Host", root, new Vector3(0.2, 0.2, 0.2));
@@ -337,7 +347,7 @@ function makeRig() {
 		wild.push({ line, seed: -1 });
 	}
 	const lances = SCALES.map((scale) => ({
-		pieces: lanceModel(root, scale),
+		pieces: lanceModel(root, scale, drop),
 		sheath: strip(host, BOLTS[1], 1.3, true, 1, false, 0.6),
 		halo: strip(host, RING, 1.2, false, 1, false, 0.5),
 		trail: strip(host, STREAK, 1.4, true, 1, false, 0.6),
@@ -448,7 +458,7 @@ function makeRig() {
 	rise.Orientation = Enum.ParticleOrientation.VelocityParallel;
 	rise.Squash = new NumberSequence(1.4);
 	const sprays = [burst, rise, inward, ...pillars.map((pillar) => pillar.jet)].map((e) => ({ e, size: e.Size.Keypoints[0].Value, speed: e.Speed, color: e.Color }));
-	return { sprays, root, host, scorch, seal, cracks, orbit, hoops, wild, outline, lances, arcs, pillars, spikes, rocks, clouds, flash, orb, lightAt, light, sparkAt, burst, well, inward, field, rise, busy: false };
+	return { carrot: drop !== undefined, sprays, root, host, scorch, seal, cracks, orbit, hoops, wild, outline, lances, arcs, pillars, spikes, rocks, clouds, flash, orb, lightAt, light, sparkAt, burst, well, inward, field, rise, busy: false };
 }
 type Rig = ReturnType<typeof makeRig>;
 const rigs: Rig[] = [];
@@ -457,7 +467,7 @@ const rigs: Rig[] = [];
 function dress(r: Rig, tier: number) {
 	const look = ultimateLook(tier);
 	const { width, length, amount, glow } = look;
-	const neutral = tier !== 3;
+	const neutral = r.carrot || tier !== 3;
 	const count = (full: number) => math.max(1, math.floor(full * amount + 0.5));
 	// Whatever this tier leaves out must not stay from the last cast.
 	for (const child of r.host.GetDescendants()) if (child.IsA("Beam") || child.IsA("BillboardGui")) child.Enabled = false;
@@ -476,12 +486,15 @@ function dress(r: Rig, tier: number) {
 	const shaded = (color: Color3, k: number) => new Color3(color.R * k, color.G * k, color.B * k);
 	// The main pieces (seal, pillar cores, bolts) are never faint, only less bright.
 	const lead = math.max(0.75, glow);
-	const { main, deep, core, pale } = look;
+	const { main, deep, core, pale } = r.carrot
+		? { main: Color3.fromHex("FF5210"), deep: Color3.fromHex("E32108"), core: Color3.fromHex("FFB332"), pale: Color3.fromHex("FF8520") }
+		: look;
+	const jade = r.carrot ? Color3.fromHex("10FFC1") : main;
 	const heat = [main, deep, pale, main, deep];
 	paint(r.scorch, shaded(deep, 0.16), 1);
-	paint(r.seal, main, lead, glow);
-	paint(r.cracks, main);
-	paint(r.orbit, main);
+	paint(r.seal, jade, lead, glow);
+	paint(r.cracks, jade);
+	paint(r.orbit, jade);
 	for (const s of r.hoops) paint(s, main);
 	r.wild.forEach((w, i) => {
 		for (const s of w.line) paint(s, heat[i % heat.size()], lead, glow);
@@ -490,10 +503,10 @@ function dress(r: Rig, tier: number) {
 		paint(l.sheath, main);
 		paint(l.halo, main);
 		paint(l.trail, main);
-		paint(l.shock, core);
+		paint(l.shock, r.carrot ? jade : core);
 		paint(l.leader, deep);
 	}
-	for (const s of r.outline) paint(s, main);
+	for (const s of r.outline) paint(s, jade);
 	for (const s of r.arcs) paint(s, main);
 	for (const s of r.spikes) paint(s, main);
 	r.pillars.forEach((pillar, p) => {
@@ -608,12 +621,12 @@ function grader(dusk: Color3) {
 }
 
 /** One cast from `origin` (the lord's root part) towards `aim`. The returned function breaks it off: gone at once before the eruption, faded after it. */
-export function startLances(origin: Vector3, aim: Vector3, own: boolean, tier: number): () => void {
+export function startLances(origin: Vector3, aim: Vector3, own: boolean, tier: number, drop?: MeshPart): () => void {
 	const cam = game.Workspace.CurrentCamera;
 	if (!own && cam && cam.CFrame.Position.sub(origin).Magnitude > 150) return () => {};
-	let rig = rigs.find((r) => !r.busy);
+	let rig = rigs.find((r) => !r.busy && r.carrot === (drop !== undefined));
 	if (!rig || rig.lances[0].pieces.size() === 0) {
-		rig = makeRig();
+		rig = makeRig(drop);
 		rigs.push(rig);
 	}
 	const r = rig;

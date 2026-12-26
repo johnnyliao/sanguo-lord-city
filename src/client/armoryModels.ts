@@ -5,6 +5,7 @@ import type { Arm } from "shared/armory";
 import { gearWeaponTemplate } from "./gearWear";
 import { dragonSpearMeshes } from "./dragonSpear";
 import { DRAGON_SPEAR_TIP } from "./dragonSpearData";
+import { carrotSpear, carrotTrail } from "./carrotSpear";
 import { spearLook } from "./spearLook";
 import { startFishIdle } from "./saltedFishPose";
 import { saltedFishSword, startFishMouth } from "./saltedFish";
@@ -114,7 +115,8 @@ export function makeArm(item: Arm, preview = false): Model {
 	let main: BasePart;
 	let gripY = 0;
 	const mesh = item.kind === "sword" ? gearWeaponTemplate("tortoise_" + t) : undefined;
-	const dragon = item.kind === "spear" && red ? dragonSpearMeshes(spearLook()) : undefined;
+	const carrot = item.kind === "spear" && !preview ? carrotSpear() : undefined;
+	const dragon = item.kind === "spear" && red && !carrot ? dragonSpearMeshes(spearLook()) : undefined;
 	const eastWind = item.kind === "fan" && !preview && eastWindOn() ? eastWindFan(-0.27) : undefined;
 	const fish = item.kind === "sword" && !preview ? saltedFishSword() : undefined;
 	if (fish) {
@@ -161,12 +163,13 @@ export function makeArm(item: Arm, preview = false): Model {
 				piece("RubyCut", V(0.067, 0.22, 0.038), at(0, -1.04, sign * 0.396), ember, neon, true);
 			}
 		}
-	} else if (dragon !== undefined) {
+	} else if (carrot || dragon) {
 		// The visible shaft is off centre, so an invisible root at the weapon origin carries the grip and the effects.
 		main = piece("Shaft", V(0.135, 5.25, 0.12), at(0, 0), lacquer);
 		main.Transparency = 1;
 		gripY = -1.05;
-		for (const part of dragon) part.Parent = model;
+		if (carrot) carrot.Parent = model;
+		else if (dragon) for (const part of dragon) part.Parent = model;
 		tips.push(V(0, DRAGON_SPEAR_TIP, 0));
 	} else if (item.kind === "spear") {
 		main = piece("Shaft", V(0.135, 5.25, 0.12), at(0, 0), lacquer, t === 1 ? Enum.Material.Wood : metal);
@@ -253,10 +256,11 @@ export function makeArm(item: Arm, preview = false): Model {
 	if (!preview) {
 		const tip = tips[math.floor(tips.size() / 2)];
 		const tint = item.kind === "spear" ? rgb(red && spearLook() === "fire" ? "FF6A14" : "63BCFF") : item.kind === "fan" ? rgb("3EFFCA") : rgb("FF972D");
-		strikeTrail(main, tip.mul(0.72), tip, tint);
+		const ribbon = strikeTrail(main, tip.mul(0.72), tip, tint);
+		if (carrot) carrotTrail(ribbon);
 	}
 	eastWind?.spin();
-	if (red && !preview) legendary(main, item, tips, base);
+	if (red && !preview && !carrot) legendary(main, item, tips, base);
 	return model;
 }
 

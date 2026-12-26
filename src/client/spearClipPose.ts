@@ -154,6 +154,7 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 	const held = model.FindFirstChild("Weapon");
 	const ribbon = held?.FindFirstChild("StrikeTrail", true);
 	const trail = ribbon?.IsA("Trail") ? ribbon : undefined;
+	const carrot = trail?.GetAttribute("CarrotLook") === true;
 	const [inner, outer] = [trail?.Attachment0, trail?.Attachment1];
 	const home = trail !== undefined && inner !== undefined && outer !== undefined
 		? {
@@ -229,7 +230,7 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 		trail.TextureMode = Enum.TextureMode.Stretch;
 		trail.TextureLength = 1;
 		// The ultimate is thunder in both looks.
-		trail.Color = red ? RED_RIBBON[playing?.ultimate ? "thunder" : spearLook()] : new ColorSequence(Color3.fromRGB(255, 255, 255));
+		trail.Color = carrot ? home.color : red ? RED_RIBBON[playing?.ultimate ? "thunder" : spearLook()] : new ColorSequence(Color3.fromRGB(255, 255, 255));
 		trail.LightEmission = red ? 0.85 : 0.3;
 		trail.LightInfluence = 0;
 		trail.Brightness = red ? 2.2 : 1;
@@ -237,7 +238,7 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 		// The texture thins its lines out itself; the ribbon only narrows a little and fades over its older half.
 		trail.WidthScale = new NumberSequence(1, 0.7);
 		// Stroke 5 in thunder: half as opaque, or its old end hangs behind the butt as a blue clump.
-		const dim = red && look.last === true && !playing?.ultimate && spearLook() === "thunder" ? 0.5 : 1;
+		const dim = !carrot && red && look.last === true && !playing?.ultimate && spearLook() === "thunder" ? 0.5 : 1;
 		const veil = (t: number) => 1 - (1 - t) * dim;
 		trail.Transparency = new NumberSequence([
 			new NumberSequenceKeypoint(0, veil(red ? math.max(look.alpha, 0.1) : look.alpha)),
@@ -274,12 +275,20 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 		const arc = ARCS[n - 1];
 		if (arc === undefined || p.ultimate || p.arced === n || p.held !== undefined || p.frame < arc.at) return;
 		p.arced = n;
+		if (carrot) {
+			for (const socket of [inner, outer]) {
+				const burst = socket?.FindFirstChildOfClass("ParticleEmitter");
+				burst?.Emit(5);
+			}
+		}
 		const tier = armById(model.GetAttribute("FieldWeapon"))?.tier ?? 1;
 		const size = model.GetScale();
 		swingArc(
 			root,
 			{ from: arc.from, to: arc.to, radius: ARC_RADIUS * size, lift: arc.lift, front: arc.front, roll: arc.roll, width: tier >= 3 ? 1.1 : 1 },
-			arcTint("spear", tier, red ? spearLook() : undefined),
+			carrot
+				? { edge: Color3.fromHex("FFF27D"), body: Color3.fromHex("FFAC12"), deep: Color3.fromHex("FF6708") }
+				: arcTint("spear", tier, red ? spearLook() : undefined),
 			model === game.GetService("Players").LocalPlayer.Character,
 			// Eased out: the blade is fastest at first. Gone (another stroke, or let go) leaves the sweep where it is.
 			() => playing === p && p.n === n && p.held === undefined
