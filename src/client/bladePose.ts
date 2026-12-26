@@ -130,6 +130,8 @@ export interface BladeStroke {
 	followFeet?: boolean;
 	/** Outward angle of the lead step, measured from the direction of aim. */
 	strideAngle?: number;
+	/** Hold the guard and planted stance until this time before returning to idle. */
+	guardUntil?: number;
 	/** One outward turn after contact. Keep the aim and physical root fixed. */
 	spin?: boolean;
 	/** Degrees the rear heel lifts in the step; default 40. */
@@ -251,15 +253,16 @@ function easeOutBack(u: number): number {
  * Body channel over the whole timeline (0 at both ends): key values at the end of wind-up, impact and follow-through.
  * `delay` = start delay of the strike; the wind-up eases in from `startAt`, the final fade (after key R) ends at `endAt`.
  */
-function bodyChan(c: Cfg, kw: number, ki: number, kf: number, t: number, delay: number, startAt = 0, endAt?: number, chained = false): number {
+function bodyChan(c: Cfg, kw: number, ki: number, kf: number, t: number, delay: number, startAt = 0, endAt?: number, chained = false, unwind = c.stroke?.unwind ?? 0.3): number {
 	if (t < c.tW && chained) return kw;
 	if (t < c.tW) return kw * smooth((t - startAt) / math.max(c.tW - startAt, 0.01));
 	if (t < c.tI) return mix(kw, ki, easeStrike(math.clamp((t - c.tW - delay) / math.max(c.tI - c.tW - delay, 0.01), 0, 1)));
 	if (t < c.tH) return ki;
 	if (t < c.tF) return mix(ki, kf, easeOutBack((t - c.tH) / (c.tF - c.tH)));
 	// A combo cut never freezes in its follow-through: the body starts to unwind at once, slowly.
-	if (c.stroke !== undefined) kf *= 1 - (c.stroke.unwind ?? 0.3) * math.clamp((t - c.tF) / (c.tR - c.tF), 0, 1);
-	return kf * (1 - smooth((t - c.tR) / math.max((endAt ?? c.tT) - c.tR, 0.01)));
+	if (c.stroke !== undefined) kf *= 1 - unwind * math.clamp((t - c.tF) / (c.tR - c.tF), 0, 1);
+	const release = c.stroke?.guardUntil ?? c.tR;
+	return kf * (1 - smooth((t - release) / math.max((endAt ?? c.tT) - release, 0.01)));
 }
 
 function weightAt(c: Cfg, t: number, chained: boolean): number {
@@ -267,7 +270,8 @@ function weightAt(c: Cfg, t: number, chained: boolean): number {
 	if (c.stroke?.barrage !== undefined && !chained && t < c.tI) return smooth(t / (c.tW + 0.01));
 	if (t < c.tW) return chained ? 1 : smooth(math.min(t / (c.stroke?.rise ?? c.tW), 1));
 	if (t < c.tR) return 1;
-	return 1 - smooth((t - c.tR) / (c.tT - c.tR));
+	const release = c.stroke?.guardUntil ?? c.tR;
+	return 1 - smooth((t - release) / (c.tT - release));
 }
 
 interface PathState {
@@ -883,11 +887,13 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		// (The ultimate loads its weight in the wind-up: up and back over the far foot, and it lands with the blade.)
 		const sideW = extra?.shift.X ?? K.sideShift;
 		// (A light cut of the ultimate loads back less: the front leg, a long step out, must still reach the ground.)
-		const forwardW = extra !== undefined ? (extra.raise !== undefined ? 0.55 : STORM_LOAD) * c.lungeForward : chained ? 0.42 * c.lungeForward : -(c.stroke?.loadBack ?? K.backShift);
+		const forwardW = extra !== undefined ? (extra.raise !== undefined ? 0.55 : STORM_LOAD) * c.lungeForward : chained ? (c.stroke?.strideAngle !== undefined ? 0.76 : 0.42) * c.lungeForward : -(c.stroke?.loadBack ?? K.backShift);
 		const dropW = extra !== undefined ? (extra.raise !== undefined ? 0 : STORM_SIT * c.lungeDrop) : chained ? 0.6 * c.lungeDrop : c.stroke?.loadDrop ?? 0;
 		const side = lead(c, 3, sideW, extra?.shift.Y ?? 0, t, bodyChan(c, sideW, extra?.shift.Y ?? 0, extra?.shift.Z ?? 0, t, 0, from, to, chained)) * scale * sway;
-		const forward = lead(c, 4, forwardW, c.lungeForward, t, bodyChan(c, forwardW, c.lungeForward, c.lungeForward, t, 0, from, to, chained)) * scale;
-		const drop = lead(c, 5, dropW, c.lungeDrop, t, bodyChan(c, dropW, c.lungeDrop, c.lungeDrop * (c.stroke !== undefined ? 0.85 : K.followDrop), t, 0, from, to, chained)) * scale;
+		// A fan cast unwinds the chest while the stance is still open. Keep weight over the lead leg.
+		const release = c.stroke?.strideAngle !== undefined ? 0.12 : undefined;
+		const forward = lead(c, 4, forwardW, c.lungeForward, t, bodyChan(c, forwardW, c.lungeForward, c.lungeForward, t, 0, from, to, chained, release)) * scale;
+		const drop = lead(c, 5, dropW, c.lungeDrop, t, bodyChan(c, dropW, c.lungeDrop, c.lungeDrop * (c.stroke !== undefined ? 0.85 : K.followDrop), t, 0, from, to, chained, release)) * scale;
 		// On the run the legs are not bent for the lunge: no drop then, or the feet would sink into the ground.
 		const [glide, sink] = c.stroke !== undefined ? [0.4 + 0.6 * gate, gate] : [1, 1];
 		const offset = cf.RightVector.mul(side).add(cf.LookVector.mul(forward * glide)).sub(cf.UpVector.mul(drop * sink)).mul(share);
@@ -1143,7 +1149,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		const stroke = c.stroke;
 		const chained = carry !== undefined;
 		const weight = weightAt(c, t, chained);
-		const settle = stroke !== undefined ? c.tR : c.tF;
+		const settle = stroke !== undefined ? (stroke.guardUntil ?? c.tR) : c.tF;
 		const recover = smooth((t - settle) / math.max(c.tT - K.legFade - settle, 0.02));
 		const yawR = (angle: number): CFrame => CFrame.fromAxisAngle(upv, angle);
 		const pitchR = (angle: number): CFrame => CFrame.fromAxisAngle(rgt, angle);
@@ -1182,7 +1188,13 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 			const held = stroke?.barrage !== undefined && math.abs(c.step - stepFrom) < 0.05;
 			const travel = held ? 0 : stroke !== undefined ? math.clamp(math.abs(c.step - stepFrom), 0.3, 1) : 1;
 			const lift = (K.stepLift * travel * scale * math.sin(math.pi * stepU) + K.recoverLift * scale * math.sin(math.pi * recover)) * (stroke?.lift ?? 1);
-			const rightGoal = pinnedFoot ?? rightSynced;
+			// Idle clips can put both feet ahead of the root. Open a split stance around the root
+			// instead of adding the whole stride to that offset. Blend back as the feet recover.
+			const stance = stroke?.strideAngle !== undefined ? math.clamp(stepNow / 1.1, 0, 1) : 0;
+			const rear = pinnedFoot ?? rightSynced;
+			const rightGoal = rear && stance > 0
+				? rear.add(fwd.mul((-0.75 * scale - rear.Position.sub(rootCF.Position).Dot(fwd)) * stance))
+				: rear;
 			if (rightLeg !== undefined && rightGoal !== undefined) {
 				const push = stroke !== undefined ? math.rad(stroke.rearPush ?? 40) * math.clamp(stepNow / 1.4, 0, 1) : 0;
 				let goal = push > 0 ? heelUp(rightGoal, rightLeg.foot.Size, rgt, upv, push) : rightGoal;
@@ -1214,7 +1226,8 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 					}
 				}
 				const stride = stroke?.strideAngle === undefined ? fwd : yawR(math.rad(stroke.strideAngle)).VectorToWorldSpace(fwd);
-				const position = synced.Position.add(stride.mul(stepNow * scale)).add(upv.mul(lift));
+				const base = synced.Position.sub(fwd.mul((synced.Position.sub(rootCF.Position).Dot(fwd) + 0.38 * scale) * stance));
+				const position = base.add(stride.mul(stepNow * scale)).add(upv.mul(lift));
 				plan.push([leftLeg, new CFrame(position).mul(yawR(math.rad(K.stepOut) * math.min(stepAmount, 1))).mul(synced.Rotation), true]);
 			}
 		}

@@ -10,7 +10,7 @@ const v = (x: number, y: number, z = 0) => new Vector3(x, y, z);
 
 type Times = BladeStroke["time"];
 const F = FAN_CONTACT;
-const fanTime: Times = [F * 0.39, F * 0.74, F, 0.225, 0.47, 0.82];
+const fanTime: Times = [F * 0.34, F * 0.71, F, 0.25, 0.49, 0.94];
 const fanSlamTime: Times = [F * 0.62, F * 0.83, F, 0.27, 0.7, 1.02];
 
 /** The sword's cuts are a keyframed clip (swordClip.ts); here only the way each one sweeps (right, up), for the hit marks. */
@@ -37,32 +37,32 @@ function counterArm(...keys: Guard[]) {
 // The third cast circles overhead into the spin. The beam keeps its own timing.
 export const FAN_COMBO: BladeStroke[] = [
 	{ // Open out from a raised guard, then draw back across the chest.
-		id: "fan1", followFeet: true, strideAngle: 20, time: fanTime, cut: new Vector2(1, -0.45),
-		grip: [v(0.22, 0.38, 0.49), v(0.41, 0.29, 0.69), v(0.55, 0.05, 0.81), v(0.68, -0.2, 0.68), v(-0.44, -0.08, 0.65)],
-		blade: [v(12, 76), v(22, 44), v(12, 3), v(58, -15), v(-64, 8)],
-		hipYaw: v(6, -8, -14), waistYaw: v(19, -21, -32), lean: v(-9, 13, 8),
+		id: "fan1", followFeet: true, strideAngle: 20, guardUntil: 0.62, time: fanTime, cut: new Vector2(1, -0.45),
+		grip: [v(0.19, 0.32, 0.38), v(0.38, 0.24, 0.66), v(0.52, 0.01, 1.04), v(0.74, -0.11, 0.91), v(-0.4, 0.06, 0.59)],
+		blade: [v(15, 79), v(28, 52), v(12, 7), v(36, -12), v(-74, 12)],
+		hipYaw: v(-11, 3, 6), waistYaw: v(-23, 8, 12), lean: v(5, 21, 16),
 		leftShoulder: v(18, -14, -18), leftElbow: v(42, 28, 32),
-		step: 1.3, forward: 0.68, drop: 0.3,
-		left: counterArm(guard, pull, spread, tuck), loadBack: 0.24, loadDrop: 0.13,
-		elbow: [v(0.8, -0.6), v(0.8, -0.5), v(0.6, -0.8), v(0.4, -0.85), v(0.7, -0.6, 0.3)],
+		step: 1.42, forward: 0.61, drop: 0.24, rearPush: 28,
+		left: counterArm(guard, pull, spread, tuck), loadBack: 0.05, loadDrop: 0.16,
+		elbow: [v(0.42, -0.78, -0.46), v(0.82, -0.54, 0.12), v(0.86, -0.35, 0.36), v(0.8, -0.51, 0.28), v(0.78, -0.34, 0.4)],
 		settle: { at: 0.06, share: 0.88 }, unwind: 0.9,
 	},
 	{ // Uncoil from chest height and extend the casting arm.
-		id: "fan2", followFeet: true, strideAngle: 20, time: fanTime, cut: new Vector2(1, 0.05),
-		grip: [v(-0.44, -0.08, 0.65), v(-0.32, -0.02, 0.76), v(-0.04, 0.01, 0.99), v(0.09, 0.01, 0.99), v(0.74, 0.09, 0.36)],
-		blade: [v(-64, 8), v(-38, 4), v(0, 2), v(6, 3), v(78, 10)],
-		hipYaw: v(1, 15, 18), waistYaw: v(3, 29, 36), lean: v(-7, 18, 13),
+		id: "fan2", followFeet: true, strideAngle: 20, guardUntil: 0.62, time: fanTime, cut: new Vector2(1, 0.05),
+		grip: [v(-0.4, 0.06, 0.59), v(-0.27, 0.04, 0.71), v(-0.06, 0.02, 1.19), v(0.03, 0.01, 1.16), v(0.74, 0.09, 0.36)],
+		blade: [v(-74, 12), v(-52, 5), v(0, 2), v(6, 3), v(78, 10)],
+		hipYaw: v(-6, 16, 18), waistYaw: v(-11, 31, 33), lean: v(8, 26, 21),
 		leftShoulder: v(12, -12, -6), leftElbow: v(48, 34, 38),
-		step: 1.75, forward: 1.02, drop: 0.4,
-		left: counterArm(tuck, pull, pull, guard), rearPush: 48,
-		elbow: [v(0.7, -0.6, 0.3), v(0.85, -0.4), v(0.7, -0.6), v(0.6, -0.7), v(0.5, -0.8)],
+		step: 1.78, forward: 0.82, drop: 0.31,
+		left: counterArm(tuck, pull, pull, guard), rearPush: 36,
+		elbow: [v(0.78, -0.34, 0.4), v(0.8, -0.45, 0.2), v(0.63, -0.52, 0.58), v(0.62, -0.55, 0.54), v(0.5, -0.8)],
 		settle: { at: 0.05, share: 0.9 }, unwind: 1,
 	},
 	{ // Sweep across, then lift clear of the head.
 		id: "fan3", followFeet: true, strideAngle: 24, time: [F * 0.38, F * 0.72, F, 0.2, 0.46, 0.85], cut: new Vector2(-1, 0.12),
 		grip: [v(0.74, 0.09, 0.36), v(0.55, 0.08, 0.76), v(-0.09, 0.06, 0.98), v(-0.85, 0.11, 0.45), v(0.09, 0.95, 0.22)],
 		blade: [v(78, 10), v(46, 6), v(0, 4), v(-80, 9), v(-92, 18)],
-		hipYaw: v(-9, 12, 22), waistYaw: v(-24, 21, 46), lean: v(-6, 15, 8),
+		hipYaw: v(-9, 12, 22), waistYaw: v(-24, 21, 46), lean: v(5, 15, 12),
 		leftShoulder: v(25, -10, -8), leftElbow: v(41, 32, 42),
 		step: 1.85, forward: 0.84, drop: 0.48,
 		left: counterArm(guard, pull, tuck, spread), rearPush: 45,
@@ -73,7 +73,7 @@ export const FAN_COMBO: BladeStroke[] = [
 		id: "fan4", followFeet: true, strideAngle: 18, spin: true, time: [F * 0.36, F * 0.72, F, 0.29, 0.46, 0.86], cut: new Vector2(1, -0.65),
 		grip: [v(0.09, 0.95, 0.22), v(-0.49, 0.47, 0.69), v(-0.28, -0.06, 0.92), v(0.64, 0.04, 0.72), v(-0.55, -0.16, 0.63)],
 		blade: [v(-92, 18), v(-54, 34), v(-5, -3), v(64, 0), v(-70, -9)],
-		hipYaw: v(5, 14, -6), waistYaw: v(9, 28, -14), lean: v(-17, 24, 6),
+		hipYaw: v(5, 14, -6), waistYaw: v(9, 28, -14), lean: v(4, 24, 9),
 		leftShoulder: v(4, -12, 14), leftElbow: v(38, 42, 58),
 		step: 1.05, forward: 0.42, drop: 0.32,
 		left: counterArm(spread, pull, spread, tuck), rearPush: 36, lift: 1.35,
@@ -84,7 +84,7 @@ export const FAN_COMBO: BladeStroke[] = [
 		id: "fan5", followFeet: true, strideAngle: 25, time: [F * 0.32, F * 0.7, F, 0.215, 0.51, 0.85], cut: new Vector2(1, 0.14),
 		grip: [v(-0.55, -0.16, 0.63), v(-0.18, -0.09, 0.91), v(0.29, 0.01, 0.95), v(0.96, 0.06, 0.18), v(0.12, 0.14, 0.6)],
 		blade: [v(-70, -9), v(-30, -5), v(9, 1), v(88, 4), v(16, 61)],
-		hipYaw: v(9, -6, -21), waistYaw: v(21, -19, -41), lean: v(-10, 19, 9),
+		hipYaw: v(9, -6, -21), waistYaw: v(21, -19, -41), lean: v(5, 19, 12),
 		leftShoulder: v(16, -18, -25), leftElbow: v(45, 30, 24),
 		step: 1.92, forward: 0.96, drop: 0.46,
 		left: counterArm(tuck, pull, spread, guard), rearPush: 50, lift: 1.25,
