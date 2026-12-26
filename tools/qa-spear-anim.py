@@ -76,7 +76,7 @@ hum:MoveTo(hr.Position + Vector3.new(0, 0, -40))
 task.wait(1.6)
 clip = nil
 hum:MoveTo(hr.Position) toStand() task.wait(2)
-local cd = { 14 / 30, 10 / 30, 9 / 30, 5 / 30, 1.6 }
+local cd = { 12 / 30, 11 / 30, 12 / 30, 11 / 30, 1.4 }
 local marks = {}
 for i = 1, 5 do
 	begin("stroke" .. i)
@@ -283,7 +283,7 @@ attack:Fire(false)
 task.wait(0.8)
 conn:Disconnect()
 local out = {}
-for name, w in { stroke1 = { 0, 0.45 }, stroke5 = { 38 / 30, 38 / 30 + 0.9 } } do
+for name, w in { stroke1 = { 0, 0.42 }, stroke5 = { 46 / 30, 46 / 30 + 0.9 } } do
 	local best = { v = 0 }
 	for i = 2, #rows do
 		local a, b = rows[i - 1], rows[i]
@@ -386,7 +386,7 @@ def main():
         q.tool("start_stop_play", is_start=False)
         q.studio.close()
     (OUT / "probe.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
-    font = ImageFont.truetype("C:/Windows/Fonts/msjh.ttc", 24)
+    font = next((ImageFont.truetype(p, 24) for p in ["C:/Windows/Fonts/msjh.ttc", "/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/STHeiti Medium.ttc"] if Path(p).exists()), ImageFont.load_default())
 
     def stack(rows, path):
         width = max(sum(c.width + 4 for c in cells) for _, cells in rows)
