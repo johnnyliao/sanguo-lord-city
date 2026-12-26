@@ -3,7 +3,7 @@ import { openStore, SIMULATED } from "./stores";
 // Server-side save data for player profiles. Studio runs the same code on the simulated store of stores.ts.
 import { TOWER } from "shared/defenseRules";
 import { rarityOf } from "shared/mutationRules";
-import { ARMS, ITEM_IDS, itemCount, sanitizeArmory } from "shared/armory";
+import { ARMS, ITEM_IDS, itemCount, SKIN_OFFERS, grantSkins, useSkin, sanitizeArmory } from "shared/armory";
 import { sanitizeDaily } from "shared/daily";
 import { TITLE_ATTRIBUTE, titleOf } from "shared/starterPack";
 import { GUIDE_TIPS } from "shared/profileTypes";
@@ -109,7 +109,7 @@ function copyProfile(p: Profile): Profile {
 		daily: { ...p.daily },
 		mutationBars: { ...p.mutationBars },
 		fragments: { ...p.fragments },
-		armory: { ...p.armory, owned: [...p.armory.owned] },
+		armory: { ...p.armory, owned: [...p.armory.owned], skins: [...(p.armory.skins ?? [])], wearing: { ...p.armory.wearing } },
 		recruited: [...p.recruited],
 		cleared: [...p.cleared],
 		owned: { weapons: [...p.owned.weapons], specials: [...p.owned.specials] },
@@ -652,6 +652,17 @@ function syncLordAttributes(player: Player, p: Profile): void {
 	player.SetAttribute(TITLE_ATTRIBUTE, titleOf(p));
 }
 
+// Only this trio gets the original weapon skin bundle. Keep creator and GM permissions separate.
+const founders = new Set<number>([
+	9485349596, // johnnyliao77
+	12057104072, // tim0515vcd
+	12264132985, // Rblx_Sharp7568
+]);
+const founderBundle = SKIN_OFFERS.find(o => o.id === "bundle1")!;
+function grantFounderSkins(userId: number, armory: Profile["armory"]) {
+	return founders.has(userId) && grantSkins(armory, founderBundle);
+}
+
 /**
  * The creator owns every free item: general weapons and specials, gear. Runs at each load, so new items are included.
  * Paid outfits (Game Pass) are not written into the save: match.server.ts canWearOutfit lets the creator wear them anyway,
@@ -879,6 +890,7 @@ export function loadProfile(player: Player): Profile {
 	loading.delete(player);
 	applyDebugQuickStart(player, fetched.profile);
 	recordCollection(fetched.profile);
+	if (grantFounderSkins(player.UserId, fetched.profile.armory)) dirty.add(player);
 	cache.set(player, fetched.profile);
 	syncLordAttributes(player, fetched.profile);
 	applyCreatorGrant(player, fetched.profile);
@@ -1051,6 +1063,27 @@ export function selfTestMigrate(): string[] {
 	const expect = (ok: boolean, name: string): void => {
 		if (!ok) fails.push(name);
 	};
+	for (const id of [9485349596, 12057104072, 12264132985]) {
+		const bag = sanitizeArmory({ skins: ["eastWind"], wearing: { fan: "eastWind" } });
+		expect(grantFounderSkins(id, bag) && !grantFounderSkins(id, bag), "founder grant once " + id);
+		expect(bag.skins!.size() === 3 && bag.wearing?.fan === "eastWind" && !bag.wearing.sword, "founder choices " + id);
+	}
+	const ordinary = sanitizeArmory({});
+	expect(!grantFounderSkins(1, ordinary) && ordinary.skins!.size() === 0, "no founder skins for other players");
+	const skins = sanitizeArmory({ wearing: { fan: "eastWind" }, skins: ["bad"] });
+	const one = SKIN_OFFERS.find(o => o.id === "saltedFish")!;
+	const all = SKIN_OFFERS.find(o => o.id === "bundle1")!;
+	useSkin(skins, "sword", "saltedFish");
+	expect(!skins.wearing?.fan && !skins.wearing?.sword, "unowned skins rejected");
+	expect(grantSkins(skins, one) && skins.skins!.size() === 1 && !skins.wearing?.sword, "unlock only");
+	useSkin(skins, "sword", "saltedFish");
+	expect(grantSkins(skins, all) && !grantSkins(skins, all), "bundle granted once");
+	useSkin(skins, "sword", "eastWind");
+	useSkin(skins, "fan", "eastWind");
+	const skinSave = sanitizeArmory(skins);
+	expect(skinSave.skins!.size() === 3 && skinSave.wearing?.sword === "saltedFish" && !skinSave.wearing.spear, "preserve skin choices");
+	useSkin(skinSave, "sword", "");
+	expect(!skinSave.wearing?.sword && skinSave.wearing?.fan === "eastWind", "restore original independently");
 	/** Deep equality of two saves (tables compared key by key). */
 	const same = (a: unknown, b: unknown): boolean => {
 		if (!typeIs(a, "table") || !typeIs(b, "table")) return a === b;

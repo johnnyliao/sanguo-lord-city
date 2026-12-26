@@ -203,7 +203,7 @@ export function createFieldFx(): FieldFx {
 		// No ribbon Trail during the storm: each cut draws its own arc.
 		const tip = held?.FindFirstChild("StrikeTrail", true);
 		if (tip?.IsA("Trail")) tip.Enabled = false;
-		const storm = startStorm(root, own, heldTier(model));
+		const storm = startStorm(root, own, heldTier(model), held?.FindFirstChild("SaltedFish") !== undefined);
 		const silence = own ? playUltimateScore("sword") : undefined;
 		const began = os.clock();
 		let stroke = 0;

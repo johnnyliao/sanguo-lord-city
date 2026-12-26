@@ -1,6 +1,6 @@
 import { ARMORY_SITE } from "shared/mapLayout";
 import { openInventoryService } from "./inventory";
-import { ARMORY_RANGE, armById, useArm } from "shared/armory";
+import { ARMORY_RANGE, armById, useArm, useSkin } from "shared/armory";
 import { generalModel } from "./generalModel";
 import { canShop, getProfile, isHolding, updateProfile } from "./profile";
 import { sendWeapon } from "./fieldCombatService";
@@ -109,9 +109,10 @@ prompt.Triggered.Connect((player) => {
 	visitors.add(player);
 	reply(player, "主公，挑把趁手的兵器吧！");
 });
-remote.OnServerEvent.Connect((player, id: unknown, buy: unknown) => {
-	if (!visitors.has(player)) return;
-	if (id === "close" || !nearby(player)) {
+remote.OnServerEvent.Connect((player, id: unknown, buy: unknown, skinId: unknown) => {
+	const skinRequest = id === "wearSkin" || id === "skins";
+	if (!skinRequest && !visitors.has(player)) return;
+	if (id === "close" || (!skinRequest && !nearby(player))) {
 		visitors.delete(player);
 		remote.FireClient(player, "close");
 		return;
@@ -122,6 +123,14 @@ remote.OnServerEvent.Connect((player, id: unknown, buy: unknown) => {
 	const p = getProfile(player);
 	if (!canShop(player) || !p?.lordClass || isHolding(player.UserId) || isStunned(player)) {
 		reply(player, "現在不能換兵器，請稍後再試。");
+		return;
+	}
+	if (id === "skins") return reply(player, "skins");
+	if (id === "wearSkin" && (buy === "sword" || buy === "spear" || buy === "fan")) {
+		let note = "";
+		updateProfile(player, profile => { note = useSkin(profile.armory, buy, skinId); });
+		sendWeapon(player);
+		reply(player, note);
 		return;
 	}
 	const item = armById(id);

@@ -1,5 +1,6 @@
 // 東風電風扇, the fan skin of 諸葛亮. Uploaded meshes and texture only: nothing is generated at run time.
 // Ids come from importing art-src/east-wind/EastWind.glb in Studio. While one is missing the normal fan is shown.
+import { skinReady } from "./skinPreview";
 const MESHES = {
 	body: { name: "EastWindBody", id: "71748877012410", size: new Vector3(1.96157, 3.695785, 0.803), centre: new Vector3(0, -0.867108, -0.1515) },
 	rotor: { name: "EastWindRotor", id: "109728762171555", size: new Vector3(1.592401, 1.528688, 0.15184), centre: new Vector3(-0.018838, 0.072656, 0.01184) },
@@ -32,6 +33,7 @@ if (MESHES.body.id !== "" && MESHES.rotor.id !== "") {
 			const [ok, result] = pcall(() => ({ body: build(MESHES.body), rotor: build(MESHES.rotor) }));
 			if (ok) {
 				templates = result as { body: MeshPart; rotor: MeshPart };
+				skinReady.Fire("fan");
 				if (pending) world.SetAttribute("FanLook", "eastwind");
 				pending = false;
 				return;
@@ -42,7 +44,7 @@ if (MESHES.body.id !== "" && MESHES.rotor.id !== "") {
 	});
 }
 
-/** Not on sale yet, so Studio only: Workspace attribute FanLook = "eastwind" (F4 with a fan or F7 in Play). */
+/** Studio override: Workspace attribute FanLook = "eastwind" (F4 with a fan or F7 in Play). */
 export function eastWindOn(): boolean {
 	return run.IsStudio() && world.GetAttribute("FanLook") === "eastwind";
 }

@@ -59,6 +59,8 @@ export const ITEMS: Record<ItemId, ItemInfo> = {
 export const QUICK_SLOTS = 5;
 
 export interface ArmorySave {
+	skins?: string[];
+	wearing?: Partial<Record<LordWeapon, string>>;
 	potions?: number;
 	/** Counts of the other consumables (potions keep their old field). */
 	items?: Partial<Record<ItemId, number>>;
@@ -121,11 +123,64 @@ export function sanitizeArmory(raw: unknown): ArmorySave {
 	for (const id of ITEM_IDS) {
 		if (id !== "potion") items[id] = amount(typeIs(data.items, "table") ? data.items[id] : 0);
 	}
-	return { owned, potions: amount(data.potions), items, quick: cleanQuick(data.quick), equipped: data.equipped !== undefined && owned.includes(data.equipped) ? data.equipped : undefined };
+	const skins = SKINS.filter(s => typeIs(data.skins, "table") && data.skins.includes(s.id)).map(s => s.id);
+	const wearing: Partial<Record<LordWeapon, string>> = {};
+	for (const kind of ARMORY_KINDS) {
+		const id = typeIs(data.wearing, "table") ? data.wearing[kind] : undefined;
+		if (id && skins.includes(id) && skinById(id)?.kind === kind) wearing[kind] = id;
+	}
+	return { owned, skins, wearing, potions: amount(data.potions), items, quick: cleanQuick(data.quick), equipped: data.equipped !== undefined && owned.includes(data.equipped) ? data.equipped : undefined };
 }
 
 export function armDamage(base: number, item?: Arm) {
 	return math.round(base * (100 + (item?.bonus ?? 0)) / 100);
+}
+
+export interface Skin {
+	id: string;
+	name: string;
+	kind: LordWeapon;
+	color: string;
+	gamePassId: number;
+}
+
+export const SKINS: Skin[] = [
+	{ id: "saltedFish", name: "尚方鹹魚劍", kind: "sword", color: "78DAFF", gamePassId: 2133670804 },
+	{ id: "carrotSpear", name: "赤兔胡蘿蔔槍", kind: "spear", color: "FFAD65", gamePassId: 2133766749 },
+	{ id: "eastWind", name: "東風電風扇", kind: "fan", color: "85EDB2", gamePassId: 2133513963 },
+];
+export function skinById(id: unknown) {
+	return SKINS.find(s => s.id === id);
+}
+
+export interface SkinOffer {
+	id: string;
+	name: string;
+	color: string;
+	gamePassId: number;
+	contents: string[];
+}
+export const SKIN_OFFERS: SkinOffer[] = SKINS.map(s => ({ ...s, contents: [s.id] }));
+// Keep the original bundle fixed when new skins go on sale.
+SKIN_OFFERS.push({ id: "bundle1", name: "搞怪神兵同捆包", color: "FFDA78", gamePassId: 2133974387,
+	contents: ["saltedFish", "carrotSpear", "eastWind"] });
+
+export function ownsSkins(save: ArmorySave, offer: SkinOffer) {
+	return offer.contents.every(id => save.skins?.includes(id) === true);
+}
+
+export function grantSkins(save: ArmorySave, offer: SkinOffer) {
+	const fresh = offer.contents.filter(id => !save.skins?.includes(id));
+	if (fresh.size() === 0) return false;
+	save.skins = [...(save.skins ?? []), ...fresh];
+	return true;
+}
+
+export function useSkin(save: ArmorySave, kind: LordWeapon, id: unknown) {
+	const skin = skinById(id);
+	if (id !== "" && (!skin || skin.kind !== kind || !save.skins?.includes(skin.id))) return "無法使用這款外觀";
+	save.wearing = { ...save.wearing, [kind]: skin?.id };
+	return skin ? "已裝備 " + skin.name : "已恢復原本外觀";
 }
 
 // Explicit buy/equip intent prevents stale equip requests from spending money.

@@ -1,3 +1,5 @@
+import { skinReady } from "./skinPreview";
+import { WATER, FOAM } from "./fishWater";
 import { startFanIdle, fanIdleFor } from "./fanIdle";
 import { BEAM_CHARGE, BEAM_HITS, BEAM_LOCK, beamTickAt } from "shared/chargedBeam";
 import { armById, starterArm } from "shared/armory";
@@ -26,6 +28,11 @@ export function equipFieldWeapon(model: Model, weapon: LordWeapon, id?: string):
 	const selected = armById(id ?? game.GetService("Players").GetPlayerFromCharacter(model)?.GetAttribute("FieldArm"));
 	const item = selected?.kind === weapon ? selected : starterArm(weapon);
 	const key = item.id;
+	const skin = game.GetService("Players").GetPlayerFromCharacter(model)?.GetAttribute("FieldSkin");
+	if (model.GetAttribute("WearingSkin") !== skin) {
+		model.SetAttribute("WearingSkin", skin);
+		model.FindFirstChild("Weapon")?.Destroy();
+	}
 	if (model.GetAttribute("FieldWeapon") === key && model.FindFirstChild("Weapon") !== undefined) return;
 	model.FindFirstChild("Weapon")?.Destroy();
 	model.SetAttribute("FieldWeapon", undefined);
@@ -48,6 +55,16 @@ game.GetService("Workspace").GetAttributeChangedSignal("SpearLook").Connect(() =
 		if (held === undefined) continue;
 		held.Destroy();
 		equipFieldWeapon(model, "spear", "spear_4");
+	}
+});
+
+skinReady.Event.Connect((kind: unknown) => {
+	for (const player of game.GetService("Players").GetPlayers()) {
+		const model = player.Character;
+		const item = armById(model?.GetAttribute("FieldWeapon"));
+		if (!model || !item || item.kind !== kind || !player.GetAttribute("FieldSkin")) continue;
+		model.FindFirstChild("Weapon")?.Destroy();
+		equipFieldWeapon(model, item.kind, item.id);
 	}
 });
 
@@ -314,6 +331,7 @@ interface Arc {
  */
 function createCutArc(model: Model, root: BasePart, blade: BasePart, clock?: { time: number; speed: number }) {
 	const torso = model.FindFirstChild("UpperTorso");
+	const fish = blade.Parent?.FindFirstChild("SaltedFish") !== undefined;
 	const beam = (a0: Attachment, a1: Attachment, color: Color3, z: number) => {
 		const b = new Instance("Beam");
 		b.Attachment0 = a0;
@@ -342,7 +360,7 @@ function createCutArc(model: Model, root: BasePart, blade: BasePart, clock?: { t
 			for (let i = 0; i < ARC_PARTS; i++) parts.push(beam(ends[i], ends[i + 1], color, z));
 			return parts;
 		};
-		return { ends, body: chain(ARC_BODY, 0), rim: chain(ARC_RIM, 0.05), age: math.huge, drop: math.huge, from: 0, to: 0, hit: 0, heavy: false, path: [] };
+		return { ends, body: chain(fish ? WATER : ARC_BODY, 0), rim: chain(fish ? FOAM : ARC_RIM, 0.05), age: math.huge, drop: math.huge, from: 0, to: 0, hit: 0, heavy: false, path: [] };
 	});
 	let current = 0;
 	let conn: RBXScriptConnection | undefined;

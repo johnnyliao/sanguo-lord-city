@@ -1,4 +1,5 @@
-// Studio try-on data: packed triangle positions, normals and UVs, plus RGBA pixels.
+export const skinReady = new Instance("BindableEvent");
+// Skin data: packed triangle positions, normals and UVs, plus RGBA pixels.
 function unpackPreview(value: string): buffer {
 	const encoding = game.GetService("EncodingService");
 	return encoding.DecompressBuffer(encoding.Base64Decode(buffer.fromstring(value)), Enum.CompressionAlgorithm.Zstd);

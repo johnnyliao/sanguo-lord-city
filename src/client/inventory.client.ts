@@ -148,6 +148,7 @@ description.TextWrapped = description.TextScaled = true;
 new Instance("UITextSizeConstraint", description).MaxTextSize = 16;
 const action = button(footer, "Action", "", 0, 10, 108, 48, "A93141");
 // Shop only: the starter pack row between the items and the footer.
+const skins = button(panel, "Skins", "外觀商城", 166, 10, 106, 40, "56397A", gold);
 const packRow = button(panel, "Pack", "", 14, 0, 0, 0, "5A3B1E", gold);
 packRow.Visible = false;
 giftArt(packRow, UDim2.fromOffset(36, 36), UDim2.fromOffset(30, 4));
@@ -303,8 +304,8 @@ function fit() {
 	});
 	panel.Size = UDim2.fromOffset(w, h);
 	close.Position = UDim2.fromOffset(w - 82, 10);
-	wallet.Position = UDim2.fromOffset(165, 10);
-	wallet.Size = UDim2.fromOffset(w - 250, 40);
+	wallet.Position = UDim2.fromOffset(278, 10);
+	wallet.Size = UDim2.fromOffset(w - 366, 40);
 	wallet.TextScaled = true;
 	footer.Position = UDim2.fromOffset(14, h - 80);
 	footer.Size = UDim2.fromOffset(w - 28, 68);
@@ -435,6 +436,10 @@ player.CharacterRemoving.Connect(() => show(false));
 bag.Activated.Connect(toggle);
 close.Activated.Connect(() => show(false));
 shade.Activated.Connect(() => show(false));
+skins.Activated.Connect(() => {
+	show(false);
+	(game.GetService("ReplicatedStorage").WaitForChild("ArmoryTalk") as RemoteEvent).FireServer("skins");
+});
 packRow.Activated.Connect(() => {
 	show(false);
 	player.SetAttribute("StarterPackOpen", true);

@@ -98,6 +98,7 @@ function watchEquipment(p: Player) {
 		const ch = p.Character;
 		if (ch?.FindFirstChild("RightHand")) equipFieldWeapon(ch, kind);
 	};
+	p.GetAttributeChangedSignal("FieldSkin").Connect(sync);
 	p.GetAttributeChangedSignal("FieldArm").Connect(sync);
 	const ready = (ch: Model) => {
 		ch.WaitForChild("RightHand", 12)?.WaitForChild("RightGripAttachment", 12);

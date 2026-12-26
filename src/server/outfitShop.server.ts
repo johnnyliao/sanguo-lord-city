@@ -1,6 +1,7 @@
 // Game Pass purchases: the outfits (套裝) and 新手主公包. A Game Pass grants its content into the save: checked when the player joins (passes
 // bought elsewhere, or a save that missed a grant) and right after a purchase made in game. The client opens the
 // purchase prompt itself (MarketplaceService.PromptGamePassPurchase); only the server writes ownership.
+import { SKIN_OFFERS, grantSkins, ownsSkins } from "shared/armory";
 import { STARTER_PACK, grantStarterPack } from "shared/starterPack";
 import { canShop, loadProfile, saveProfile, updateProfile } from "./profile";
 import { OUTFIT_IDS, OUTFITS, type OutfitId } from "shared/outfits";
@@ -33,6 +34,16 @@ function grantPack(player: Player, why: string): void {
 const passes = new Array<{ passId: number; grant: (player: Player, why: string) => void }>();
 for (const id of OUTFIT_IDS) passes.push({ passId: OUTFITS[id].gamePassId, grant: (player, why) => grantOutfit(player, id, why) });
 passes.push({ passId: STARTER_PACK.gamePassId, grant: grantPack });
+
+for (const offer of SKIN_OFFERS) {
+	passes.push({ passId: offer.gamePassId, grant: player => {
+		if (player.Parent !== Players || ownsSkins(loadProfile(player).armory, offer) || !canShop(player)) return;
+		let granted = false;
+		updateProfile(player, p => { granted = grantSkins(p.armory, offer); });
+		if (!granted) return;
+		saveProfile(player);
+	} });
+}
 
 /** Grants the content of every Game Pass the player owns. Yields (web calls, profile load). */
 function checkPasses(player: Player): void {

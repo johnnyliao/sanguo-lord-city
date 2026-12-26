@@ -1,5 +1,5 @@
-import { skinPreview } from "./skinPreview";
-// Studio-only try-on. The mouth shares the GLB geometry but deforms independently.
+import { skinPreview, skinReady } from "./skinPreview";
+// The mouth shares the GLB geometry but deforms independently.
 import { animateMouth, prepareMouth, type MouthData } from "./saltedFishMouth";
 const offset = new Vector3(-1 / 185, 452 / 185, 0);
 const studio = game.GetService("RunService").IsStudio();
@@ -18,8 +18,10 @@ function buildPreview(): MeshPart {
 	return part;
 }
 
-export function saltedFishSword(): MeshPart | undefined {
-	if (studio && world.GetAttribute("SwordLook") === "saltedFish") return template?.Clone();
+export function saltedFishSword(skin?: boolean): MeshPart | undefined {
+	if (!(skin ?? (studio && world.GetAttribute("SwordLook") === "saltedFish"))) return;
+	if (!template && !loading) task.defer(loadSkin);
+	return template?.Clone();
 }
 
 export function startFishMouth(avatar: Model, fish: MeshPart): void {
@@ -27,17 +29,22 @@ export function startFishMouth(avatar: Model, fish: MeshPart): void {
 }
 
 let loading = false;
-export function toggleFishSword(): void {
-	if (!studio || loading) return;
-	if (!template) {
-		loading = true;
-		const [ok, result] = pcall(buildPreview);
-		loading = false;
-		if (!ok) {
-			warn("[SaltedFish] " + tostring(result));
-			return;
-		}
-		template = result;
+function loadSkin() {
+	if (loading || template) return;
+	loading = true;
+	const [ok, result] = pcall(buildPreview);
+	loading = false;
+	if (!ok) {
+		warn("[SaltedFish] " + tostring(result));
+		return;
 	}
+	template = result;
+	skinReady.Fire("sword");
+}
+
+export function toggleFishSword() {
+	if (!studio || loading) return;
+	loadSkin();
+	if (!template) return;
 	world.SetAttribute("SwordLook", world.GetAttribute("SwordLook") === "saltedFish" ? undefined : "saltedFish");
 }

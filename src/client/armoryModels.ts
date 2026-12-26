@@ -88,7 +88,7 @@ function legendary(root: BasePart, item: Arm, tips: Vector3[], base: Vector3) {
 	}
 }
 
-export function makeArm(item: Arm, preview = false): Model {
+export function makeArm(item: Arm, preview = false, skin?: string): Model {
 	const model = new Instance("Model");
 	model.Name = "Weapon";
 	const t = item.tier;
@@ -115,10 +115,11 @@ export function makeArm(item: Arm, preview = false): Model {
 	let main: BasePart;
 	let gripY = 0;
 	const mesh = item.kind === "sword" ? gearWeaponTemplate("tortoise_" + t) : undefined;
-	const carrot = item.kind === "spear" && !preview ? carrotSpear() : undefined;
+	const carrot = item.kind === "spear" ? carrotSpear(skin !== undefined || preview ? skin === "carrotSpear" : undefined) : undefined;
 	const dragon = item.kind === "spear" && red && !carrot ? dragonSpearMeshes(spearLook()) : undefined;
-	const eastWind = item.kind === "fan" && !preview && eastWindOn() ? eastWindFan(-0.27) : undefined;
-	const fish = item.kind === "sword" && !preview ? saltedFishSword() : undefined;
+	const eastWind = item.kind === "fan" && (skin === "eastWind" || (!skin && !preview && eastWindOn())) ? eastWindFan(-0.27) : undefined;
+	const fish = item.kind === "sword" ? saltedFishSword(skin !== undefined || preview ? skin === "saltedFish" : undefined) : undefined;
+	if (fish || carrot || eastWind) model.SetAttribute("SkinId", fish ? "saltedFish" : carrot ? "carrotSpear" : "eastWind");
 	if (fish) {
 		main = piece("Blade", V(0.3, 4.9, 0.1), at(0, 0), trim);
 		main.Transparency = 1;
@@ -268,7 +269,9 @@ export function attachArm(avatar: Model, item: Arm): boolean {
 	const hand = avatar.FindFirstChild("RightHand");
 	const grip = hand?.FindFirstChild("RightGripAttachment");
 	if (!hand?.IsA("BasePart") || !grip?.IsA("Attachment")) return false;
-	const model = makeArm(item);
+	const player = game.GetService("Players").GetPlayerFromCharacter(avatar);
+	const skin = player?.GetAttribute("FieldSkin");
+	const model = makeArm(item, false, typeIs(skin, "string") ? skin : undefined);
 	const part = model.PrimaryPart!;
 	const weld = new Instance("Weld");
 	weld.Name = "WeaponGrip";

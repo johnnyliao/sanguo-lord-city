@@ -2,6 +2,7 @@
 // (MIT, docs/THIRD-PARTY.md, art-src/weapon-smear.src.js): body with flow lines, halo at the tip, pale rim.
 // The original joins the blade's places frame by frame. A cut here lasts three frames, so the places are asked from the pose solver
 // for any moment instead (BladeTrace): the sheet is round and whole at every frame rate.
+import { WATER, FOAM, splash } from "./fishWater";
 import type { BladeTrace } from "./bladePose";
 import { lowQuality } from "./hitMarks";
 
@@ -30,7 +31,8 @@ const LOOKS = [
 ];
 
 export function createSwordSmear(root: BasePart, blade: BasePart, tier: number, grip: Vector3, tip: Vector3) {
-	const look = LOOKS[math.clamp(tier, 1, 4) - 1];
+	const fish = blade.Parent?.FindFirstChild("SaltedFish") !== undefined;
+	const look = fish ? { color: WATER, rim: FOAM, opacity: 1, width: 0.29, halo: 1, life: 0.21 } : LOOKS[math.clamp(tier, 1, 4) - 1];
 	// The tip of some swords lies a few degrees off the axis the pose holds them by: from the grip, along that axis, the edge and the side.
 	const length = tip.sub(grip).Magnitude;
 	const named = (name: string, other: Vector3) => {
@@ -107,7 +109,9 @@ export function createSwordSmear(root: BasePart, blade: BasePart, tier: number, 
 		for (const b of halo.beams) b.Enabled = false;
 		for (const b of rim.beams) b.Enabled = false;
 	};
+	let sprayed = 0;
 	const begin = (trace: BladeTrace) => {
+		sprayed = 0;
 		cut = trace;
 		facing = 0;
 		shifts = [];
@@ -187,6 +191,14 @@ export function createSwordSmear(root: BasePart, blade: BasePart, tier: number, 
 		const high = turnAt(age);
 		const low = math.max(age - look.life <= cut.from ? 0 : turnAt(age - look.life), high - SPAN);
 		if (age <= cut.from || high - low < 0.05) return hide();
+		if (fish) {
+			// Sample by angle so even a short cut sheds a full trail at low frame rates.
+			while (sprayed < high) {
+				const [, hand, dir] = bladeAt(sprayed);
+				splash(root.CFrame.PointToWorldSpace(hand.add(dir.mul(length))), root.CFrame.VectorToWorldSpace(dir), 1);
+				sprayed += 0.4;
+			}
+		}
 		// Along the visible part: 0 at its tail, 1 at the blade.
 		const places = new Array<{ u: number; blade: [number, Vector3, Vector3]; before: [number, Vector3, Vector3]; after: [number, Vector3, Vector3] }>();
 		for (let i = 0; i <= parts; i++) {

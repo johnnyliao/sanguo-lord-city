@@ -1,5 +1,5 @@
 // 赤兔胡蘿蔔槍。Studio F4 試戴，沿用原槍握點。
-import { previewMesh, skinPreview } from "./skinPreview";
+import { previewMesh, skinPreview, skinReady } from "./skinPreview";
 
 const world = game.GetService("Workspace");
 const studio = game.GetService("RunService").IsStudio();
@@ -11,8 +11,10 @@ export function carrotDrop(held: Instance | undefined) {
 	return held?.FindFirstChild("CarrotSpear") ? drop : undefined;
 }
 
-export function carrotSpear() {
-	if (studio && world.GetAttribute("CarrotLook") === true) return template?.Clone();
+export function carrotSpear(skin?: boolean) {
+	if (!(skin ?? (studio && world.GetAttribute("CarrotLook") === true))) return;
+	if (!template && !loading) task.defer(loadSkin);
+	return template?.Clone();
 }
 
 function buildPreview() {
@@ -24,18 +26,23 @@ function buildPreview() {
 	return part;
 }
 
+function loadSkin() {
+	if (loading || template) return;
+	loading = true;
+	const [ok, result] = pcall(buildPreview);
+	loading = false;
+	if (!ok) {
+		warn("[CarrotSpear] " + tostring(result));
+		return;
+	}
+	template = result;
+	skinReady.Fire("spear");
+}
+
 export function toggleCarrotSpear() {
 	if (!studio || loading) return;
-	if (!template) {
-		loading = true;
-		const [ok, result] = pcall(buildPreview);
-		loading = false;
-		if (!ok) {
-			warn("[CarrotSpear] " + tostring(result));
-			return;
-		}
-		template = result;
-	}
+	loadSkin();
+	if (!template) return;
 	world.SetAttribute("CarrotLook", world.GetAttribute("CarrotLook") === true ? undefined : true);
 }
 

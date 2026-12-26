@@ -1,6 +1,7 @@
 // 一瞬千斬 storm of slashes, ported from 00GameDevs "Thousand Slashes" (MIT, docs/THIRD-PARTY.md). Textures:
 // tools/make-storm-textures.mjs. An arc is a half ellipse on two curved Beams (body, white-hot edge, black ink); its head and tail
 // sweep by a Transparency sequence. Timing, reach and cut directions come from shared/thousandSlashes. All instances are pooled.
+import { WATER, FOAM, DEEP, breakWave } from "./fishWater";
 import { STORM_AUTO_AT, STORM_CUTS, STORM_RADIUS, STORM_TIME } from "shared/thousandSlashes";
 import { ultimateLook } from "./ultimateTier";
 
@@ -93,6 +94,7 @@ const READY_MARGIN = 1;
 
 /** Colours, brightness and shares of tier 4 for one cast. */
 interface Paint {
+	water?: boolean;
 	neutral: boolean;
 	width: number;
 	amount: number;
@@ -126,8 +128,8 @@ interface Paint {
 }
 
 /** Tier 4 is the orange-red baked into the textures; tiers 1-3 tint the neutral ones from ultimateLook. */
-function paintFor(tier: number): Paint {
-	if (tier >= 4) {
+function paintFor(tier: number, water = false): Paint {
+	if (!water && tier >= 4) {
 		return {
 			neutral: false,
 			width: 1,
@@ -156,12 +158,13 @@ function paintFor(tier: number): Paint {
 			fissureGlow: 1.6,
 		};
 	}
-	const look = ultimateLook(tier);
+	const look = water ? { ...ultimateLook(tier), main: WATER, pale: FOAM, core: FOAM, deep: DEEP } : ultimateLook(tier);
 	const main = new ColorSequence(look.main);
 	const pale = new ColorSequence(look.pale);
 	const core = new ColorSequence(look.core);
 	const lit = math.max(0.7, look.glow);
 	return {
+		water,
 		neutral: true,
 		width: look.width,
 		amount: look.amount,
@@ -749,7 +752,8 @@ function hero(storm: Storm, shape: Shape, echoOn: boolean, inkOn: boolean): void
 	arc.life = shape.life;
 	arc.live = true;
 	arc.echoOn = echoOn && !storm.low && !storm.plain;
-	arc.inkOn = inkOn && !storm.low && !storm.plain && p.amount >= 0.3;
+	if (p.water && !shape.auto) breakWave(storm.follow.Position.add(centre), f, d, from, to, shape.near === true, storm.low);
+	arc.inkOn = !p.water && inkOn && !storm.low && !storm.plain && p.amount >= 0.3;
 }
 
 /** One of the storm's own hero arcs: any heading around the lord, any tilt, thinner and dimmer than the hand's. */
@@ -947,7 +951,7 @@ function stepStorm(storm: Storm, dt: number): void {
 	const amount = storm.paint.amount;
 	const flurry = math.round((storm.low ? (storm.own ? 8 : FLURRY_ARCS / 2) : FLURRY_ARCS) * amount);
 	// the lowest tier is a clean cut: no black ink
-	const inks = amount < 0.3 ? 0 : math.round((storm.low ? FLURRY_INKS / 2 : FLURRY_INKS) * amount);
+	const inks = storm.paint.water || amount < 0.3 ? 0 : math.round((storm.low ? FLURRY_INKS / 2 : FLURRY_INKS) * amount);
 	const step = (list: Bit[], slots: Slot[], count: number, ink: boolean) => {
 		list.forEach((bit, i) => {
 			if (bit.live) {
@@ -1009,7 +1013,7 @@ function run(): void {
 	});
 }
 
-export function startStorm(root: BasePart, own: boolean, tier: number): StormFx {
+export function startStorm(root: BasePart, own: boolean, tier: number, water = false): StormFx {
 	build();
 	const storm = storms.find((s) => !s.busy) ?? makeStorm();
 	storm.serial++;
@@ -1022,7 +1026,7 @@ export function startStorm(root: BasePart, own: boolean, tier: number): StormFx 
 	const touch = game.GetService("UserInputService").PreferredInput === Enum.PreferredInput.Touch;
 	storm.low = !own || touch || lowQuality();
 	storm.plain = plainCast();
-	storm.paint = paintFor(tier);
+	storm.paint = paintFor(tier, water);
 	paintStorm(storm);
 	storm.flash = 0;
 	storm.nextGouge = 0;

@@ -516,6 +516,7 @@ export function sendWeapon(player: Player): void {
 	if (player.Parent !== Players) return;
 	const kind = weaponOf(player);
 	const id = activeArm(player, kind)?.id ?? kind;
+	player.SetAttribute("FieldSkin", trialArms.has(player) ? undefined : getProfile(player)?.armory.wearing?.[kind]);
 	player.SetAttribute("FieldArm", id);
 	remotes.Weapon.FireClient(player, kind, id);
 }
