@@ -23,41 +23,52 @@ export const SWORD_COMBO: { cut: Vector2 }[] = [
 	{ cut: new Vector2(-0.35, -1) },
 ];
 
-// The fan is wide: its feathers stand up around the axis, so the sweeps stay lower and further ahead of the face than a blade's.
+// WarFan at 50 fps. Sample the hand relative to the shoulder and the fan spine in root space.
+// Keep the arm within reach and let the existing leg solver plant the feet on the live avatar.
 export const FAN_COMBO: BladeStroke[] = [
-	{
-		id: "fan1", time: fanTime, cut: new Vector2(-1, -0.2),
-		grip: [v(0.55, 0.05, -0.15), v(0.6, -0.05, 0.5), v(0, -0.15, 0.85), v(-0.65, -0.3, 0.65), v(-0.7, -0.35, 0.6)],
-		blade: [v(125, 10), v(80, 0), v(15, -10), v(-65, -18), v(-80, -15)],
-		hipYaw: v(-20, 10, 24), waistYaw: v(-32, 12, 34), lean: v(-5, 15, 14),
+	{ // 7 / 12 / 16 / 21 / 27
+		id: "fan1", followFeet: true, time: fanTime, cut: new Vector2(-0.45, -1),
+		grip: [v(0.32, 0.57, 0.34), v(-0.05, 0.26, 0.94), v(-0.28, -0.25, 0.9), v(-0.48, -0.57, 0.62), v(-0.56, -0.36, 0.47)],
+		blade: [v(-112, 48), v(13, 55), v(-7, 2), v(-49, -32), v(-68, -17)],
+		hipYaw: v(-10, 5, 11), waistYaw: v(-29, 16, 34), lean: v(-12, 24, 31),
 		leftShoulder: v(30, -5, -10), leftElbow: v(35, 45, 50),
-		step: 1.4, forward: 0.75, drop: 0.28,
+		step: 1.4, forward: 0.75, drop: 0.38,
 	},
-	{
-		id: "fan2", time: fanTime, cut: new Vector2(1, 0.3),
-		grip: [v(-0.7, -0.4, 0.6), v(-0.4, -0.3, 0.8), v(0.15, -0.15, 0.88), v(0.7, 0.1, 0.45), v(0.65, 0.05, 0.25)],
-		blade: [v(-95, -18), v(-55, -14), v(5, -6), v(80, 12), v(100, 12)],
-		hipYaw: v(22, -4, -18), waistYaw: v(36, -4, -30), lean: v(12, 12, 3),
+	{ // 27 / 32 / 35 / 42 / 49
+		id: "fan2", followFeet: true, time: fanTime, cut: new Vector2(1, 0.8),
+		grip: [v(-0.56, -0.36, 0.47), v(-0.51, -0.33, 0.75), v(-0.22, -0.12, 0.94), v(0.54, 0.43, 0.69), v(0.83, 0.25, -0.04)],
+		blade: [v(-68, -17), v(-43, -2), v(-11, 12), v(51, 61), v(114, 29)],
+		hipYaw: v(11, 2, -7), waistYaw: v(33, 7, -22), lean: v(22, 9, -6),
 		leftShoulder: v(25, 5, -10), leftElbow: v(50, 35, 40),
-		step: 1.5, forward: 0.8, drop: 0.26,
+		step: 1.5, forward: 0.8, drop: 0.2,
 	},
-	{
-		id: "fan3", time: fanTime, cut: new Vector2(-1, 0.25),
-		grip: [v(0.6, -0.35, -0.2), v(0.6, -0.35, 0.45), v(0, -0.2, 0.88), v(-0.6, 0.25, 0.68), v(-0.3, 0.35, 0.65)],
-		blade: [v(125, -20), v(80, -18), v(15, -8), v(-65, 8), v(-40, 30)],
-		hipYaw: v(-26, 14, 32), waistYaw: v(-38, 16, 40), lean: v(12, 13, 5),
+	{ // 52 / 57 / 61 / 69 / 78
+		id: "fan3", followFeet: true, time: fanTime, cut: new Vector2(-1, -0.15),
+		grip: [v(0.9, 0.09, 0.05), v(0.65, -0.22, 0.69), v(-0.15, -0.38, 0.88), v(-0.81, -0.45, 0.32), v(-0.66, 0.25, 0.46)],
+		blade: [v(109, 14), v(64, -2), v(0, -8), v(-89, -14), v(-73, 53)],
+		hipYaw: v(-12, 5, 16), waistYaw: v(-35, 14, 49), lean: v(5, 20, 24),
 		leftShoulder: v(35, -5, -12), leftElbow: v(35, 50, 50),
 		step: 1.6, forward: 0.95, drop: 0.34,
 	},
-	{
-		id: "fan4", time: fanSlamTime, cut: new Vector2(-0.1, -1),
-		grip: [v(0.25, 0.8, -0.05), v(0.2, 0.7, 0.5), v(0.05, 0.05, 0.93), v(-0.05, -0.55, 0.68), v(0.15, -0.3, 0.55)],
-		blade: [v(165, 55), v(25, 68), v(5, 0), v(0, -40), v(30, -10)],
-		hipYaw: v(-14, 5, 10), waistYaw: v(-24, 6, 12), lean: v(-15, 18, 24),
+	{ // 93 / 100 / 103 / 110 / 146
+		id: "fan4", followFeet: true, time: fanSlamTime, cut: new Vector2(-0.1, -1),
+		grip: [v(-0.04, 0.84, 0.31), v(-0.21, 0.55, 0.76), v(-0.27, -0.24, 0.9), v(-0.29, -0.48, 0.79), v(0.07, -0.31, 0.7)],
+		blade: [v(-176, 26), v(0, 81), v(-2, 5), v(-6, -13), v(18, 49)],
+		hipYaw: v(-5, 4, 6), waistYaw: v(-16, 13, 19), lean: v(-18, 29, 36),
 		leftShoulder: v(80, -5, -18), leftElbow: v(45, 50, 50),
 		step: 1.6, forward: 0.95, drop: 0.55,
 	},
 ];
+
+// The beam holds its own forward thrust.
+export const FAN_BEAM: BladeStroke = {
+	id: "fanBeam", time: fanSlamTime, cut: new Vector2(-0.1, -1),
+	grip: [v(0.25, 0.8, -0.05), v(0.2, 0.7, 0.5), v(0.05, 0.05, 0.93), v(-0.05, -0.55, 0.68), v(0.15, -0.3, 0.55)],
+	blade: [v(165, 55), v(25, 68), v(5, 0), v(0, -40), v(30, -10)],
+	hipYaw: v(-14, 5, 10), waistYaw: v(-24, 6, 12), lean: v(-15, 18, 24),
+	leftShoulder: v(80, -5, -18), leftElbow: v(45, 50, 50),
+	step: 1.6, forward: 0.95, drop: 0.55,
+};
 
 const chains = new Map<Model, { n: number; at: number; weapon: LordWeapon }>();
 
@@ -68,18 +79,16 @@ export function nextSpearStroke(model: Model): number {
 }
 
 /** Advance on swings only. Hit notifications can be late, repeated or absent. */
-export function nextSwordStroke(model: Model): number {
+export function nextBasicStroke(model: Model, weapon: "sword" | "fan"): number {
 	const last = chains.get(model);
-	return last?.weapon === "sword" ? comboStep(last.n, os.clock() - last.at, SWORD_FINISHER) : 1;
+	return last?.weapon === weapon ? comboStep(last.n, os.clock() - last.at, weapon === "sword" ? SWORD_FINISHER : FAN_COMBO.size()) : 1;
 }
 
 /** Other players use the stroke broadcast by the server. */
 export function advanceCombo(model: Model, weapon: LordWeapon, stroke?: number): number {
 	const now = os.clock();
 	const last = chains.get(model);
-	const n = weapon === "spear" ? stroke ?? nextSpearStroke(model)
-		: weapon === "sword" ? stroke ?? nextSwordStroke(model)
-		: last?.weapon === "fan" ? comboStep(last.n, now - last.at) : 1;
+	const n = stroke ?? (weapon === "spear" ? nextSpearStroke(model) : nextBasicStroke(model, weapon));
 	if (last === undefined) model.Destroying.Once(() => chains.delete(model));
 	chains.set(model, { n, at: now, weapon });
 	return n;

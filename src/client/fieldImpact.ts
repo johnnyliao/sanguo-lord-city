@@ -703,7 +703,7 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 		}
 		const label = star.label;
 		const last = isFinisher(weapon, count);
-		label.Text = last ? (weapon === "spear" ? "五連擊！" : "四連擊！") : tostring(count) + " 連擊";
+		label.Text = last ? (count === 5 ? "五連擊！" : "四連擊！") : tostring(count) + " 連擊";
 		label.TextSize = last ? 28 : 20;
 		label.Position = LABEL_AT;
 		label.TextTransparency = 0;

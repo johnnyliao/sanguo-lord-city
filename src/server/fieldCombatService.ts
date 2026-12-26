@@ -53,7 +53,7 @@ function advanceSpear(player: Player): number {
 interface Shot {
 	origin: Vector3;
 	seen: Set<number>;
-	count?: number;
+	count: number;
 	armId?: string;
 	damage: number;
 	owner: Player;
@@ -172,7 +172,7 @@ function hit(player: Player, model: Model, damage: number, knock: number, from: 
 		remotes.Hit.FireClient(player, model, before - math.max(0, hum.Health), position, armId, weapon, shown, hum.Health <= 0);
 	}
 	if (root && hum && before > hum.Health && knock > 0) {
-		// The spear's knockback comes with its stroke (and its ultimate); sword and fan throw on their fourth hit.
+		// The spear's knockback comes with its stroke (and its ultimate); sword and fan throw on their finishers.
 		const power = finisher && weapon !== "spear" ? 38 : knock;
 		knockEnemy(model, knockbackVelocity(from, root.Position, look, buddy === "zhangfei" ? power * 1.2 : power), count === 0 || finisher ? "heavy" : "light", undefined, player);
 	}
@@ -383,12 +383,12 @@ remotes.Attack.OnServerEvent.Connect((player, aim, spearFocus: unknown) => {
 	spearChains.delete(player);
 	nextAttack.set(player, os.clock() + def.cooldown / haste);
 	const seen = new Set<number>();
-	// Lock the sword stroke before contact, even on a miss. Fan shots still count on impact.
-	const count = weapon === "sword" ? advance(player, weapon) : undefined;
+	// Lock the stroke on acceptance. A wave can miss or hit several targets after the next swing.
+	const count = advance(player, weapon);
 	const contact = () => {
 		if (player.Parent !== Players || aliveRoot(player) !== root || (isStunned(player) || player.GetAttribute("Capturing"))) return;
-		if (count === undefined) {
-			shots.push({ armId: item?.id, damage, owner: player, origin, pos: origin, dir, travelled: 0, seen });
+		if (weapon === "fan") {
+			shots.push({ count, armId: item?.id, damage, owner: player, origin, pos: origin, dir, travelled: 0, seen });
 			return;
 		}
 		const t = targets(player);
@@ -450,10 +450,9 @@ RunService.Heartbeat.Connect((dt) => {
 			s.seen.add(target.id);
 			const model = t.byId.get(target.id);
 			if (model) {
-				s.count ??= advance(s.owner, "fan");
 				hit(s.owner, model, s.damage, def.knockback, s.pos, s.dir, "fan", s.count, s.armId);
 			}
-			stealHit(s.owner, t, target.id, s.pos, s.dir, s.damage, "fan", () => (s.count ??= advance(s.owner, "fan")), s.armId);
+			stealHit(s.owner, t, target.id, s.pos, s.dir, s.damage, "fan", () => s.count, s.armId);
 		}
 		s.pos = to;
 		s.travelled += step;

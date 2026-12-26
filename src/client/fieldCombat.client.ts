@@ -6,7 +6,7 @@ import { levelBurst } from "./levelBurst";
 import { assistAttack, assistBeam, clearAim, clearSoftAim } from "./fieldAim";
 import { holdUltimateFacing, mountUltimateAim } from "./ultimateAim";
 import { impact, predictImpact, shieldFlash } from "./fieldImpact";
-import { nextSpearStroke, nextSwordStroke, syncSpearCombo } from "./comboStrokes";
+import { nextSpearStroke, nextBasicStroke, syncSpearCombo } from "./comboStrokes";
 import { SPEAR_STROKES } from "shared/spearCombo";
 import { armById } from "shared/armory";
 import { mountBattleHud, styleSkill } from "./battleHud";
@@ -183,7 +183,7 @@ function doAttack(): void {
 	if (!facing) return;
 	buffered = false;
 	const stroke = weapon === "spear" ? nextSpearStroke(player.Character as Model)
-		: weapon === "sword" ? nextSwordStroke(player.Character as Model) : undefined;
+		: nextBasicStroke(player.Character as Model, weapon);
 	attackReady = now + (weapon === "spear" && stroke !== undefined ? SPEAR_STROKES[stroke - 1].cooldown : ATTACKS[weapon].cooldown) / haste();
 	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
 	const { dir: aim, target } = assistAttack(weapon, root, facing, enemies, stroke);

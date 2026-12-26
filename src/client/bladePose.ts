@@ -126,6 +126,8 @@ export interface BladeStroke {
 	legFade?: number;
 	/** Share of the front foot's lift in the step and on the way back; default 1. */
 	lift?: number;
+	/** Use the animated stance under the current root, even across chained swings and turns. */
+	followFeet?: boolean;
 	/** Degrees the rear heel lifts in the step; default 40. */
 	rearPush?: number;
 	/** Extra body work of the sword ultimate's cuts; no other stroke sets it. */
@@ -1159,9 +1161,11 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		// Feet as the synced animation has them, read before the pelvis moves.
 		const rightSynced = rightLeg !== undefined ? fkWorld(rightLeg.foot, 0) : undefined;
 		const leftSynced = leftLeg !== undefined ? fkWorld(leftLeg.foot, 0) : undefined;
-		if (pinnedFoot === undefined && rightSynced !== undefined) pinnedFoot = rightSynced;
+		// A moving combo can travel several strides before the leg layer fades back in.
+		// Never carry a world-space foothold (or a lifted running foot) through that transition.
+		if (stroke?.followFeet || pinnedFoot === undefined) pinnedFoot = rightSynced;
 
-		// Leg goals: right foot = the pinned world frame (always), left foot steps forward (lands at stepLand) and back in the recovery.
+		// Leg goals: right foot = the current foothold, left foot steps forward (lands at stepLand) and back in the recovery.
 		const plan: [Leg, CFrame, boolean][] = [];
 		if (gate > 0.001) {
 			// A combo cut plants the front foot on the contact: the weight arrives with the blade.

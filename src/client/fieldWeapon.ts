@@ -7,7 +7,7 @@ import { gearById } from "shared/equipment";
 import { createGearSwing, type GearSwing } from "./gearSwing";
 import { initWeaponPose, setSpearCarry } from "./weaponPose";
 import { createBladePose } from "./bladePose";
-import { FAN_COMBO } from "./comboStrokes";
+import { FAN_BEAM, FAN_COMBO } from "./comboStrokes";
 import { STORM_STROKES } from "./stormStrokes";
 import { createSpearClipPose } from "./spearClipPose";
 import { getTimeScale } from "./fx";
@@ -192,7 +192,7 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 			if (age >= BEAM_LOCK) held3 = undefined;
 			else {
 				// Drawn back through the charge, snapped to the contact pose at the release and held there.
-				const [windUp, , contact] = FAN_COMBO[3].time;
+				const [windUp, , contact] = FAN_BEAM.time;
 				const stopAt = age < BEAM_CHARGE ? windUp : contact;
 				elapsed = math.clamp(stopAt - held3.played, 0, elapsed);
 				held3.played += elapsed;
@@ -202,10 +202,10 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 		pose.update(elapsed);
 	});
 	// The attack solver caches its keys against the unmodified grip.
-	prepareAll(held, 4, (i) => {
+	prepareAll(held, FAN_COMBO.size() + 1, (i) => {
 		const current = weld.C0;
 		if (carry) weld.C0 = carry.originalGrip;
-		pose.prepare(FAN_COMBO[i]);
+		pose.prepare(i === FAN_COMBO.size() ? FAN_BEAM : FAN_COMBO[i]);
 		if (carry) weld.C0 = current;
 	});
 	return {
@@ -223,7 +223,7 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 			basic = false;
 			swingNo++;
 			carry?.release();
-			pose.playStroke(FAN_COMBO[3]);
+			pose.playStroke(FAN_BEAM);
 			const mine = { began: os.clock(), played: 0 };
 			held3 = mine;
 			// The arm works against the beam: a fine tremble and a kick on every damage tick.
@@ -256,10 +256,10 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 
 /** The sweeps of the fan's four cuts (SwingShape); the last is one large crescent. */
 const FAN_ARCS = [
-	{ from: 75, to: -75, radius: 5, lift: 0.4, front: 0.7, roll: -0.5, width: 0.65 },
-	{ from: -75, to: 75, radius: 5, lift: 0.2, front: 0.8, roll: 0.5, width: 0.65 },
-	{ from: 80, to: -70, radius: 5, lift: 0.3, front: 0.8, roll: 0.7, width: 0.65 },
-	{ from: -85, to: 85, radius: 6, lift: 0.5, front: 0.7, roll: 0.2, width: 0.95 },
+	{ from: 30, to: -36, radius: 5, lift: 0.2, front: 0.4, roll: 3.8, width: 0.65 },
+	{ from: -75, to: 75, radius: 5, lift: 0.2, front: 0.8, roll: 2.1, width: 0.65 },
+	{ from: 80, to: -70, radius: 5, lift: 0.2, front: 0.1, roll: 0.7, width: 0.65 },
+	{ from: 16, to: -18, radius: 6, lift: 0.5, front: 0.4, roll: 9, width: 0.95 },
 ];
 /** Seconds the arc of a cut takes to vanish once the cut is over. */
 const ARC_FADE = 0.1;

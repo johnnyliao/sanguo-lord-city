@@ -301,6 +301,7 @@ export function createFieldFx(): FieldFx {
 				const root = rootOf(model);
 				if (root === undefined) return;
 				if (idx === 0) holdFlow(BEAM_LOCK);
+				resetCombo(model);
 				startFanBeam(model, root, attack.held, attack.channel);
 				return;
 			}
