@@ -132,8 +132,10 @@ export interface BladeStroke {
 	strideAngle?: number;
 	/** Hold the guard and planted stance until this time before returning to idle. */
 	guardUntil?: number;
-	/** One outward turn before the casting sweep. Keep the aim and physical root fixed. */
+	/** One outward turn through the follow-through. Keep the aim and physical root fixed. */
 	spin?: boolean;
+	/** A return sweep can keep the grip of the previous cut while the hit mark reverses. */
+	gripCut?: Vector2;
 	/** Degrees the rear heel lifts in the step; default 40. */
 	rearPush?: number;
 	/** Extra body work of the sword ultimate's cuts; no other stroke sets it. */
@@ -835,7 +837,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 	/** The edge leads the sweep: swing tangent = up x blade direction (right -> left is a positive turn about up). A combo cut turns about its own axis. */
 	const edgeOf = (bladeDir: Vector3, r: Vector3, u: Vector3, stroke = cfg.stroke): Vector3 => {
 		if (stroke !== undefined) {
-			const cut = stroke.cut.Unit;
+			const cut = (stroke.gripCut ?? stroke.cut).Unit;
 			const side = r.mul(cut.Y).sub(u.mul(cut.X)).Cross(bladeDir);
 			return side.Magnitude > 0.05 ? side.Unit : r.mul(cut.X).add(u.mul(cut.Y));
 		}
@@ -991,7 +993,7 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 		rolls = [0, 0, 0, 0, 0];
 		if (arm === undefined || root === undefined || armLength <= 0) return;
 		const names = ["W", "M", "I", "F", "R"];
-		const sig = `${scale}|${armLength}|${c.tW}|${c.tM}|${c.tI}|${c.tH}|${c.tF}|${c.tR}|${c.tT}|${c.gripW}|${c.gripM}|${c.gripI}|${c.gripF}|${c.gripR}|${c.bladeW}|${c.bladeM}|${c.bladeI}|${c.bladeF}|${c.bladeR}|${c.hipYaw}|${c.waistYaw}|${c.lean}|${c.lungeForward}|${c.lungeDrop}|${c.pole}|${tipLocal}|${c.stroke?.cut}|${c.stroke?.barrage?.shift}|${c.stroke?.barrage?.level?.join(",")}|${c.stroke?.barrage?.maxYaw}|${c.stroke?.barrage?.elbow.map((key) => tostring(key)).join(";")}|${c.stroke?.limit?.yaw},${c.stroke?.limit?.pitch},${c.stroke?.limit?.roll}|${c.stroke?.elbow?.map((key) => tostring(key)).join(";")}|${bladeWeld.C0.Rotation}|${bladeWeld.C1.Position}`;
+		const sig = `${scale}|${armLength}|${c.tW}|${c.tM}|${c.tI}|${c.tH}|${c.tF}|${c.tR}|${c.tT}|${c.gripW}|${c.gripM}|${c.gripI}|${c.gripF}|${c.gripR}|${c.bladeW}|${c.bladeM}|${c.bladeI}|${c.bladeF}|${c.bladeR}|${c.hipYaw}|${c.waistYaw}|${c.lean}|${c.lungeForward}|${c.lungeDrop}|${c.pole}|${tipLocal}|${c.stroke?.gripCut ?? c.stroke?.cut}|${c.stroke?.barrage?.shift}|${c.stroke?.barrage?.level?.join(",")}|${c.stroke?.barrage?.maxYaw}|${c.stroke?.barrage?.elbow.map((key) => tostring(key)).join(";")}|${c.stroke?.limit?.yaw},${c.stroke?.limit?.pitch},${c.stroke?.limit?.roll}|${c.stroke?.elbow?.map((key) => tostring(key)).join(";")}|${bladeWeld.C0.Rotation}|${bladeWeld.C1.Position}`;
 		const known = cache.get(sig);
 		if (known !== undefined) {
 			bladeSol = known.blade;
@@ -1441,8 +1443,13 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 			}
 		}
 		// Rotate the solved rig as a unit so the grip, feet and head follow the same pivot.
-		if (stroke?.spin && rootJoint?.Attachment0 !== undefined && t < c.tW) {
-			const angle = -2 * math.pi * smooth(t / c.tW);
+		if (stroke?.spin && rootJoint?.Attachment0 !== undefined && t < c.tF) {
+			// Ease angular speed only at the ends. At contact the last ninth of the turn remains.
+			const ramp = math.clamp(2 * (8 * c.tF - 9 * c.tI) / 7, 0.001, c.tF / 2);
+			const edge = math.min(t, c.tF - t);
+			const distance = edge < ramp ? edge * edge / (2 * ramp) : edge - ramp / 2;
+			const progress = distance / (c.tF - ramp);
+			const angle = -2 * math.pi * (t < c.tF / 2 ? progress : 1 - progress);
 			const pivot = fkWorld(rootJoint.Attachment0, 0);
 			const pose = rootJoint.Transform;
 			rootJoint.Transform = new CFrame(pose.Position).mul(inFrame(pivot, yawR(angle))).mul(pose.Rotation);

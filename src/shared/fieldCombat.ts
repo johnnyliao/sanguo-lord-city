@@ -22,9 +22,9 @@ export const SPEAR_CONTACT = 0.145;
 export const SWORD_CONTACT = SWORD_CONTACT_TIME;
 export const FAN_CONTACT = 0.117;
 
-/** Seconds from an accepted swing to wave launch. The opener loads high, the fourth turns first. */
+/** Seconds from an accepted swing to wave launch. The opener loads high, the fourth releases during the final 40 degrees. */
 export function fanRelease(stroke: number): number {
-	return stroke === 1 ? 0.235 : stroke === 4 ? 0.465 : FAN_CONTACT;
+	return stroke === 1 ? 0.235 : stroke === 4 ? 0.29 : FAN_CONTACT;
 }
 
 /** Keep a committed thrust inside a 60-degree turn, even if the target crosses behind us. */
@@ -302,6 +302,7 @@ export function selfTestFieldCombat(): string[] {
 	check("spear tracks side movement", spearFacing(fwd, new Vector3(3, 1, -8)).X > 0.3);
 	check("spear never turns around mid-thrust", spearFacing(fwd, new Vector3(0, 0, 3)) === fwd);
 	check("fan wave timing", fanRelease(1) > FAN_CONTACT && fanRelease(4) > fanRelease(1) && fanRelease(4) < ATTACKS.fan.cooldown / 1.08);
+	check("fan releases during the last part of the turn", fanRelease(4) === 0.29);
 	check("fan quick casts", fanRelease(2) === FAN_CONTACT && fanRelease(3) === FAN_CONTACT && fanRelease(5) === FAN_CONTACT);
 	const across = fanAim(new Vector3(0, 0, -30), new Vector3(16, 0, 0), 0, 2);
 	// The blade and the runner must be at the same place when the blade crosses the runner's line (30 studs ahead).
