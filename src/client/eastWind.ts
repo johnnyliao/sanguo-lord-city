@@ -25,12 +25,15 @@ function build(mesh: { name: string; id: string; size: Vector3 }): MeshPart {
 	return part;
 }
 
+let pending = false;
 if (MESHES.body.id !== "" && MESHES.rotor.id !== "") {
 	task.spawn(() => {
 		for (let attempt = 1; attempt <= 3; attempt++) {
 			const [ok, result] = pcall(() => ({ body: build(MESHES.body), rotor: build(MESHES.rotor) }));
 			if (ok) {
 				templates = result as { body: MeshPart; rotor: MeshPart };
+				if (pending) world.SetAttribute("FanLook", "eastwind");
+				pending = false;
 				return;
 			}
 			if (attempt === 3) warn("[東風電風扇] 網格載入失敗: " + tostring(result));
@@ -39,9 +42,18 @@ if (MESHES.body.id !== "" && MESHES.rotor.id !== "") {
 	});
 }
 
-/** Not on sale yet, so Studio only: Workspace attribute FanLook = "eastwind" (F7 in Play). */
+/** Not on sale yet, so Studio only: Workspace attribute FanLook = "eastwind" (F4 with a fan or F7 in Play). */
 export function eastWindOn(): boolean {
 	return run.IsStudio() && world.GetAttribute("FanLook") === "eastwind";
+}
+
+export function toggleEastWind(): void {
+	if (!run.IsStudio()) return;
+	if (!templates) {
+		pending = !pending;
+		return;
+	}
+	world.SetAttribute("FanLook", eastWindOn() ? undefined : "eastwind");
 }
 
 export interface EastWind {

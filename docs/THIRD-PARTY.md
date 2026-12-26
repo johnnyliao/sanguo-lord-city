@@ -53,3 +53,7 @@ src/client/swordBarrageFx.ts 與 tools/make-barrage-textures.mjs（及其產出�
 
 來源：https://00gamedevs.com/zh-TW/effects/weapon-smear/ 、https://00gamedevs.com/zh-TW/effects/azure-sweep/（MIT，Copyright (c) 2026 00GameDevs (@00vchannel)；授權全文同上）。
 用途：隨行武將普攻的刀光（src/client/companionSwing*）；主公劍普攻的刀光（src/client/swordSmear.ts、tools/make-smear-texture.mjs、art-src/sword-smear.png）移植自流光刃影。原始碼節錄：art-src/weapon-smear.src.js、art-src/azure-sweep.src.js。
+
+## 00GameDevs Energy Tornado
+
+依使用者提供的 Energy Tornado V6（MIT，Copyright (c) 2026 00GameDevs (@00vchannel)，授權全文同上）移植風暴半徑曲線，重製東風電風扇的橫向綠白風暴。見 src/client/eastWindTornado.ts。未引入 Three.js。

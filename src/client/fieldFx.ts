@@ -14,6 +14,7 @@ import { SPEAR_STROKES } from "shared/spearCombo";
 import type { FieldFxKind } from "shared/fieldNet";
 import * as fx from "./fx";
 import { armById } from "shared/armory";
+import { createQiBall, qiMuzzle } from "./galeQi";
 import { createFanProjectile } from "./fanProjectile";
 import { armSwing, barrageSoundPreload, beamSoundPreload, lanceSoundPreload, spearLead, playUltimateScore } from "./armoryFx";
 import { createLordAttackFx } from "./lordAttackFx";
@@ -248,7 +249,7 @@ export function createFieldFx(): FieldFx {
 		const player = Players.GetPlayerFromCharacter(model);
 		const own = model === Players.LocalPlayer.Character;
 		const release = channel?.();
-		const beam = startBeam(model, root, own, heldTier(model));
+		const beam = startBeam(model, root, own, heldTier(model), held?.FindFirstChild("EastWindBody") !== undefined);
 		const began = os.clock();
 		let conn: RBXScriptConnection | undefined = undefined;
 		const stop = () => {
@@ -314,6 +315,22 @@ export function createFieldFx(): FieldFx {
 						const root = rootOf(model);
 						if (!root || model.FindFirstChild("Weapon") !== attack.held) return;
 						const castOrigin = root.Position;
+						if (attack.held?.FindFirstChild("EastWindBody")) {
+							const from = castOrigin.add(aim.mul(FAN_OFFSET));
+							const ball = createQiBall(game.Workspace, 0.8);
+							qiMuzzle(game.Workspace, from, aim, 0.8);
+							ball.step(0, from, aim);
+							let distance = 0;
+							const flight = RunService.RenderStepped.Connect((dt) => {
+								distance += dt * def.speed;
+								ball.step(dt, from.add(aim.mul(math.min(distance, def.range))), aim);
+								if (distance >= def.range) {
+									flight.Disconnect();
+									ball.destroy();
+								}
+							});
+							return;
+						}
 						if (arm?.kind === "fan") {
 							createFanProjectile(arm.tier, castOrigin.add(aim.mul(FAN_OFFSET)), aim, def.speed, def.range);
 							return;

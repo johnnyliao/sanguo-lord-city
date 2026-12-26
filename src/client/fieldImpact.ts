@@ -2,6 +2,7 @@ import { BEAM_HITS } from "shared/chargedBeam";
 import { isFinisher } from "shared/spearCombo";
 import { kickCamera } from "./cameraKick";
 import { beamStrike } from "./chargedBeamFx";
+import { windColors } from "./eastWindTornado";
 import { heldTier, ultimateLook } from "./ultimateTier";
 import { beamHitSound, lanceHitSound } from "./armoryFx";
 import type { LordWeapon } from "shared/net";
@@ -521,8 +522,13 @@ export function shieldFlash(lord: Model) {
 const PREDICT_WINDOW = 0.35;
 const predictedHits = new Map<Model, number>();
 
+function hasEastWind(model?: Model) {
+	return model?.FindFirstChild("Weapon")?.FindFirstChild("EastWindBody") !== undefined;
+}
+
 /** Colours of a basic (combo) hit; the predicted and the confirmed hit share them. */
 function basicLook(id: string | undefined, weapon: LordWeapon, tier: number) {
+	if (weapon === "fan" && hasEastWind(me.Character)) return { tint: windColors.main, colour: windColors.main, fill: windColors.core };
 	const red = id === "spear_4" ? SPEAR_HITS[spearLook()] : undefined;
 	// The phoenix fan's basic hits are orange-red throughout.
 	const phoenix = weapon === "fan" && armById(id)?.tier === 4;
@@ -548,7 +554,7 @@ export function predictImpact(target: Model, point: Vector3, id: string | undefi
 		last = now;
 		direction = count % 2 === 1 ? 1 : -1;
 		amplitude = heavy ? 0.024 : weapon === "spear" ? 0.015 : 0.01;
-		if (oldHitFx()) armImpact(id, point, me.Character);
+		if (oldHitFx() && !hasEastWind(me.Character)) armImpact(id, point, me.Character);
 		blowSound(weapon, id, count);
 	}
 	flinch(target, heavy, direction, me.Character, 0.9);
@@ -580,8 +586,9 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 	const tier = attacker ? heldTier(attacker) : 1;
 	const red = id === "spear_4" ? SPEAR_HITS[lance !== undefined ? "thunder" : spearLook()] : undefined;
 	// The phoenix fan's basic hits are orange-red throughout.
-	const phoenix = count > 0 && weapon === "fan" && armById(id)?.tier === 4;
-	const tint = wave !== undefined || beam !== undefined || lance !== undefined ? ultimateLook(tier).main
+	const eastWind = weapon === "fan" && hasEastWind(attacker);
+	const phoenix = !eastWind && count > 0 && weapon === "fan" && armById(id)?.tier === 4;
+	const tint = eastWind ? windColors.main : wave !== undefined || beam !== undefined || lance !== undefined ? ultimateLook(tier).main
 		: phoenix ? markColour("fan", 4) : red?.tint ?? palette[weapon];
 	const finisher = wave === STORM_HITS - 1 || beam === BEAM_HITS - 1 || lance === LANCE_HITS - 1;
 	// The storm cuts in quick succession and never stops the lord: a light camera kick for each tick, the full one for the last.
@@ -606,7 +613,7 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 		}
 		const from = attacker?.FindFirstChild("HumanoidRootPart");
 		const look = from?.IsA("BasePart") ? from.CFrame.LookVector : Vector3.zAxis;
-		beamStrike(point, new Vector3(look.X, 0, look.Z).Unit, finisher, tier);
+		beamStrike(point, new Vector3(look.X, 0, look.Z).Unit, finisher, tier, eastWind);
 	} else if (wave !== undefined) {
 		const first = wave !== stormTick || now - stormAt > 0.15;
 		if (first) {
@@ -626,7 +633,7 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 		amplitude = heavy ? 0.029 : weapon === "spear" ? 0.018 : 0.012;
 		if (attacker !== me.Character && target !== me.Character) amplitude *= 0.48;
 		// Basic hits draw their own tier-4 accent with the mark (strike), without the flames.
-		if (!source && (count <= 0 || oldHitFx())) armImpact(id, point, attacker);
+		if (!eastWind && !source && (count <= 0 || oldHitFx())) armImpact(id, point, attacker);
 		if (count !== 0 && target !== me.Character) {
 			if (source) play(heavy ? "heavy" : "punch");
 			else blowSound(weapon, id, count);
@@ -639,7 +646,7 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 			const basicHit = count > 0;
 			// Basic hits keep eyes and clothes visible: a light, short fill, pale warm for the fire weapons.
 			const warm = basicHit && (phoenix || red === SPEAR_HITS.fire);
-			const fill = beam !== undefined || lance !== undefined ? Color3.fromRGB(255,240,195) : warm ? Color3.fromRGB(255,222,185) : red?.flash ?? Color3.fromRGB(255,255,255);
+			const fill = eastWind ? windColors.core : beam !== undefined || lance !== undefined ? Color3.fromRGB(255,240,195) : warm ? Color3.fromRGB(255,222,185) : red?.flash ?? Color3.fromRGB(255,255,255);
 			// Basic finishers and kills keep the target's shape readable.
 			const through = basicHit ? (heavy ? 0.55 : 0.6) : finisher ? (wave === undefined ? 0 : 0.3) : wave !== undefined ? 0.82 : beam !== undefined || lance !== undefined ? 0.15 : red?.fill ?? 0.14;
 			flashTarget(target, fill, through, tint, wave !== undefined ? 0.1 : 0.16, basicHit ? 0.08 : undefined);
@@ -649,13 +656,13 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 	// The beam draws its own bursts and rings.
 	if (beam !== undefined) return;
 	const basic = count > 0;
-	const colour = red === SPEAR_HITS.thunder ? THUNDER_ICE : red?.tint ?? markColour(weapon, tier);
+	const colour = eastWind ? windColors.main : red === SPEAR_HITS.thunder ? THUNDER_ICE : red?.tint ?? markColour(weapon, tier);
 	if (wave === undefined) { if (!wasPredicted || kill) sparks(point, basic && !oldHitFx() ? colour : tint, heavy, basic, fanHit); }
 	else streaks(point, finisher);
 	// Ultimate hits (count 0) already sit inside the ultimate's own large bursts.
 	if (basic) {
 		let accent: AccentLook | undefined;
-		if (!source && armById(id)?.tier === 4) accent = id !== "spear_4" ? "streaks" : spearLook() === "fire" ? "embers" : "arcs";
+		if (!eastWind && !source && armById(id)?.tier === 4) accent = id !== "spear_4" ? "streaks" : spearLook() === "fire" ? "embers" : "arcs";
 		basicBurst(attacker, count, {
 			kind: red?.sheet ?? weapon, point, size: heavy ? 8.5 : 3.6, life: heavy ? 0.4 : 0.22, big: heavy, kill, tint,
 			weapon, colour, dir: facing(attacker), swing: source ? 0 : count, accent,

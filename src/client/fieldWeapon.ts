@@ -159,6 +159,9 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 	fan.SetAttribute("EdgeDir", Vector3.zAxis);
 	fan.SetAttribute("BladeEnd", new Vector3(0, 1.4, 0));
 	// Keep the tip close to the hand path. The wider arc carries the cast forward.
+	const eastWind = held.FindFirstChild("EastWindBody") !== undefined;
+	const jade = { edge: Color3.fromHex("D5FFDB"), body: Color3.fromHex("35FF78"), deep: Color3.fromHex("008745") };
+	if (eastWind && tip?.IsA("Trail")) tip.Color = new ColorSequence(jade.edge, jade.body);
 	const beamLife = tip?.IsA("Trail") ? tip.Lifetime : 0.15;
 	let swingNo = 0;
 	let swingAge = 0;
@@ -178,7 +181,7 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 			if (swingNo !== mine || !root.Parent) return;
 			const tier = armById(model.GetAttribute("FieldWeapon"))?.tier ?? 1;
 			swingArc(
-				root, arc, arcTint("fan", tier), model === game.GetService("Players").LocalPlayer.Character,
+				root, arc, eastWind ? jade : arcTint("fan", tier), model === game.GetService("Players").LocalPlayer.Character,
 				() => swingNo === mine ? 1 - (1 - math.clamp((swingAge - from) / (to - from), 0, 1)) ** 1.7 : undefined,
 				() => clock?.time ?? os.clock(),
 			);

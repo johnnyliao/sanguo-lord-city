@@ -1,6 +1,7 @@
 // 扇必殺「蓄力光炮」, ported from 00GameDevs "Charged Light Cannon" (MIT, docs/THIRD-PARTY.md). Textures:
 // tools/make-beam-textures.mjs. Timing and reach come from shared/chargedBeam. One rig per lord, pooled: out of the DataModel when idle.
 import { BEAM_CHARGE, BEAM_FADE, BEAM_HEIGHT, BEAM_HITS, BEAM_LENGTH, BEAM_LOCK, BEAM_START, BEAM_TIME, beamTickAt } from "shared/chargedBeam";
+import { eastWindTornado, windColors } from "./eastWindTornado";
 import { beamSound } from "./armoryFx";
 import { kickCamera } from "./cameraKick";
 import { ultimateLook } from "./ultimateTier";
@@ -24,9 +25,9 @@ const WHITE = Color3.fromRGB(255, 255, 248);
 const DEEP = Color3.fromRGB(255, 160, 50);
 
 /** Textures, tints and shares of one cast. */
-function skinOf(tier: number) {
-	const look = ultimateLook(tier);
-	const baked = tier === 3;
+function skinOf(tier: number, eastWind = false) {
+	const look = eastWind ? { ...ultimateLook(2), ...windColors } : ultimateLook(tier);
+	const baked = !eastWind && tier === 3;
 	return {
 		tex: baked ? GOLD_TEXTURES : GREY_TEXTURES,
 		white: baked ? WHITE : look.core,
@@ -214,13 +215,13 @@ function strikeRig(host: BasePart) {
 const strikes: ReturnType<typeof strikeRig>[] = [];
 let strikeNext = 0;
 /** One tick of the beam (flying along `dir`) struck an enemy at `point`; the last one is bigger. */
-export function beamStrike(point: Vector3, dir: Vector3, finisher: boolean, tier: number) {
+export function beamStrike(point: Vector3, dir: Vector3, finisher: boolean, tier: number, eastWind = false) {
 	if (!strikeHost) {
 		strikeHost = part("ChargedBeamStrikes", game.Workspace);
 		for (let i = 0; i < 10; i++) strikes.push(strikeRig(strikeHost));
 	}
 	const s = strikes[strikeNext++ % strikes.size()];
-	const look = skinOf(tier);
+	const look = skinOf(tier, eastWind);
 	s.burst.skin(look);
 	s.glow.skin(look.tex.flare, look.flare);
 	s.heart.skin(look.tex.mote, look.heart);
@@ -322,7 +323,9 @@ function makeRig() {
 		race.Size = new Vector3(2.6 * width, 2.6 * width, BEAM_LENGTH * 0.6);
 		return shown;
 	};
-	return { skin, race, stream, drift, wisps, host, core, body, cross, glow, ground, strands, rods, orb, orbCore, muzzle, tip, pulse, burst, well, motes, sheath, sparks, busy: false };
+	let vortex: ReturnType<typeof eastWindTornado> | undefined;
+	const wind = () => vortex ??= eastWindTornado(host, GREY_TEXTURES.glow);
+	return { wind, skin, race, stream, drift, wisps, host, core, body, cross, glow, ground, strands, rods, orb, orbCore, muzzle, tip, pulse, burst, well, motes, sheath, sparks, busy: false };
 }
 type Rig = ReturnType<typeof makeRig>;
 const rigs: Rig[] = [];
@@ -368,7 +371,7 @@ function cameraKicks() {
 }
 
 /** Draws one cast, following `root`. `stop` ends it at once (an interrupt). */
-export function startBeam(model: Model, root: BasePart, own: boolean, tier: number): { stop(): void } {
+export function startBeam(model: Model, root: BasePart, own: boolean, tier: number, eastWind = false): { stop(): void } {
 	let rig = rigs.find((r) => !r.busy);
 	if (!rig) {
 		rig = makeRig();
@@ -377,7 +380,13 @@ export function startBeam(model: Model, root: BasePart, own: boolean, tier: numb
 	const r = rig;
 	r.busy = true;
 	r.host.Parent = game.Workspace;
-	const look = skinOf(tier);
+	const look = skinOf(tier, eastWind);
+	const tornado = eastWind ? r.wind() : undefined;
+	if (tornado) {
+		// A pooled rig may still have visible strips after an interrupted cast.
+		for (const s of [r.core, r.body, r.glow, ...r.cross, ...r.strands, ...r.ground]) s.beam.Enabled = false;
+		for (const rod of r.rods) rod.Transparency = 1;
+	}
 	const { width, amount, glow: dim } = look;
 	const strandCount = r.skin(look);
 	const wispCount = math.max(1, share(3, amount));
@@ -399,6 +408,7 @@ export function startBeam(model: Model, root: BasePart, own: boolean, tier: numb
 	const dispose = () => {
 		conn?.Disconnect();
 		camera?.stop();
+		tornado?.hide();
 		r.motes.Rate = r.sparks.Rate = r.stream.Rate = r.drift.Rate = 0;
 		r.stream.Clear();
 		r.drift.Clear();
@@ -471,57 +481,61 @@ export function startBeam(model: Model, root: BasePart, own: boolean, tier: numb
 		const wBody = alive ? swell * (1 - smooth(0.04, 0.27, fade)) : 0;
 		const wCore = alive ? swell * (1 - smooth(0.14, BEAM_FADE, fade)) : 0;
 		const to = origin.add(dir.mul(length));
-		draw(r.core, origin, to, CORE_W * width * wCore, 1);
-		draw(r.body, origin, to, BODY_W * width * wBody, 0.95);
-		draw(r.glow, origin.sub(dir.mul(0.4)), to.add(dir.mul(2)), GLOW_W * width * wGlow, 0.6 * dim);
-		for (let i = 0; i < 2; i++) {
-			// Two flat layers crossed at 45 degrees: the attachment's up is the way the width lies.
-			const lie = i === 0 ? side.add(up).Unit : side.sub(up).Unit;
-			const s = r.cross[i];
-			draw(s, origin, to, CROSS_W * width * wBody, 0.8 * dim);
-			const normal = dir.Cross(lie);
-			s.a0.WorldCFrame = CFrame.fromMatrix(origin, dir, lie, normal);
-			s.a1.WorldCFrame = CFrame.fromMatrix(to, dir, lie, normal);
-		}
-		const widths = [1.1 * width * wCore, 3 * width * wBody];
-		for (let i = 0; i < 2; i++) {
-			const p = r.rods[i];
-			const transparency = i === 0 ? 0.05 : 1 - 0.28 * dim;
-			const w = widths[i];
-			p.Transparency = w > 0.02 && length > 1 ? transparency : 1;
-			p.Size = new Vector3(math.max(length, 0.1), w, w);
-			p.CFrame = CFrame.fromMatrix(origin.add(dir.mul(length / 2)), dir, up);
-		}
-		for (let n = 0; n < STRANDS; n++) {
-			const shown = n < strandCount;
-			const at = (j: number) => {
-				const h = j / SEGMENTS;
-				const angle = (n / math.max(1, strandCount)) * math.pi * 2 + h * 24 - age * 15;
-				const radius = STRAND_RADIUS * width * (0.35 + 0.65 * math.min(1, h * 7)) * swell;
-				return origin.add(dir.mul(h * length)).add(side.mul(math.cos(angle) * radius)).add(up.mul(math.sin(angle) * radius));
-			};
-			let from = at(0);
-			for (let j = 0; j < SEGMENTS; j++) {
-				const till = at(j + 1);
-				draw(r.strands[n * SEGMENTS + j], from, till, shown ? 0.55 * width * wBody : 0, 0.85 * dim);
-				from = till;
+		if (tornado) {
+			tornado.draw(r.host.CFrame, lit, length, alive ? (1 - smooth(0, BEAM_FADE, fade)) * (finisher ? 1.25 : 1) : 0);
+		} else {
+			draw(r.core, origin, to, CORE_W * width * wCore, 1);
+			draw(r.body, origin, to, BODY_W * width * wBody, 0.95);
+			draw(r.glow, origin.sub(dir.mul(0.4)), to.add(dir.mul(2)), GLOW_W * width * wGlow, 0.6 * dim);
+			for (let i = 0; i < 2; i++) {
+				// Two flat layers crossed at 45 degrees: the attachment's up is the way the width lies.
+				const lie = i === 0 ? side.add(up).Unit : side.sub(up).Unit;
+				const s = r.cross[i];
+				draw(s, origin, to, CROSS_W * width * wBody, 0.8 * dim);
+				const normal = dir.Cross(lie);
+				s.a0.WorldCFrame = CFrame.fromMatrix(origin, dir, lie, normal);
+				s.a1.WorldCFrame = CFrame.fromMatrix(to, dir, lie, normal);
 			}
-		}
-		// Light on the ground under the beam; it outlasts the beam a little.
-		const floor = origin.sub(up.mul(feet + BEAM_HEIGHT - 0.15));
-		const groundAlpha = released && stoppedAt === undefined ? 1 - smooth(0, BEAM_FADE + 0.25, fade) : 0;
-		for (let i = 0; i < 2; i++) {
-			const s = r.ground[i];
-			draw(s, floor, floor.add(dir.mul(length)), (i === 0 ? 9 : 3) * width * swell, (i === 0 ? 0.7 : 0.45) * groundAlpha * dim);
-			const normal = dir.Cross(side);
-			s.a0.WorldCFrame = CFrame.fromMatrix(floor, dir, side, normal);
-			s.a1.WorldCFrame = CFrame.fromMatrix(floor.add(dir.mul(length)), dir, side, normal);
+			const widths = [1.1 * width * wCore, 3 * width * wBody];
+			for (let i = 0; i < 2; i++) {
+				const p = r.rods[i];
+				const transparency = i === 0 ? 0.05 : 1 - 0.28 * dim;
+				const w = widths[i];
+				p.Transparency = w > 0.02 && length > 1 ? transparency : 1;
+				p.Size = new Vector3(math.max(length, 0.1), w, w);
+				p.CFrame = CFrame.fromMatrix(origin.add(dir.mul(length / 2)), dir, up);
+			}
+			for (let n = 0; n < STRANDS; n++) {
+				const shown = n < strandCount;
+				const at = (j: number) => {
+					const h = j / SEGMENTS;
+					const angle = (n / math.max(1, strandCount)) * math.pi * 2 + h * 24 - age * 15;
+					const radius = STRAND_RADIUS * width * (0.35 + 0.65 * math.min(1, h * 7)) * swell;
+					return origin.add(dir.mul(h * length)).add(side.mul(math.cos(angle) * radius)).add(up.mul(math.sin(angle) * radius));
+				};
+				let from = at(0);
+				for (let j = 0; j < SEGMENTS; j++) {
+					const till = at(j + 1);
+					draw(r.strands[n * SEGMENTS + j], from, till, shown ? 0.55 * width * wBody : 0, 0.85 * dim);
+					from = till;
+				}
+			}
+			// Light on the ground under the beam; it outlasts the beam a little.
+			const floor = origin.sub(up.mul(feet + BEAM_HEIGHT - 0.15));
+			const groundAlpha = released && stoppedAt === undefined ? 1 - smooth(0, BEAM_FADE + 0.25, fade) : 0;
+			for (let i = 0; i < 2; i++) {
+				const s = r.ground[i];
+				draw(s, floor, floor.add(dir.mul(length)), (i === 0 ? 9 : 3) * width * swell, (i === 0 ? 0.7 : 0.45) * groundAlpha * dim);
+				const normal = dir.Cross(side);
+				s.a0.WorldCFrame = CFrame.fromMatrix(floor, dir, side, normal);
+				s.a1.WorldCFrame = CFrame.fromMatrix(floor.add(dir.mul(length)), dir, side, normal);
+			}
 		}
 		// The ends. The first frames after the release are a white flash at the muzzle.
 		const flash = lit >= 0 && lit < 0.05;
-		r.muzzle.draw(origin, (flash ? 15 : 5 * wBody * flicker) * width, (flash ? 1 : 0.9) * dim, age * 200);
-		r.tip.draw(to, 9 * width * wBody * flicker, 0.9 * dim, -age * 170);
-		if (alive && fade === 0 && age >= nextEnd) {
+		r.muzzle.draw(origin, tornado ? 0 : (flash ? 15 : 5 * wBody * flicker) * width, (flash ? 1 : 0.9) * dim, age * 200);
+		r.tip.draw(to, tornado ? 0 : 9 * width * wBody * flicker, 0.9 * dim, -age * 170);
+		if (!tornado && alive && fade === 0 && age >= nextEnd) {
 			nextEnd = age + 0.1;
 			r.burst.fire(to, dir, 9, 7);
 			r.burst.fire(origin.add(dir.mul(1)), dir, 6, 3);
@@ -529,9 +543,9 @@ export function startBeam(model: Model, root: BasePart, own: boolean, tier: numb
 		// The last pulse runs down the line.
 		r.pulse.draw(origin.add(dir.mul(BEAM_LENGTH * math.clamp(fade / 0.22, 0, 1))), fade > 0 && alive ? 8 * width : 0, (1 - smooth(0.18, 0.3, fade)) * dim);
 		r.sheath.CFrame = CFrame.lookAt(origin.add(dir.mul(BEAM_LENGTH / 2)), to.add(dir));
-		r.sparks.Rate = alive && fade === 0 ? 220 * amount : 0;
+		r.sparks.Rate = alive && fade === 0 ? (tornado ? 40 : 220) * amount : 0;
 		r.race.CFrame = CFrame.lookAt(origin.add(dir.mul(BEAM_LENGTH * 0.3)), origin.add(dir.mul(BEAM_LENGTH)));
-		r.stream.Rate = alive && fade === 0 ? 210 * amount : 0;
+		r.stream.Rate = !tornado && alive && fade === 0 ? 210 * amount : 0;
 		r.drift.Rate = alive && fade === 0 ? 70 * amount : 0;
 		// The wisps flicker across the gap between the fan and the beam.
 		const trail = model.FindFirstChild("Weapon")?.FindFirstChild("StrikeTrail", true);
@@ -546,7 +560,7 @@ export function startBeam(model: Model, root: BasePart, own: boolean, tier: numb
 				const angle = age * 11 + n * 2.1 + h * 3;
 				return fanTip.Lerp(origin, h).add(side.mul(math.cos(angle) * wobble)).add(up.mul(math.sin(angle) * wobble));
 			};
-			for (let j = 0; j < 3; j++) draw(r.wisps[n * 3 + j], at(j), at(j + 1), 0.22 * width, t0 && n < wispCount ? wispAlpha * dim : 0);
+			for (let j = 0; j < 3; j++) draw(r.wisps[n * 3 + j], at(j), at(j + 1), (tornado ? 0.08 : 0.22) * width, t0 && n < wispCount ? wispAlpha * dim : 0);
 		}
 		if (!finished && released && fade > 0 && stoppedAt === undefined) {
 			finished = true;

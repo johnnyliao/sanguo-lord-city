@@ -260,7 +260,7 @@ export function makeArm(item: Arm, preview = false): Model {
 		if (carrot) carrotTrail(ribbon);
 	}
 	eastWind?.spin();
-	if (red && !preview && !carrot) legendary(main, item, tips, base);
+	if (red && !preview && !carrot && !eastWind && !fish) legendary(main, item, tips, base);
 	return model;
 }
 
