@@ -128,6 +128,8 @@ export interface BladeStroke {
 	lift?: number;
 	/** Use the animated stance under the current root, even across chained swings and turns. */
 	followFeet?: boolean;
+	/** One outward turn after contact. Keep the aim and physical root fixed. */
+	spin?: boolean;
 	/** Degrees the rear heel lifts in the step; default 40. */
 	rearPush?: number;
 	/** Extra body work of the sword ultimate's cuts; no other stroke sets it. */
@@ -1421,6 +1423,13 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 				if (keyed && keyedJoints.has(joint)) continue;
 				joint.Transform = from.Lerp(joint.Transform, k);
 			}
+		}
+		// Rotate the solved rig as a unit so the grip, feet and head follow the same pivot.
+		if (stroke?.spin && rootJoint?.Attachment0 !== undefined && t > c.tI && t < c.tR) {
+			const angle = -2 * math.pi * smooth((t - c.tI) / (c.tR - c.tI));
+			const pivot = fkWorld(rootJoint.Attachment0, 0);
+			const pose = rootJoint.Transform;
+			rootJoint.Transform = new CFrame(pose.Position).mul(inFrame(pivot, yawR(angle))).mul(pose.Rotation);
 		}
 		if (strainOf !== undefined) {
 			const { hold, shake, recoil } = strainOf();

@@ -23,40 +23,40 @@ export const SWORD_COMBO: { cut: Vector2 }[] = [
 	{ cut: new Vector2(-0.35, -1) },
 ];
 
-// WarFan at 50 fps. Sample the hand relative to the shoulder and the fan spine in root space.
-// Keep the arm within reach and let the existing leg solver plant the feet on the live avatar.
+// Staff reference 1.7-8.4 s, retimed to launch at F and chain at 0.6 s.
+// The third cast circles overhead into the finisher. The beam keeps its own timing.
 export const FAN_COMBO: BladeStroke[] = [
-	{ // 7 / 12 / 16 / 21 / 27
-		id: "fan1", followFeet: true, time: fanTime, cut: new Vector2(-0.45, -1),
-		grip: [v(0.32, 0.57, 0.34), v(-0.05, 0.26, 0.94), v(-0.28, -0.25, 0.9), v(-0.48, -0.57, 0.62), v(-0.56, -0.36, 0.47)],
-		blade: [v(-112, 48), v(13, 55), v(-7, 2), v(-49, -32), v(-68, -17)],
-		hipYaw: v(-10, 5, 11), waistYaw: v(-29, 16, 34), lean: v(-12, 24, 31),
-		leftShoulder: v(30, -5, -10), leftElbow: v(35, 45, 50),
-		step: 1.4, forward: 0.75, drop: 0.38,
+	{ // Open out from a raised guard, then draw back across the chest.
+		id: "fan1", followFeet: true, time: fanTime, cut: new Vector2(1, -0.45),
+		grip: [v(0.14, 0.26, 0.52), v(0.26, 0.25, 0.78), v(0.38, 0.02, 0.9), v(0.62, -0.22, 0.68), v(-0.48, -0.12, 0.61)],
+		blade: [v(12, 76), v(22, 44), v(12, 3), v(58, -15), v(-64, 8)],
+		hipYaw: v(5, -9, -12), waistYaw: v(12, -23, -26), lean: v(-6, 9, 6),
+		leftShoulder: v(18, -14, -18), leftElbow: v(42, 28, 32),
+		step: 1.1, forward: 0.52, drop: 0.17,
 	},
-	{ // 27 / 32 / 35 / 42 / 49
-		id: "fan2", followFeet: true, time: fanTime, cut: new Vector2(1, 0.8),
-		grip: [v(-0.56, -0.36, 0.47), v(-0.51, -0.33, 0.75), v(-0.22, -0.12, 0.94), v(0.54, 0.43, 0.69), v(0.83, 0.25, -0.04)],
-		blade: [v(-68, -17), v(-43, -2), v(-11, 12), v(51, 61), v(114, 29)],
-		hipYaw: v(11, 2, -7), waistYaw: v(33, 7, -22), lean: v(22, 9, -6),
-		leftShoulder: v(25, 5, -10), leftElbow: v(50, 35, 40),
-		step: 1.5, forward: 0.8, drop: 0.2,
+	{ // Uncoil from chest height and extend the casting arm.
+		id: "fan2", followFeet: true, time: fanTime, cut: new Vector2(1, 0.05),
+		grip: [v(-0.48, -0.12, 0.61), v(-0.35, -0.06, 0.83), v(-0.08, -0.02, 0.98), v(0.44, 0.03, 0.84), v(0.74, 0.09, 0.36)],
+		blade: [v(-64, 8), v(-38, 4), v(0, 2), v(38, 6), v(78, 10)],
+		hipYaw: v(12, 4, -9), waistYaw: v(28, 10, -21), lean: v(-5, 14, 8),
+		leftShoulder: v(12, -12, -6), leftElbow: v(48, 34, 38),
+		step: 1.4, forward: 0.78, drop: 0.23,
 	},
-	{ // 52 / 57 / 61 / 69 / 78
-		id: "fan3", followFeet: true, time: fanTime, cut: new Vector2(-1, -0.15),
-		grip: [v(0.9, 0.09, 0.05), v(0.65, -0.22, 0.69), v(-0.15, -0.38, 0.88), v(-0.81, -0.45, 0.32), v(-0.66, 0.25, 0.46)],
-		blade: [v(109, 14), v(64, -2), v(0, -8), v(-89, -14), v(-73, 53)],
-		hipYaw: v(-12, 5, 16), waistYaw: v(-35, 14, 49), lean: v(5, 20, 24),
-		leftShoulder: v(35, -5, -12), leftElbow: v(35, 50, 50),
-		step: 1.6, forward: 0.95, drop: 0.34,
+	{ // Sweep across, then lift clear of the head.
+		id: "fan3", followFeet: true, time: fanTime, cut: new Vector2(-1, 0.12),
+		grip: [v(0.74, 0.09, 0.36), v(0.48, 0.02, 0.82), v(-0.13, 0.02, 0.96), v(-0.78, 0.12, 0.55), v(-0.21, 0.91, 0.28)],
+		blade: [v(78, 10), v(46, 6), v(0, 4), v(-80, 9), v(-92, 18)],
+		hipYaw: v(-10, 9, 17), waistYaw: v(-22, 18, 39), lean: v(4, 12, -9),
+		leftShoulder: v(25, -10, -8), leftElbow: v(41, 32, 42),
+		step: 1.6, forward: 0.67, drop: 0.32,
 	},
-	{ // 93 / 100 / 103 / 110 / 146
-		id: "fan4", followFeet: true, time: fanSlamTime, cut: new Vector2(-0.1, -1),
-		grip: [v(-0.04, 0.84, 0.31), v(-0.21, 0.55, 0.76), v(-0.27, -0.24, 0.9), v(-0.29, -0.48, 0.79), v(0.07, -0.31, 0.7)],
-		blade: [v(-176, 26), v(0, 81), v(-2, 5), v(-6, -13), v(18, 49)],
-		hipYaw: v(-5, 4, 6), waistYaw: v(-16, 13, 19), lean: v(-18, 29, 36),
-		leftShoulder: v(80, -5, -18), leftElbow: v(45, 50, 50),
-		step: 1.6, forward: 0.95, drop: 0.55,
+	{ // Drop from overhead and pivot through a full turn with the arm extended.
+		id: "fan4", followFeet: true, spin: true, time: [F * 0.46, F * 0.76, F, 0.32, 0.56, 0.86], cut: new Vector2(1, -0.65),
+		grip: [v(-0.21, 0.91, 0.28), v(-0.49, 0.47, 0.69), v(-0.28, -0.06, 0.92), v(0.36, -0.08, 0.89), v(0.86, -0.06, 0.36)],
+		blade: [v(-92, 18), v(-54, 34), v(-5, -3), v(35, 0), v(88, 4)],
+		hipYaw: v(12, 8, -12), waistYaw: v(29, 18, -27), lean: v(-10, 15, 5),
+		leftShoulder: v(4, -12, 14), leftElbow: v(38, 42, 58),
+		step: 1.12, forward: 0.42, drop: 0.22,
 	},
 ];
 
