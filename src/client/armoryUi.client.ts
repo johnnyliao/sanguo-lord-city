@@ -1,6 +1,5 @@
 import { SKIN_OFFERS, skinById, ownsSkins, starterArm, type SkinOffer } from "shared/armory";
 import { getProfileRemotes, type Profile } from "shared/profileTypes";
-import { skinReady } from "./skinPreview";
 import { play as cue } from "./sfx";
 ﻿import { ARMS, ARMORY_KINDS, ARMORY_RANGE, KIND_NAME, armById, type ArmorySave } from "shared/armory";
 import { makeArm } from "./armoryModels";
@@ -202,7 +201,6 @@ back.Activated.Connect(() => {
 shop.Activated.Connect(() => openPage("shop"));
 prev.Activated.Connect(() => { selected = offset -= 4; confirm = false; render(); });
 more.Activated.Connect(() => { selected = offset += 4; confirm = false; render(); });
-skinReady.Event.Connect(() => { if (gui.Enabled && page) render(); });
 getProfileRemotes().ProfileChanged.OnClientEvent.Connect((data: unknown) => {
 	const save = (data as Profile).armory;
 	if (!gui.Enabled || !page || save.skins?.size() === inventory.skins?.size()) return;

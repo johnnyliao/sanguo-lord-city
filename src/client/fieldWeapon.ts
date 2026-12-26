@@ -1,4 +1,3 @@
-import { skinReady } from "./skinPreview";
 import { WATER, FOAM } from "./fishWater";
 import { startFanIdle, fanIdleFor } from "./fanIdle";
 import { BEAM_CHARGE, BEAM_HITS, BEAM_LOCK, beamTickAt } from "shared/chargedBeam";
@@ -55,16 +54,6 @@ game.GetService("Workspace").GetAttributeChangedSignal("SpearLook").Connect(() =
 		if (held === undefined) continue;
 		held.Destroy();
 		equipFieldWeapon(model, "spear", "spear_4");
-	}
-});
-
-skinReady.Event.Connect((kind: unknown) => {
-	for (const player of game.GetService("Players").GetPlayers()) {
-		const model = player.Character;
-		const item = armById(model?.GetAttribute("FieldWeapon"));
-		if (!model || !item || item.kind !== kind || !player.GetAttribute("FieldSkin")) continue;
-		model.FindFirstChild("Weapon")?.Destroy();
-		equipFieldWeapon(model, item.kind, item.id);
 	}
 });
 

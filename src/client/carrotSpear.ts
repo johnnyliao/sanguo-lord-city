@@ -1,48 +1,27 @@
 // 赤兔胡蘿蔔槍。Studio F4 試戴，沿用原槍握點。
-import { previewMesh, skinPreview, skinReady } from "./skinPreview";
+import { IMPORT_TURN, skinPart } from "./weaponSkinParts";
 
 const world = game.GetService("Workspace");
 const studio = game.GetService("RunService").IsStudio();
-let template: MeshPart | undefined;
-let loading = false;
+const centre = new CFrame(0.0225, 1.08, 0);
 let drop: MeshPart | undefined;
 
+/** The giant carrot of the ultimate, while the carrot spear is held. */
 export function carrotDrop(held: Instance | undefined) {
-	return held?.FindFirstChild("CarrotSpear") ? drop : undefined;
+	if (!held?.FindFirstChild("CarrotSpear")) return undefined;
+	drop ??= skinPart("GiantCarrot");
+	return drop;
 }
 
 export function carrotSpear(skin?: boolean) {
 	if (!(skin ?? (studio && world.GetAttribute("CarrotLook") === true))) return;
-	if (!template && !loading) task.defer(loadSkin);
-	return template?.Clone();
-}
-
-function buildPreview() {
-	const data = script.Parent!.WaitForChild("CarrotSpearPreview") as StringValue;
-	const source = game.GetService("HttpService").JSONDecode(data.Value) as { mesh: string; drop: string; pixels: string; center: number[] };
-	const { part } = skinPreview(source, 512, "CarrotSpear");
-	drop = previewMesh(source.drop, part.TextureContent, "GiantCarrot").part;
-	part.CFrame = new CFrame(source.center[0], source.center[1], source.center[2]);
+	const part = skinPart("CarrotSpear");
+	if (part) part.CFrame = centre.mul(IMPORT_TURN);
 	return part;
 }
 
-function loadSkin() {
-	if (loading || template) return;
-	loading = true;
-	const [ok, result] = pcall(buildPreview);
-	loading = false;
-	if (!ok) {
-		warn("[CarrotSpear] " + tostring(result));
-		return;
-	}
-	template = result;
-	skinReady.Fire("spear");
-}
-
 export function toggleCarrotSpear() {
-	if (!studio || loading) return;
-	loadSkin();
-	if (!template) return;
+	if (!studio) return;
 	world.SetAttribute("CarrotLook", world.GetAttribute("CarrotLook") === true ? undefined : true);
 }
 

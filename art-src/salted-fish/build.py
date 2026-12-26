@@ -1,20 +1,11 @@
 from pathlib import Path
-import subprocess,struct,json,math,base64,ctypes,tempfile
-root=Path(__file__).resolve().parents[2]
+import subprocess,sys,math,tempfile
 here=Path(__file__).resolve().parent
+sys.path.insert(0,str(here.parent))
+from weapon_glb import export
 png=here/'SaltedFish.png'
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
     subprocess.run([r'C:\Program Files\Google\Chrome\Application\chrome.exe','--headless','--no-first-run','--disable-gpu','--hide-scrollbars','--user-data-dir='+profile,'--window-size=320,1024','--screenshot='+str(png),here.joinpath('SaltedFish.svg').as_uri()],check=True)
-raw=subprocess.check_output(['powershell','-NoProfile','-Command',"""
-Add-Type -AssemblyName System.Drawing
-$i=[Drawing.Bitmap]::new((Resolve-Path 'art-src/salted-fish/SaltedFish.png').Path)
-$b=$i.LockBits([Drawing.Rectangle]::new(0,0,320,1024),1,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
-$d=New-Object byte[] (320*1024*4)
-[Runtime.InteropServices.Marshal]::Copy($b.Scan0,$d,0,$d.Length)
-[Console]::OpenStandardOutput().Write($d,0,$d.Length)
-"""],cwd=root)
-pixels=bytearray(raw)
-pixels[::4],pixels[2::4]=raw[2::4],raw[::4]
 # Coordinates are in the drawing plane, +Z towards the viewer.
 faces=[]
 def tri(a,b,c):
@@ -153,30 +144,18 @@ for index,face in enumerate(faces):
         if index>=body_count:
             x,y=(268 if index>=len(faces)-len(groups['MouthInner']) else 230),150
         uvs.append((x/320,y/1024))
-blob=bytearray()
-views=[]; access=[]
-def append(data):
-    views.append(dict(buffer=0,byteOffset=len(blob),byteLength=len(data)))
-    blob.extend(data)
-    blob.extend(bytes(-len(blob)%4))
-for arr in [positions,normals,uvs]:
-    dim=len(arr[0])
-    access.append(dict(bufferView=len(views),componentType=5126,count=len(arr),type='VEC'+str(dim),min=list(map(min,zip(*arr))),max=list(map(max,zip(*arr)))))
-    append(b''.join(struct.pack('<'+'f'*dim,*v) for v in arr))
-append(png.read_bytes())
-g=dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[0])],nodes=[dict(name='SaltedFish',mesh=0)],meshes=[dict(name='SaltedFish',primitives=[dict(attributes=dict(POSITION=0,NORMAL=1,TEXCOORD_0=2),material=0)])],materials=[dict(doubleSided=True,pbrMetallicRoughness=dict(baseColorTexture=dict(index=0),metallicFactor=0,roughnessFactor=.72))],textures=[dict(source=0)],images=[dict(bufferView=3,mimeType='image/png')],buffers=[dict(byteLength=len(blob))],bufferViews=views,accessors=access)
-header=json.dumps(g).encode()
-header+=b' '*(-len(header)%4)
-(here/'SaltedFish.glb').write_bytes(struct.pack('<4s4I',b'glTF',2,28+len(header)+len(blob),len(header),0x4e4f534a)+header+struct.pack('<I4s',len(blob),b'BIN\0')+blob)
-# Studio preview, without publishing a Roblox asset.
-z=ctypes.CDLL(r'C:\Program Files\Git\mingw64\bin\libzstd.dll')
-def pack(data):
-    out=ctypes.create_string_buffer(len(data)+1024)
-    size=z.ZSTD_compress(out,len(out),bytes(data),len(data),15)
-    assert 0<size<=len(out)
-    return base64.b64encode(out[:size]).decode()
-body=b''.join(blob[v['byteOffset']:v['byteOffset']+body_count*3*d] for v,d in zip(views,[12,12,8]))
-def local_points(points):
-    return [[round((x-139)/185,7),round((60-y)/185,7),round(z/185,7)] for x,y,z in points]
-data=dict(mesh=pack(body),pixels=pack(pixels),mouth=dict(closed=local_points(closed),opened=local_points(opened),groups=groups))
-(root/'src/client/SaltedFishPreview.model.json').write_text(json.dumps(dict(className='StringValue',properties=dict(Value=json.dumps(data))),indent=2)+'\n')
+export('SaltedFish', [('SaltedFish', (positions,normals,uvs))], png)
+# Export the body and five mouth poses as separate meshes for the uploaded skin.
+parts=[("SaltedFish", [a[:body_count*3] for a in (positions,normals,uvs)])]
+for frame in range(5):
+    points=mouth(frame/4)
+    verts=[]
+    norms=[]
+    for triangles in groups.values():
+        for indices in triangles:
+            a,b,c=[points[i] for i in indices]
+            n=[(b[i]-a[i])*(c[j]-a[j])-(b[j]-a[j])*(c[i]-a[i]) for i,j in [(1,2),(2,0),(0,1)]]
+            norms.extend([[v/math.hypot(*n) for v in n]]*3)
+            verts.extend(((x-140)/185,(512-y)/185,z/185) for x,y,z in (a,b,c))
+    parts.append(('FishMouth'+str(frame),[verts,norms,uvs[body_count*3:]]))
+export('FishSword', parts, png)

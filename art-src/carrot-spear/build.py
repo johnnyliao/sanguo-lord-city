@@ -1,20 +1,11 @@
 from pathlib import Path
-import subprocess,struct,json,math,base64,ctypes,tempfile
-root=Path(__file__).resolve().parents[2]
+import subprocess,sys,math,tempfile
 here=Path(__file__).resolve().parent
+sys.path.insert(0,str(here.parent))
+from weapon_glb import export
 png=here/'CarrotSpear.png'
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
     subprocess.run([r'C:\Program Files\Google\Chrome\Application\chrome.exe','--headless','--no-first-run','--disable-gpu','--hide-scrollbars','--user-data-dir='+profile,'--window-size=512,1024','--screenshot='+str(png),here.joinpath('CarrotSpear.svg').as_uri()],check=True)
-raw=subprocess.check_output(['powershell','-NoProfile','-Command',"""
-Add-Type -AssemblyName System.Drawing
-$i=[Drawing.Bitmap]::new((Resolve-Path 'art-src/carrot-spear/CarrotSpear.png').Path)
-$b=$i.LockBits([Drawing.Rectangle]::new(0,0,512,1024),1,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
-$d=New-Object byte[] (512*1024*4)
-[Runtime.InteropServices.Marshal]::Copy($b.Scan0,$d,0,$d.Length)
-[Console]::OpenStandardOutput().Write($d,0,$d.Length)
-"""],cwd=root)
-pixels=bytearray(raw)
-pixels[::4],pixels[2::4]=raw[2::4],raw[::4]
 # Coordinates are in the drawing plane, +Z towards the viewer.
 faces=[]
 def tri(a,b,c,uv):
@@ -101,32 +92,7 @@ def geometry(mid=None):
     return positions,normals,uvs
 
 positions,normals,uvs=geometry()
-blob=bytearray()
-views=[]; access=[]
-def append(data):
-    views.append(dict(buffer=0,byteOffset=len(blob),byteLength=len(data)))
-    blob.extend(data)
-    blob.extend(bytes(-len(blob)%4))
-for arr in [positions,normals,uvs]:
-    dim=len(arr[0])
-    access.append(dict(bufferView=len(views),componentType=5126,count=len(arr),type='VEC'+str(dim),min=list(map(min,zip(*arr))),max=list(map(max,zip(*arr)))))
-    append(b''.join(struct.pack('<'+'f'*dim,*v) for v in arr))
-append(png.read_bytes())
-g=dict(asset=dict(version='2.0'),scene=0,scenes=[dict(nodes=[0])],nodes=[dict(name='CarrotSpear',mesh=0)],meshes=[dict(name='CarrotSpear',primitives=[dict(attributes=dict(POSITION=0,NORMAL=1,TEXCOORD_0=2),material=0)])],materials=[dict(doubleSided=True,pbrMetallicRoughness=dict(baseColorTexture=dict(index=0),metallicFactor=0,roughnessFactor=.72))],textures=[dict(source=0)],images=[dict(bufferView=3,mimeType='image/png')],buffers=[dict(byteLength=len(blob))],bufferViews=views,accessors=access)
-header=json.dumps(g).encode()
-header+=b' '*(-len(header)%4)
-(here/'CarrotSpear.glb').write_bytes(struct.pack('<4s4I',b'glTF',2,28+len(header)+len(blob),len(header),0x4e4f534a)+header+struct.pack('<I4s',len(blob),b'BIN\0')+blob)
-# Studio preview, without publishing a Roblox asset.
-z=ctypes.CDLL(r'C:\Program Files\Git\mingw64\bin\libzstd.dll')
-def pack(data):
-    out=ctypes.create_string_buffer(len(data)+1024)
-    size=z.ZSTD_compress(out,len(out),bytes(data),len(data),15)
-    assert 0<size<=len(out)
-    return base64.b64encode(out[:size]).decode()
-# Keep the runtime mesh origin at its bounding box center, independent of import behavior.
-center=[(min(axis)+max(axis))/2 for axis in zip(*positions)]
-for i,point in enumerate(positions):
-    struct.pack_into('<3f',blob,12*i,*(a-b for a,b in zip(point,center)))
+export('CarrotSpear', [('CarrotSpear', (positions,normals,uvs))], png)
 # Ultimate: a plump root and a radial crown. The tip is +Y, like the lance.
 faces.clear()
 lathe([(12,0),(115,32),(213,56),(267,62),(294,52),(309,0)],10,lambda x,y,z:(x,min(y,291)))
@@ -146,6 +112,4 @@ for i in range(3):
 drop=geometry((12+421)/2)
 assert len(faces)==152
 print(len(faces),'ultimate triangles')
-drop_bytes=b''.join(struct.pack('<'+'f'*len(v),*v) for arr in drop for v in arr)
-data=dict(drop=pack(drop_bytes),mesh=pack(blob[:len(positions)*32]),pixels=pack(pixels),center=center)
-(root/'src/client/CarrotSpearPreview.model.json').write_text(json.dumps(dict(className='StringValue',properties=dict(Value=json.dumps(data))),indent=2)+'\n')
+export('GiantCarrot', [('GiantCarrot', drop)], png)
