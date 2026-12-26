@@ -17,7 +17,7 @@ import { armById } from "shared/armory";
 import { createFanProjectile } from "./fanProjectile";
 import { armSwing, barrageSoundPreload, beamSoundPreload, lanceSoundPreload, spearLead, playUltimateScore } from "./armoryFx";
 import { createLordAttackFx } from "./lordAttackFx";
-import { advanceCombo, resetSpearCombo } from "./comboStrokes";
+import { advanceCombo, resetCombo } from "./comboStrokes";
 import { LordFx } from "./lordFx";
 import { createWeaponSwing, equipFieldWeapon } from "./fieldWeapon";
 import type { MatchCtx } from "./fxUtil";
@@ -293,6 +293,7 @@ export function createFieldFx(): FieldFx {
 				const root = rootOf(model);
 				if (root === undefined) return;
 				if (idx === 0) holdFlow(STORM_TIME);
+				resetCombo(model);
 				startSwordStorm(model, root, attack.held, aim, attack.barrage);
 				return;
 			}
@@ -320,7 +321,7 @@ export function createFieldFx(): FieldFx {
 				return;
 			}
 			castLances(model, attack.held, origin, aim, idx === 0);
-			resetSpearCombo(model);
+			resetCombo(model);
 			attack.play(1, weapon === "spear");
 		},
 	};

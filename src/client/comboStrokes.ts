@@ -1,7 +1,7 @@
 // The four cuts of a fan combo, played by bladePose.playStroke. Each cut ends where the following one winds up, so a held attack key
 // reads as one continuous flow of the body. Contact times match the server (FAN_CONTACT). Grip, blade and body keys: see BladeStroke.
 // The sword combo is a clip of its own (swordClipPose.ts).
-import { FAN_CONTACT } from "shared/fieldCombat";
+import { comboStep, FAN_CONTACT } from "shared/fieldCombat";
 import type { LordWeapon } from "shared/net";
 import { SPEAR_STROKES, spearStep } from "shared/spearCombo";
 import { SWORD_FINISHER } from "shared/swordCombo";
@@ -59,8 +59,6 @@ export const FAN_COMBO: BladeStroke[] = [
 	},
 ];
 
-/** A new chain starts when the last cut is this long ago (s); same window as the server's comboStep. */
-const CHAIN_GAP = 1.05;
 const chains = new Map<Model, { n: number; at: number; weapon: LordWeapon }>();
 
 /** Spear stroke (1..5) that the following swing of `model` will be. */
@@ -69,21 +67,28 @@ export function nextSpearStroke(model: Model): number {
 	return last !== undefined && last.weapon === "spear" ? spearStep(last.n, os.clock() - last.at) : 1;
 }
 
-/** Cut (fan 1..4, sword and spear 1..5) that `model` plays now. `stroke`: the spear stroke already decided (by the server for other players). */
+/** Advance on swings only. Hit notifications can be late, repeated or absent. */
+export function nextSwordStroke(model: Model): number {
+	const last = chains.get(model);
+	return last?.weapon === "sword" ? comboStep(last.n, os.clock() - last.at, SWORD_FINISHER) : 1;
+}
+
+/** Other players use the stroke broadcast by the server. */
 export function advanceCombo(model: Model, weapon: LordWeapon, stroke?: number): number {
 	const now = os.clock();
 	const last = chains.get(model);
 	const n = weapon === "spear" ? stroke ?? nextSpearStroke(model)
-		: last !== undefined && last.weapon !== "spear" && now - last.at <= CHAIN_GAP ? (last.n % (weapon === "sword" ? SWORD_FINISHER : 4)) + 1 : 1;
+		: weapon === "sword" ? stroke ?? nextSwordStroke(model)
+		: last?.weapon === "fan" ? comboStep(last.n, now - last.at) : 1;
 	if (last === undefined) model.Destroying.Once(() => chains.delete(model));
 	chains.set(model, { n, at: now, weapon });
 	return n;
 }
 
-/** The server drops the spear chain at an ultimate: the next swing is the first thrust again. */
-export function resetSpearCombo(model: Model): void {
+/** An ultimate ends the current chain. */
+export function resetCombo(model: Model): void {
 	const last = chains.get(model);
-	if (last !== undefined && last.weapon === "spear") last.n = 0;
+	if (last !== undefined) last.n = 0;
 }
 
 /**
@@ -100,15 +105,4 @@ export function syncSpearCombo(model: Model | undefined, count: number): number 
 	if (age < stroke.contacts[0] + ping - 0.02 || age > stroke.contacts[stroke.contacts.size() - 1] + stroke.linger + 1) return undefined;
 	last.n = count;
 	return last.at;
-}
-
-/**
- * Sword and fan: the server counts landed hits only, so after a whiff the finisher would come at the wrong hit: follow its count again. A count
- * of 1 is ignored: enemies thrown out of reach restart it all the time, and the lord would never get to his later cuts.
- */
-export function syncCombo(model: Model | undefined, count: number, weapon: LordWeapon): void {
-	const last = model !== undefined ? chains.get(model) : undefined;
-	// A late packet belongs to an earlier cut. The fan's hits arrive after a flight, so they never correct the chain.
-	if (last === undefined || weapon === "fan" || count < 2 || os.clock() - last.at > 0.32) return;
-	last.n = count;
 }

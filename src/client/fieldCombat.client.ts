@@ -6,7 +6,7 @@ import { levelBurst } from "./levelBurst";
 import { assistAttack, assistBeam, clearAim, clearSoftAim } from "./fieldAim";
 import { holdUltimateFacing, mountUltimateAim } from "./ultimateAim";
 import { impact, predictImpact, shieldFlash } from "./fieldImpact";
-import { nextSpearStroke, syncCombo, syncSpearCombo } from "./comboStrokes";
+import { nextSpearStroke, nextSwordStroke, syncSpearCombo } from "./comboStrokes";
 import { SPEAR_STROKES } from "shared/spearCombo";
 import { armById } from "shared/armory";
 import { mountBattleHud, styleSkill } from "./battleHud";
@@ -145,7 +145,7 @@ remotes.Hit.OnClientEvent.Connect((target: Model | undefined, damage: number, po
 		// The cooldown follows the corrected stroke, or the server would refuse the next swing.
 		const began = syncSpearCombo(player.Character, count);
 		if (began !== undefined) attackReady = began + SPEAR_STROKES[count - 1].cooldown / haste();
-	} else if (kind && count > 0 && source === undefined) syncCombo(player.Character, count, kind);
+	}
 	if (source !== undefined && source.Name.sub(1, 10) === "Companion_") {
 		companionHit(target, point, kill === true, source);
 		return;
@@ -175,15 +175,16 @@ function haste(): number {
 
 function doAttack(): void {
 	if (player.GetAttribute("Capturing")) return;
-	// The server refuses a stunned lord: a spear swing drawn anyway would move the chain out of step.
-	if (weapon === "spear" && player.GetAttribute("FieldStunned")) return;
+	// The server refuses a stunned lord: a melee swing drawn anyway would move the chain out of step.
+	if (weapon !== "fan" && player.GetAttribute("FieldStunned")) return;
 	const now = os.clock();
 	if (now < attackReady) return;
 	const facing = aimDir();
 	if (!facing) return;
 	buffered = false;
-	const stroke = weapon === "spear" ? nextSpearStroke(player.Character as Model) : undefined;
-	attackReady = now + (stroke !== undefined ? SPEAR_STROKES[stroke - 1].cooldown : ATTACKS[weapon].cooldown) / haste();
+	const stroke = weapon === "spear" ? nextSpearStroke(player.Character as Model)
+		: weapon === "sword" ? nextSwordStroke(player.Character as Model) : undefined;
+	attackReady = now + (weapon === "spear" && stroke !== undefined ? SPEAR_STROKES[stroke - 1].cooldown : ATTACKS[weapon].cooldown) / haste();
 	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
 	const { dir: aim, target } = assistAttack(weapon, root, facing, enemies, stroke);
 	fieldFx.play(player.UserId, "attack", weapon, root.Position, aim, stroke);

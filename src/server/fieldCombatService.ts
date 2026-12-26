@@ -382,10 +382,11 @@ remotes.Attack.OnServerEvent.Connect((player, aim, spearFocus: unknown) => {
 	spearChains.delete(player);
 	nextAttack.set(player, os.clock() + def.cooldown / haste);
 	const seen = new Set<number>();
-	let count: number | undefined;
+	// Lock the sword stroke before contact, even on a miss. Fan shots still count on impact.
+	const count = weapon === "sword" ? advance(player, weapon) : undefined;
 	const contact = () => {
 		if (player.Parent !== Players || aliveRoot(player) !== root || (isStunned(player) || player.GetAttribute("Capturing"))) return;
-		if (def.shape === "projectile") {
+		if (count === undefined) {
 			shots.push({ armId: item?.id, damage, owner: player, origin, pos: origin, dir, travelled: 0, seen });
 			return;
 		}
@@ -395,14 +396,13 @@ remotes.Attack.OnServerEvent.Connect((player, aim, spearFocus: unknown) => {
 			seen.add(id);
 			const model = t.byId.get(id);
 			if (model) {
-				count ??= advance(player, weapon);
 				hit(player, model, damage, def.knockback, origin, dir, weapon, count, item?.id);
 			}
-			stealHit(player, t, id, origin, dir, damage, weapon, () => (count ??= advance(player, weapon)), item?.id);
+			stealHit(player, t, id, origin, dir, damage, weapon, () => count, item?.id);
 		}
 	};
 	task.delay(weapon === "fan" ? FAN_CONTACT : SWORD_CONTACT, contact);
-	broadcast(player, "attack", weapon, origin, dir);
+	broadcast(player, "attack", weapon, origin, dir, count);
 });
 
 remotes.Ultimate.OnServerEvent.Connect((player, aim) => {
