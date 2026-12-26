@@ -1,0 +1,4 @@
+interface:
+  display_name: "拐將城武器動作"
+  short_description: "依參考影片製作拐將城武器連擊，實測姿勢、出手時機和八項打擊感"
+  default_prompt: "用 $lord-city-combat-motion 依照參考影片調整拐將城的武器普攻，並在 Studio 實測。"
