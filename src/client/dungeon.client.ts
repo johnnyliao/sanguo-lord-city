@@ -140,7 +140,7 @@ function drawMenu(): void {
 		rewardLine.Text = "通關獎勵依評分：" + (["S", "A", "B", "C"] as DungeonGrade[])
 			.map((g) => {
 				const r = getDungeonRewardForGrade(g, def);
-				return string.format('<font color="#%s">%s</font> %d金%d碎片', GRADE_COLORS[g].ToHex(), g, r.gold, r.shards);
+				return string.format('<font color="#%s">%s</font> %d金%d碎%d經', GRADE_COLORS[g].ToHex(), g, r.gold, r.shards, r.xp);
 			})
 			.join("　");
 	}
@@ -381,7 +381,8 @@ function drawResult(): void {
 	gradeWord.Text = r.grade;
 	gradeWord.TextColor3 = GRADE_COLORS[r.grade] ?? WHITE;
 	resultStats.Text = string.format("死亡 %d 次\n通關時間 %s", r.deaths, clock(r.clearSeconds));
-	resultReward.Text = r.limited ? "今天的獎勵已經領完了" : string.format("+%d 金幣 / +%d 碎片", r.gold, r.shards);
+	const xpSuffix = (r.xp ?? 0) > 0 ? string.format(" / +%d 經驗", r.xp!) : "";
+	resultReward.Text = r.limited ? "今天的獎勵已經領完了" : string.format("+%d 金幣 / +%d 碎片%s", r.gold, r.shards, xpSuffix);
 	resultReward.TextColor3 = r.limited ? WHITE : YELLOW;
 }
 

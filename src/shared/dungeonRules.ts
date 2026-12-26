@@ -90,7 +90,7 @@ export function computeDungeonGrade(deaths: number, def: DungeonDef = DEFAULT_DE
 	return "C";
 }
 
-export function getDungeonRewardForGrade(grade: DungeonGrade, def: DungeonDef = DEFAULT_DEF): { gold: number; shards: number } {
+export function getDungeonRewardForGrade(grade: DungeonGrade, def: DungeonDef = DEFAULT_DEF): { gold: number; shards: number; xp: number } {
 	return def.rewards.gradeRewards[grade];
 }
 

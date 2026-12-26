@@ -1,4 +1,4 @@
-import { LORD_MAX_LEVEL } from "shared/rank";
+import { LORD_MAX_LEVEL, lordCombatStats, newlyUnlockedMilestones, rankFor } from "shared/rank";
 import { play } from "./sfx";
 import { frame, text } from "./ui";
 
@@ -67,7 +67,7 @@ function flare(root: BasePart) {
 	p.Emit(85);
 }
 
-export function levelBurst(player: Player, level: number) {
+export function levelBurst(player: Player, level: number, beforeLevel?: number) {
 	play("levelDrum");
 	play("levelLow");
 	task.delay(0.14, () => play("levelMid"));
@@ -82,15 +82,21 @@ export function levelBurst(player: Player, level: number) {
 	screen.Name = "LordLevelUp";
 	screen.DisplayOrder = 15;
 	screen.Parent = ui;
-	debris.AddItem(screen, 2.1);
+	const stats = lordCombatStats(level);
+	const gained = newlyUnlockedMilestones(beforeLevel ?? math.max(1, level - 1), level);
+	const hasMilestone = gained.size() > 0;
+	const hpPct = math.round((stats.hpMult - 1) * 100);
+	const atkPct = math.round((stats.attackMult - 1) * 100);
+	const holdSeconds = hasMilestone ? 2.8 : 2.1;
+	debris.AddItem(screen, holdSeconds + 0.5);
 	const banner = new Instance("CanvasGroup");
 	banner.AnchorPoint = center;
 	banner.Position = UDim2.fromScale(0.5, 0.26);
-	banner.Size = UDim2.fromScale(0.8, 0.19);
+	banner.Size = UDim2.fromScale(0.84, hasMilestone ? 0.24 : 0.2);
 	banner.BackgroundTransparency = 1;
 	banner.Parent = screen;
 	const limit = new Instance("UISizeConstraint");
-	limit.MaxSize = new Vector2(480, 92);
+	limit.MaxSize = new Vector2(520, hasMilestone ? 126 : 98);
 	limit.Parent = banner;
 	const scale = new Instance("UIScale");
 	scale.Scale = 0.35;
@@ -106,11 +112,18 @@ export function levelBurst(player: Player, level: number) {
 			new NumberSequenceKeypoint(0.75, 0), new NumberSequenceKeypoint(1, 1)]);
 		fade.Parent = band;
 	}
-	const title = text(banner, (level === LORD_MAX_LEVEL ? "主公滿級" : "主公升級") + "  Lv." + level,
-		UDim2.fromScale(0.68, 0.5), UDim2.fromScale(0.5, 0.35), center);
+	const rankName = rankFor(level).name;
+	const title = text(banner, (level === LORD_MAX_LEVEL ? "主公滿級" : "Lv." + level + " 戰力提升！") + "  " + rankName,
+		UDim2.fromScale(0.82, hasMilestone ? 0.36 : 0.46), UDim2.fromScale(0.5, hasMilestone ? 0.25 : 0.33), center);
 	title.TextColor3 = gold;
-	text(banner, "血量全滿   ◆   大招就緒", UDim2.fromScale(0.57, 0.24), UDim2.fromScale(0.5, 0.76), center);
-	task.delay(1.6, () => {
+	const boostLine = string.format("血量 +%d%% ・ 攻擊 +%d%%   ◆   血量全滿・大招就緒", hpPct, atkPct);
+	text(banner, boostLine, UDim2.fromScale(0.84, hasMilestone ? 0.22 : 0.26), UDim2.fromScale(0.5, hasMilestone ? 0.56 : 0.74), center);
+	if (hasMilestone) {
+		const unlockText = gained.map((m) => "解鎖【" + m.rankName + "】被動：" + m.label + "！").join(" ");
+		const badge = text(banner, unlockText, UDim2.fromScale(0.88, 0.24), UDim2.fromScale(0.5, 0.82), center);
+		badge.TextColor3 = Color3.fromRGB(130, 255, 198);
+	}
+	task.delay(holdSeconds, () => {
 		if (screen.Parent) tween.Create(banner, new TweenInfo(0.38), { GroupTransparency: 1, Position: UDim2.fromScale(0.5, 0.19) }).Play();
 	});
 }
