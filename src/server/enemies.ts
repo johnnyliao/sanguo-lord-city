@@ -1020,8 +1020,8 @@ function nudgeEnemy(e: Enemy, velocity: Vector3, now: number): void {
 }
 
 /** Keep the humanoid upright. A committed swing resists light taps. "nudge" works at any time (nudgeEnemy). */
-export function knockEnemy(model: Model, velocity: Vector3, force: "light" | "heavy" | "nudge" = "light", pullCenter?: Vector3, attacker?: Player): void {
-	const heavy = force !== "light";
+export function knockEnemy(model: Model, velocity: Vector3, force: "light" | "gust" | "heavy" | "nudge" = "light", pullCenter?: Vector3, attacker?: Player): void {
+	const heavy = force === "heavy";
 	const e = enemies.get(model);
 	if (!e || e.dead || e.humanoid.Health <= 0) return;
 	const now = os.clock();
@@ -1044,7 +1044,9 @@ export function knockEnemy(model: Model, velocity: Vector3, force: "light" | "he
 	e.humanoid.Move(Vector3.zero);
 	e.root.AssemblyAngularVelocity = Vector3.zero;
 	const flat = new Vector3(velocity.X, 0, velocity.Z);
-	const impulse = flat.mul(heavy ? 0.82 : 0.29);
+	// Sustain a light gust through the existing recoil. Ground friction cancels a one-frame impulse.
+	const impulse = flat.mul(heavy ? 0.82 : force === "gust" ? 0.56 : 0.29);
+	if (force === "gust") e.nudge = { velocity: impulse, until: e.stunUntil };
 	if (heavy && attacker && !pullCenter && flat.Magnitude > 0) {
 		const axis = flat.Unit;
 		e.stunUntil = now + 0.42;

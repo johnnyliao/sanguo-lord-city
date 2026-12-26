@@ -209,7 +209,7 @@ function basicBurst(attacker: Model | undefined, count: number, hit: StrokeHit) 
 }
 
 const pool: { spark: ParticleEmitter; chip: ParticleEmitter }[] = [];
-function sparks(point: Vector3, color: Color3, heavy: boolean, basic: boolean) {
+function sparks(point: Vector3, color: Color3, heavy: boolean, basic: boolean, fan = false) {
 	let pair = pool.pop();
 	if (!pair) {
 		const a = new Instance("Attachment");
@@ -250,6 +250,7 @@ function sparks(point: Vector3, color: Color3, heavy: boolean, basic: boolean) {
 	emitter.Speed = crisp ? new NumberRange(16, clean && heavy ? 40 : 30) : new NumberRange(10, 39);
 	emitter.Emit(clean ? (heavy ? 12 : 9) : heavy ? 36 : 12);
 	if (!clean) item.chip.Emit(heavy ? 12 : 3);
+	else if (fan) item.chip.Emit(heavy ? 5 : 2);
 	task.delay(0.4, () => {
 		if (pool.size() < 12) pool.push(item);
 		else emitter.Parent?.Destroy();
@@ -556,7 +557,7 @@ export function predictImpact(target: Model, point: Vector3, id: string | undefi
 	sparks(point, oldHitFx() ? look.tint : look.colour, heavy, true);
 }
 
-/** `count`: 0 ultimate, 1..4 combo (sword and spear: 1..5), -10..-29 tick -count-10 of the sword ultimate, -30..-49 tick -count-30 of the fan beam, <= -50 tick -count-50 of the spear array (each gives its own full hit). */
+/** `count`: 0 ultimate, 1..5 combo, -10..-29 tick -count-10 of the sword ultimate, -30..-49 tick -count-30 of the fan beam, <= -50 tick -count-50 of the spear array (each gives its own full hit). */
 export function impact(target: Model | undefined, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number, kill: boolean, source?: Model) {
 	const root = count <= -10 && source === undefined ? target?.FindFirstChild("HumanoidRootPart") : undefined;
 	contact(target, root?.IsA("BasePart") ? chestOf(root) : point, id, weapon, count, kill, source);
@@ -568,7 +569,8 @@ let stormAt = 0;
 
 function contact(target: Model | undefined, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number, kill: boolean, source: Model | undefined) {
 	const now = os.clock();
-	const predAt = target !== undefined && source === undefined && count > 0 ? predictedHits.get(target) : undefined;
+	const fanHit = weapon === "fan" && count > 0;
+	const predAt = !fanHit && target !== undefined && source === undefined && count > 0 ? predictedHits.get(target) : undefined;
 	const wasPredicted = predAt !== undefined && now - predAt <= PREDICT_WINDOW;
 	if (wasPredicted && target !== undefined) predictedHits.delete(target);
 	const attacker = source ?? me.Character;
@@ -648,7 +650,7 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 	if (beam !== undefined) return;
 	const basic = count > 0;
 	const colour = red === SPEAR_HITS.thunder ? THUNDER_ICE : red?.tint ?? markColour(weapon, tier);
-	if (wave === undefined) { if (!wasPredicted || kill) sparks(point, basic && !oldHitFx() ? colour : tint, heavy, basic); }
+	if (wave === undefined) { if (!wasPredicted || kill) sparks(point, basic && !oldHitFx() ? colour : tint, heavy, basic, fanHit); }
 	else streaks(point, finisher);
 	// Ultimate hits (count 0) already sit inside the ultimate's own large bursts.
 	if (basic) {
@@ -660,14 +662,15 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 			tip: weapon === "spear" && count === 5 && !source ? spearTip(attacker) : undefined,
 		});
 	}
-	// The ray star belongs to the ultimates (and the old look): a basic hit is shown by its mark, and only counts its combo.
-	const rays = basic && !oldHitFx() ? 0 : 3;
+	// A small glint at the centre of the fan mark. Keep the combo label at its usual size.
+	const glint = fanHit && !oldHitFx();
+	const rays = basic && !glint && !oldHitFx() ? 0 : 3;
 	if (rays === 0 && count <= 1) return;
 	const star = takeStar();
 	const reach = wave === undefined ? (heavy ? 8 : 5) : finisher ? 11 : (heavy ? 7 : 4.2) + wave * 0.2;
 	star.gui.Size = UDim2.fromScale(reach, reach);
 	const camera = world.CurrentCamera;
-	star.anchor.WorldPosition = point.add(camera ? camera.CFrame.RightVector.mul(direction*0.65) : Vector3.zero);
+	star.anchor.WorldPosition = point.add(camera && !glint ? camera.CFrame.RightVector.mul(direction*0.65) : Vector3.zero);
 	if (wave !== undefined) {
 		const core = star.core;
 		core.Size = UDim2.fromScale(finisher ? 0.3 : 0.22, finisher ? 0.3 : 0.22);
@@ -679,7 +682,7 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 	}
 	for (let i = 0; i < rays; i++) {
 		const { frame, falloff, quick, slow } = star.rays[i];
-		frame.Size = UDim2.fromScale(i === 0 ? 1 : 0.62, i === 0 ? 0.05 : 0.032);
+		frame.Size = UDim2.fromScale((i === 0 ? 1 : 0.62) * (glint ? 0.43 : 1), i === 0 ? 0.05 : 0.032);
 		frame.Rotation = direction * (-28 + i * 60);
 		frame.BackgroundTransparency = 0;
 		frame.BackgroundColor3 = red?.ray ?? Color3.fromRGB(255,249,223);
@@ -689,7 +692,7 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 			new ColorSequenceKeypoint(1, tint),
 		]);
 		frame.Visible = true;
-		(wave !== undefined && !finisher ? quick : slow).Play();
+		(glint || (wave !== undefined && !finisher) ? quick : slow).Play();
 	}
 	if (count > 1) {
 		if (attacker) {

@@ -14,7 +14,7 @@ import { OUTLINE, TOY } from "./hudArt";
 // Field combat input + HUD. InputContext / InputAction (not ContextActionService): Attack = left mouse / J / gamepad R2 / touch button,
 // Ultimate = L / gamepad Y / touch button. Basics assist nearby enemies. Ultimates use facing. Visuals play locally at once, then the remote is fired;
 // the server validates and decides hits.
-import { ATTACKS, attackHits, BODY_RADIUS, FAN_CONTACT, inLine, meleeGap, MELEE_HEIGHT, SPEAR_CONTACT, spearHits, SWORD_CONTACT, type Target, ULTIMATES } from "shared/fieldCombat";
+import { ATTACKS, attackHits, BODY_RADIUS, meleeGap, MELEE_HEIGHT, SPEAR_CONTACT, spearHits, SWORD_CONTACT, type Target, ULTIMATES } from "shared/fieldCombat";
 import { STORM_TIME } from "shared/thousandSlashes";
 import { BEAM_LOCK } from "shared/chargedBeam";
 import { getFieldRemotes } from "shared/fieldNet";
@@ -189,15 +189,15 @@ function doAttack(): void {
 	const { dir: aim, target } = assistAttack(weapon, root, facing, enemies, stroke);
 	fieldFx.play(player.UserId, "attack", weapon, root.Position, aim, stroke);
 	remotes.Attack.FireServer(aim, target);
+	// A projectile can still miss after launch. Play feedback when the server reports contact.
+	if (weapon === "fan") return;
 	const swingWeapon = weapon;
 	const swingArm = currentArmId;
 	const swingStroke = stroke;
 	const delay =
 		swingWeapon === "spear"
 			? SPEAR_STROKES[(swingStroke ?? 1) - 1].contacts[0] ?? SPEAR_CONTACT
-			: swingWeapon === "fan"
-				? FAN_CONTACT
-				: SWORD_CONTACT;
+			: SWORD_CONTACT;
 	task.delay(delay, () => {
 		if (player.GetAttribute("Capturing") || player.GetAttribute("FieldStunned")) return;
 		const curRoot = player.Character?.FindFirstChild("HumanoidRootPart");
@@ -220,9 +220,7 @@ function doAttack(): void {
 		const hitIds =
 			swingWeapon === "spear"
 				? spearHits(SPEAR_STROKES[(swingStroke ?? 1) - 1], origin, aim, list)
-				: swingWeapon === "fan"
-					? list.filter((t) => new Vector3(t.pos.X - origin.X, 0, t.pos.Z - origin.Z).Dot(aim) >= 0 && inLine(origin, aim, t, 12, ATTACKS.fan.width)).map((t) => t.id)
-					: attackHits(swingWeapon, origin, aim, list);
+				: attackHits(swingWeapon, origin, aim, list);
 		for (const id of hitIds) {
 			const model = byId.get(id);
 			const part = model?.PrimaryPart;

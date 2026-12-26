@@ -173,7 +173,7 @@ function hit(player: Player, model: Model, damage: number, knock: number, from: 
 	if (root && hum && before > hum.Health && knock > 0) {
 		// The spear's knockback comes with its stroke (and its ultimate); sword and fan throw on their finishers.
 		const power = finisher && weapon !== "spear" ? 38 : knock;
-		knockEnemy(model, knockbackVelocity(from, root.Position, look, buddy === "zhangfei" ? power * 1.2 : power), count === 0 || finisher ? "heavy" : "light", undefined, player);
+		knockEnemy(model, knockbackVelocity(from, root.Position, look, buddy === "zhangfei" ? power * 1.2 : power), count === 0 || finisher ? "heavy" : weapon === "fan" ? "gust" : "light", undefined, player);
 	}
 }
 

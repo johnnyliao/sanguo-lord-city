@@ -128,6 +128,8 @@ export interface BladeStroke {
 	lift?: number;
 	/** Use the animated stance under the current root, even across chained swings and turns. */
 	followFeet?: boolean;
+	/** Outward angle of the lead step, measured from the direction of aim. */
+	strideAngle?: number;
 	/** One outward turn after contact. Keep the aim and physical root fixed. */
 	spin?: boolean;
 	/** Degrees the rear heel lifts in the step; default 40. */
@@ -1211,7 +1213,8 @@ export function createBladePose(body: Model, blade: BasePart, bladeWeld: Weld, t
 						synced = leftSynced.Lerp(CFrame.lookAlong(new Vector3(at.X, sole, at.Z), flat.Unit, upv), math.clamp(stepAmount, 0, 1));
 					}
 				}
-				const position = synced.Position.add(fwd.mul(stepNow * scale)).add(upv.mul(lift));
+				const stride = stroke?.strideAngle === undefined ? fwd : yawR(math.rad(stroke.strideAngle)).VectorToWorldSpace(fwd);
+				const position = synced.Position.add(stride.mul(stepNow * scale)).add(upv.mul(lift));
 				plan.push([leftLeg, new CFrame(position).mul(yawR(math.rad(K.stepOut) * math.min(stepAmount, 1))).mul(synced.Rotation), true]);
 			}
 		}

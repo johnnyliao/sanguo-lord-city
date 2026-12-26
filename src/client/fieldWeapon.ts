@@ -65,7 +65,7 @@ for (const kind of ["fan", "sword"] as const) {
 }
 
 export interface WeaponSwing {
-	/** Plays cut `n` (fan 1..4, sword and spear 1..5) of the combo. `ultimate` (spear): the lance thrust. */
+	/** Plays cut `n` (1..5) of the combo. `ultimate` (spear): the lance thrust. */
 	play: (n: number, ultimate?: boolean) => void;
 	/** Sword only: plays entry `index` of STORM_STROKES (the ultimate). */
 	barrage?: (index: number) => void;
@@ -157,11 +157,11 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 	fan.SetAttribute("BladeDir", Vector3.yAxis);
 	fan.SetAttribute("EdgeDir", Vector3.zAxis);
 	fan.SetAttribute("BladeEnd", new Vector3(0, 1.4, 0));
-	// Basic cuts draw a curved sweep of their own; the Trail (straight kinks at this speed) is left to the beam.
-	let basic = false;
+	// Keep the tip close to the hand path. The wider arc carries the cast forward.
+	const beamLife = tip?.IsA("Trail") ? tip.Lifetime : 0.15;
 	let swingNo = 0;
 	let swingAge = 0;
-	const pose = createBladePose(model, fan, weld, fan, { onSlash: (active) => ribbon(active && !basic) });
+	const pose = createBladePose(model, fan, weld, fan, { onSlash: ribbon });
 	const carry = fanIdleFor(held);
 	if (carry) carry.attacking = () => pose.isPlaying();
 	const sweepFan = (n: number) => {
@@ -213,14 +213,14 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 			if (clock !== undefined) last = clock.time;
 			held3 = undefined;
 			pose.setStrain(undefined);
-			basic = true;
+			if (tip?.IsA("Trail")) tip.Lifetime = n === FAN_COMBO.size() ? 0.11 : 0.075;
 			carry?.release();
 			pose.playStroke(FAN_COMBO[n - 1]);
 			sweepFan(n);
 		},
 		channel: () => {
 			if (clock !== undefined) last = clock.time;
-			basic = false;
+			if (tip?.IsA("Trail")) tip.Lifetime = beamLife;
 			swingNo++;
 			carry?.release();
 			pose.playStroke(FAN_BEAM);
