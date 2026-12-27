@@ -35,7 +35,7 @@ Roblox 遊戲：主公帶三國武將回城產金幣，玩家互相偷武將。
 - 截圖給使用者：用 `tools/snap-studio.ps1 -Name <檔名>`（把 Studio 視窗存成 PNG 到 `scratch-shots/`），先用 execute_luau 擺好鏡頭。
 - 上傳圖片：`upload_image` 只吃 http 網址。在圖檔資料夾開臨時 http 伺服器（例如 `python -m http.server 8765`），傳 `http://localhost:8765/xxx.png`，用完關掉。新上傳的圖要等 Roblox 處理完才會顯示（期間是空白或方框）。
 - 3D 生成：`generate_mesh`（文字描述）效果較好；`generate_material` 可做材質。
-- **除錯屬性和測試物件只在 Play 中設**，不可留在編輯模式（會被存進場景）。Workspace 的 `DebugQuickStart=2` 是要保留的，不要刪。
+- **除錯屬性和測試物件只在 Play 中設**，不可留在編輯模式（會被存進場景）。場景檔不保留 `DebugQuickStart`（12-25 起移除，按 Play 會進教學）。要跳過教學時，由同一支腳本在 Edit 設 `DebugQuickStart=2` → 啟動 Play → 馬上在 Edit 清成 nil（出錯也要清），期間不可存場景。
 
 ## Roblox 3D 美術流程更新（優先於前文衝突條文）
 
