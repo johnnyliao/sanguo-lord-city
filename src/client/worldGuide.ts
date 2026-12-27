@@ -224,7 +224,7 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 			tip = "本命武將偷不走，也不能分解。";
 		} else if (step === "roster") {
 			heading = "1/3  找到每分鐘收入";
-			message = "點左上「武將」，看看駐城每分鐘賺幾金。";
+			message = "點左上「武將」，看看守城每分鐘賺幾金。";
 			tip = "看完關掉武將庫，我們就出發。";
 		} else if (step === "gate") {
 			heading = "1/3  守城";
@@ -258,7 +258,7 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 			tip = "剛挨打要等五秒。押送武將時不能傳送。";
 		} else {
 			heading = "3/3  出征完成";
-			message = recruited ? "點「武將」！選「賺金幣」派人駐城，收回後就能選「打怪」。" : atMarket ? "回到市集了！想換兵器就去找馬超。" : voice.end;
+			message = recruited ? "點「武將」！選「守城」讓武將賺金幣，收回後就能選「隨行」。" : atMarket ? "回到市集了！想換兵器就去找馬超。" : voice.end;
 			choice = "我自己來！";
 		}
 		if (smallTalk > 0) {

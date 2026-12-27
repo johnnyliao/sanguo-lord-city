@@ -116,8 +116,8 @@ scale.Parent = panel;
 
 let open = false;
 let roster: CityRoster | undefined;
-type Page = "賺金幣" | "打怪" | "異變";
-let page: Page = "賺金幣";
+type Page = "守城" | "隨行" | "異變";
+let page: Page = "守城";
 const AMBER = Color3.fromHex("ffca54");
 const TEAL = Color3.fromHex("56e3ca");
 const LILAC = Color3.fromHex("d7adff");
@@ -152,7 +152,7 @@ function setOpen(value: boolean): void {
 	closeMerge();
 	if (open !== value) cue("click");
 	book = false;
-	page = "賺金幣";
+	page = "守城";
 	choosing = false;
 	open = value;
 	scrollTop = 0;
@@ -185,7 +185,7 @@ function confirmText(r: CityRoster, action: Pending): string {
 	const full = r.slots.size() >= r.slotCapacity && !r.slots.includes(action.uid);
 	const swap = full && occupant !== undefined ? `（${nameOfUid(r, occupant)} 回來休息）` : "";
 	const landing = landingIndex(cityOf(r).slots, action.uid, action.slot);
-	return `${nameOfUid(r, action.uid)} 去第 ${landing + 1} 格賺錢？${swap}`;
+	return `${nameOfUid(r, action.uid)} 去第 ${landing + 1} 格守城？${swap}`;
 }
 
 function sendPending(action: Pending): void {
@@ -262,8 +262,8 @@ function groupKey(r: CityRoster, g: OwnedGeneral) {
 function buildStock(r: CityRoster): void {
 	const keys = new Array<string>();
 	const groups = new Map<string, OwnedGeneral[]>();
-	const earning = page === "賺金幣";
-	const battle = page === "打怪";
+	const earning = page === "守城";
+	const battle = page === "隨行";
 	const candidates = page === "異變" ? r.generals : stockOf(r);
 	for (const g of candidates) {
 		if (earning && g.instanceId === r.companionId) continue;
@@ -305,8 +305,8 @@ function buildStock(r: CityRoster): void {
 	layout.Parent = scroll;
 
 	if (stock.size() === 0) {
-		const hint = earning && r.companionId ? "先到「打怪」收回夥伴，或出城收服武將" :
-			battle && r.slots.size() > 0 ? "先到「賺金幣」收回武將，就能帶他打怪" : "出城收服更多武將吧！";
+		const hint = earning && r.companionId ? "先到「隨行」收回夥伴，或出城收服武將" :
+			battle && r.slots.size() > 0 ? "先到「守城」收回武將，就能讓他隨行" : "出城收服更多武將吧！";
 		caption(scroll, hint, 6, 13, panelWidth - 52, 21, MUTED);
 		return;
 	}
@@ -332,12 +332,12 @@ function buildStock(r: CityRoster): void {
 		const x = w - bw - 8;
 		const space = x - start - (count > 1 ? 54 : 8);
 		const title = titleOf(g) + (g.bound ? "・本命" : "") + (count > 1 ? expanded.has(key) ? " #" + g.uid.sub(1, 5) : " ×" + count : "");
-		const status = active ? "隨行中" : r.slots.includes(g.uid) ? "賺錢中" : country;
+		const status = active ? "隨行中" : r.slots.includes(g.uid) ? "守城中" : country;
 		const detail = battle ? SUPPORT[g.charId] ?? "普攻協戰" : active ? "隨行時不賺錢" : `每分鐘 +${goldPerMin(g.mutationId)} 金`;
 		caption(line, title, start, rowHeight / 2 - 22, space, 22, GOLD_TEXT, true);
 		caption(line, `${status}  ·  ${detail}`, start, rowHeight / 2 + 2, space, 18, active ? MINT : MUTED, true);
-		const label = earning ? r.slots.size() < r.slotCapacity ? "派去賺錢" : "換人" :
-			battle ? active ? "收回" : r.companionId ? "換他上" : "一起打怪" : "查看";
+		const label = earning ? r.slots.size() < r.slotCapacity ? "守城" : "換人" :
+			battle ? active ? "收回" : r.companionId ? "換他上" : "隨行" : "查看";
 		const btn = actionButton(line, label, x, y, bw, bh, earning ? AMBER : battle ? TEAL : LILAC);
 		btn.Name = page === "異變" ? "Merge" : "Choose";
 		btn.Activated.Connect(() => {
@@ -383,7 +383,7 @@ function buildConfirm(r: CityRoster, action: Pending): void {
 	const back = preview.after === undefined;
 	const cancel = command(bar, back ? "返回" : "取消", 12, extra + 80, back ? w - 24 : bw, 46, EDGE, 19);
 	if (!back) {
-		const label = action.kind === "assign" ? "去賺錢" : action.kind === "recall" ? "收回" : "解鎖";
+		const label = action.kind === "assign" ? "守城" : action.kind === "recall" ? "收回" : "解鎖";
 		actionButton(bar, label, bw + 24, extra + 80, bw, 46, AMBER).Activated.Connect(() => sendPending(action));
 	}
 	cancel.Activated.Connect(() => {
@@ -461,7 +461,7 @@ function render(): void {
 	const bankW = panelWidth - bankX - 132;
 	caption(panel, `金幣 ${r.gold}`, bankX, (head - 21) / 2, compact ? bankW : bankW / 2, 21, GOLD_TEXT);
 	if (!compact) caption(panel, `每分鐘 +${r.incomePerMin} 金`, bankX + bankW / 2, (head - 21) / 2, bankW / 2, 21, MINT);
-	const tabs: Page[] = ["賺金幣", "打怪", "異變"];
+	const tabs: Page[] = ["守城", "隨行", "異變"];
 	const width = math.floor((panelWidth - 48) / 3);
 	for (let i = 0; i < tabs.size(); i++) {
 		const target = tabs[i];
@@ -477,7 +477,7 @@ function render(): void {
 			render();
 		});
 	}
-	const earning = page === "賺金幣";
+	const earning = page === "守城";
 	if (r.slots.size() < r.slotCapacity) selected = undefined;
 	else choosing = false;
 	const swap = selected;
@@ -489,12 +489,12 @@ function render(): void {
 	stockHeight = panel.Size.Y.Offset - stockTop - (short ? 6 : 14);
 	const rows = math.clamp(math.floor((stockHeight + 6) / 60), 1, 7);
 	rowHeight = math.clamp(math.floor((stockHeight + 6) / rows) - 6, 54, 76);
-	const hint = pending ? "確認安排" : choosing ? "選一位武將去賺錢" : swap ? `${nameOfUid(r, swap)} 要換下誰？` :
-		earning ? `駐城  ${r.slots.size()}/${r.slotCapacity}` : page === "打怪" ? "選一位跟你打怪，隨行時不賺錢" : "選武將查看異變或分解";
+	const hint = pending ? "確認安排" : choosing ? "選一位武將守城" : swap ? `${nameOfUid(r, swap)} 要換下誰？` :
+		earning ? `守城  ${r.slots.size()}/${r.slotCapacity}` : page === "隨行" ? "選一位武將隨行，隨行時不賺錢" : "選武將查看異變或分解";
 	caption(panel, hint, 17, top + (gap - 20) / 2, panelWidth - (swap || choosing ? 120 : 34), 20, swap ? MINT : MUTED, true);
 	if (showSlots) {
 		if (!swap) {
-			const note = compact ? `每分鐘 +${r.incomePerMin} 金` : r.slots.size() < r.slotCapacity ? "點「派去賺錢」就能駐城" : "駐城滿了，可以換人";
+			const note = compact ? `每分鐘 +${r.incomePerMin} 金` : r.slots.size() < r.slotCapacity ? "守城的武將每分鐘都會賺金幣" : "守城滿了，可以換人";
 			const tip = caption(panel, note, 124, top + (gap - 18) / 2, panelWidth - 142, 18, MINT);
 			tip.TextXAlignment = Enum.TextXAlignment.Right;
 		}
