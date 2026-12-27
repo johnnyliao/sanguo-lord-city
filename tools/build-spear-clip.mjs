@@ -387,6 +387,39 @@ function obbPenetration(F, butt, tip, samples = 40) {
   return { maxPen, worstPart };
 }
 
+// ---------------- Stroke 5 (whirl): one-handed 360° horizontal sweep, right hand slid toward the butt ----------------
+// Frames 0..46 (strokes 1..4 and the stroke-4 end pose) are generated exactly as before. After frame 46 the arms, the spear
+// direction and the grip shift follow this choreography; the body turn, lean and footwork of stroke 5 stay as they were.
+// Hand targets are in UpperTorso local space, spear azimuth / elevation in UpperTorso local space too (az -80 = across the
+// front toward the left, the two-handed bar direction), grip shift as a share of the spear length toward the butt.
+const H5_START = 46;
+// The choreography is authored through frame 80 and ends on the original carry targets.
+// Grip shift peaks at 0.15: 0.34 -> 0.19 along the shaft, the rear fifth, still ~1 stud of butt behind the fist.
+const H5_KEYS = [
+  //  f    rHx    rHy    rHz     lHx    lHy    lHz    spAz  spEl  shift
+  [46.0,  0.88,  1.32, -0.92,   0.04,  1.72, -1.42,  -80,   6,   0.00], // = stroke 4 end (overridden by the original pose)
+  [48.0,  1.02,  1.02, -0.98,  -0.62,  1.42, -1.22,  -80,   3,   0.05], // left hand lets go, swings out to the left
+  [50.0,  1.10,  0.66, -1.04,  -1.30,  0.92, -0.62,  -80,   0,   0.11], // lowering to chest height, left arm opening
+  [52.0,  1.12,  0.42, -1.08,  -1.62,  0.46,  0.10,  -80,  -2,   0.15], // one-hand grip on the rear section, left arm out to the side
+  [54.5,  1.12,  0.36, -1.10,  -1.70,  0.34,  0.50,  -80,  -2,   0.15], // left arm back for balance, sweep accelerating
+  [57.0,  1.10,  0.34, -1.12,  -1.70,  0.30,  0.60,  -80,  -2,   0.15], // CONTACT 5: horizontal sweep through the front
+  [60.0,  1.08,  0.34, -1.12,  -1.70,  0.30,  0.58,  -80,  -2,   0.15], // follow-through
+  [63.0,  1.06,  0.36, -1.10,  -1.70,  0.30,  0.54,  -80,  -1,   0.15], // sweep ends
+  [66.0,  1.04,  0.34, -1.08,  -1.70,  0.28,  0.48,  -80,   0,   0.14], // hold, then recover along the left side
+  [69.0,  1.02,  0.10, -1.10,  -1.72,  0.05,  0.05,  -70,  -6,   0.10], // left arm stays wide on the left
+  [72.0,  1.06, -0.25, -1.00,  -1.66, -0.25, -0.45,  -40, -14,   0.06], // left hand comes forward outside the left hip
+  [75.0,  1.10, -0.58, -0.70,  -1.48, -0.55, -0.75,   -2, -17,   0.02], // settling
+  [78.0,  1.12, -0.78, -0.30,  -1.22, -0.76, -0.40,   12, -18,   0.00],
+  [80.0,  1.12, -0.82, -0.22,  -1.12, -0.82, -0.22,   14, -18,   0.00], // = original carry idle
+];
+const H5T = H5_KEYS.map(k => k[0]);
+function sampleH5(f) {
+  const out = [];
+  for (let c = 1; c < H5_KEYS[0].length; c++) out.push(pchipEval(H5T, H5_KEYS.map(k => k[c]), f));
+  return out;
+}
+const lerp3 = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+
 // ---------------- Build All Rows ----------------
 const totalRows = NF * SUB + 1;
 const rows = [];
@@ -425,10 +458,24 @@ for (let r = 0; r < totalRows; r++) {
   const rArm = solveArmIKLocal([1.0, 0.563, 0], [rHx, rHy, rHz], [0.85, -0.55, 0.35]);
   const lArm = solveArmIKLocal([-1.0, 0.563, 0], [lHx, lHy, lHz], [-0.85, -0.55, 0.35]);
 
+  // Stroke 5: right hand alone on the rear section, left arm released to the side and back for balance.
+  let gripShift = 0;
+  let armR = rArm, armL = lArm;
+  let h5Dir;
+  if (f > H5_START) {
+    const [hRx, hRy, hRz, hLx, hLy, hLz, spAz, spEl, shift] = sampleH5(f);
+    armR = solveArmIKLocal([1.0, 0.563, 0], [hRx, hRy, hRz], [0.85, -0.55, 0.35]);
+    // Balance arm: elbow points out to the left and back, so the upper arm stays off the torso (pole blended in 46..49).
+    const pw = smooth((f - H5_START) / 3) * (1 - smooth((f - 74) / 6));
+    const lPole = unit(lerp3([-0.85, -0.55, 0.35], [-1.0, -0.1, 0.6], pw));
+    armL = solveArmIKLocal([-1.0, 0.563, 0], [hLx, hLy, hLz], lPole);
+    gripShift = Math.max(0, shift);
+    h5Dir = { local: dirOf(spAz, spEl) };
+  }
   const qs = [
     R, W, qNeck,
-    rArm[0], rArm[1], rArm[2],
-    lArm[0], lArm[1], lArm[2],
+    armR[0], armR[1], armR[2],
+    armL[0], armL[1], armL[2],
     rLeg[0], rLeg[1], rLeg[2],
     lLeg[0], lLeg[1], lLeg[2],
   ];
@@ -442,6 +489,12 @@ for (let r = 0; r < totalRows; r++) {
   const barDir = unit(sub(lHand, rHand));
   const w2 = smooth(twoHandW);
   const spDir = w2 >= 0.999 ? barDir : w2 <= 0.001 ? carryDir : unit(add(mul(barDir, w2), mul(carryDir, 1 - w2)));
+  let spearDir = spDir;
+  if (h5Dir !== undefined) {
+    // Authored in the UpperTorso frame, so the shaft stays across the front while the body whirls.
+    const U = F.R[1];
+    spearDir = mv(U, h5Dir.local[0], h5Dir.local[1], h5Dir.local[2]);
+  }
 
   // Spear quaternion in RightHand frame (spear local -Z = tip, +Y = flat normal)
   const rHandQ = fromAxes(
@@ -449,7 +502,7 @@ for (let r = 0; r < totalRows; r++) {
     [F.R[5][1], F.R[5][4], F.R[5][7]],
     [F.R[5][2], F.R[5][5], F.R[5][8]],
   );
-  const spZ = mul(spDir, -1);
+  const spZ = mul(spearDir, -1);
   let spUp = [0, 1, 0];
   if (Math.abs(dot(spZ, spUp)) > 0.95) spUp = [1, 0, 0];
   const spX = unit(cross(spUp, spZ));
@@ -471,8 +524,9 @@ for (let r = 0; r < totalRows; r++) {
   prevQs = qs.map(q => q.slice());
 
   // Diagnostics
-  const butt = add(rHand, mul(spDir, -SPEAR_LEN * CLIP_GRIP));
-  const tip = add(rHand, mul(spDir, SPEAR_LEN * (1 - CLIP_GRIP)));
+  const gripAt = CLIP_GRIP - gripShift;
+  const butt = add(rHand, mul(spearDir, -SPEAR_LEN * gripAt));
+  const tip = add(rHand, mul(spearDir, SPEAR_LEN * (1 - gripAt)));
   const { maxPen, worstPart } = obbPenetration(F, butt, tip, 48);
   if (maxPen > 0.05) bodyPenFrames++;
   if (maxPen > maxBodyPen) {
@@ -482,7 +536,7 @@ for (let r = 0; r < totalRows; r++) {
   minTipFloor = Math.min(minTipFloor, tip[1] - FLOOR);
   minButtFloor = Math.min(minButtFloor, butt[1] - FLOOR);
 
-  if (twoHandW >= 0.99) {
+  if (twoHandW >= 0.99 && f <= H5_START) {
     const ab = sub(tip, butt);
     const t = clamp(dot(sub(lHand, butt), ab) / dot(ab, ab), 0, 1);
     const err = len(sub(lHand, add(butt, mul(ab, t))));
@@ -508,6 +562,8 @@ for (let r = 0; r < totalRows; r++) {
   const row = [rd(o[0]), rd(o[1]), rd(o[2])];
   for (let j = 0; j < 15; j++) row.push(rd(qs[j][0]), rd(qs[j][1]), rd(qs[j][2]), rd(qs[j][3]));
   row.push(rd(spLocalQ[0]), rd(spLocalQ[1]), rd(spLocalQ[2]), rd(spLocalQ[3]));
+  // Grip shift along the shaft toward the butt, as a share of the spear length (0 = the clip's usual grip).
+  row.push(rd(gripShift));
   rows.push(row);
 }
 
@@ -520,12 +576,12 @@ const lastSpDir = mv(mm(lastF.R[5], mat(lastRow.slice(63, 67))), 0, 0, -1);
 const carryErrDeg = acos(dot(lastSpDir, carryDir)) / D;
 
 const lines = [
-  '// Generated by tools/build-spear-clip.mjs (two-handed R15 spear 5-stroke combo with planted-foot & two-hand IK). Do not edit by hand.',
+  '// Generated by tools/build-spear-clip.mjs (R15 spear 5-stroke combo with planted-foot & two-hand IK; stroke 5 is a one-handed rear-grip 360° sweep). Do not edit by hand.',
   `export const CLIP_FPS = ${FPS};`,
   '/** Rows of CLIP_FRAMES per clip frame. */',
   `export const CLIP_SUB = ${SUB};`,
   `export const CLIP_JOINTS = ${JSON.stringify(JN)}; // R15 Motor6D names`,
-  '/** Per row (frame = row / CLIP_SUB, 0..80): LowerTorso offset x,y,z in studs at default R15 size; then x,y,z,w quaternion per CLIP_JOINTS = Motor6D.Transform rotation (identity = R15 rest pose, arms straight down, C0/C1 without rotation); then x,y,z,w of the spear in the RightHand frame. */',
+  '/** Per row (frame = row / CLIP_SUB, 0..80): LowerTorso offset x,y,z in studs at default R15 size; then x,y,z,w quaternion per CLIP_JOINTS = Motor6D.Transform rotation (identity = R15 rest pose, arms straight down, C0/C1 without rotation); then x,y,z,w of the spear in the RightHand frame; then the grip shift along the shaft toward the butt, as a share of the spear length (0 outside stroke 5). */',
   'export const CLIP_FRAMES: number[][] = [',
   ...rows.map(r => `\t[${r.join(', ')}],`),
   '];',

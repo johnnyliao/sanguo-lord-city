@@ -33,9 +33,8 @@ const TRAILS: { from: number; to: number; alpha: number; inner: number; last?: b
 	{ from: 15.5, to: 19.5, alpha: 0.05, inner: 0.5 },
 	{ from: 27.0, to: 31.0, alpha: 0.05, inner: 0.5 },
 	{ from: 38.5, to: 42.5, alpha: 0.05, inner: 0.5 },
-	// Stroke 5: overhead whirl windup ribbon (47..53) then explosive 220° finisher cleave (54.8..60.5), cleared between phases.
-	{ from: 47.0, to: 53.0, alpha: 0.28, inner: 0.65, last: true },
-	{ from: 54.8, to: 60.5, alpha: 0, inner: 0.35, last: true },
+	// Stroke 5: one ribbon over the whole one-handed 360° horizontal sweep (47..61), fading in through the release.
+	{ from: 47.0, to: 61.0, alpha: 0, inner: 0.35, last: true },
 ];
 const TRAIL_LIFE = 0.13;
 const FINISH_LIFE = 0.06;
@@ -86,7 +85,9 @@ function rowAt(i: number): CFrame[] {
 	return made;
 }
 
-function sample(frame: number): { turns: CFrame[]; offset: Vector3 } {
+const GRIP_SHIFT = SPEAR_JOINT + 4;
+
+function sample(frame: number): { turns: CFrame[]; offset: Vector3; gripShift: number } {
 	const last = CLIP_FRAMES.size() - 1;
 	const f = math.clamp(frame * CLIP_SUB, 0, last);
 	const i = math.min(math.floor(f), last - 1);
@@ -94,7 +95,8 @@ function sample(frame: number): { turns: CFrame[]; offset: Vector3 } {
 	const b = rowAt(i + 1);
 	const turns = rowAt(i).map((a, j) => a.Lerp(b[j], t));
 	const [p, q] = [CLIP_FRAMES[i], CLIP_FRAMES[i + 1]];
-	return { turns, offset: new Vector3(p[0], p[1], p[2]).Lerp(new Vector3(q[0], q[1], q[2]), t) };
+	const shift = (p[GRIP_SHIFT] ?? 0) + ((q[GRIP_SHIFT] ?? 0) - (p[GRIP_SHIFT] ?? 0)) * t;
+	return { turns, offset: new Vector3(p[0], p[1], p[2]).Lerp(new Vector3(q[0], q[1], q[2]), t), gripShift: shift };
 }
 
 function smooth(t: number): number {
@@ -110,6 +112,8 @@ interface Shown {
 	/** Spear in the hand's frame, and how far it was slid from the carry grip toward the clip's (0..1). */
 	spear: CFrame | undefined;
 	slide: number;
+	/** Stroke 5: share of the spear length the grip is slid toward the butt (0 = the clip's usual grip). */
+	gripShift: number;
 }
 
 interface Playing {
@@ -184,6 +188,8 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 	const red = model.GetAttribute("FieldWeapon") === "spear_4";
 	const reach = red ? FLAME_REACH : 1;
 	let slideBy = 0;
+	/** Length of the held spear from butt to tip (studs), to turn the clip's grip shift (a share of it) into studs. */
+	let spearLength = 0;
 	const grip = held?.FindFirstChild("RightGrip", true);
 	const shaft = grip?.Parent;
 	if (grip?.IsA("Attachment") && shaft?.IsA("BasePart") && held !== undefined) {
@@ -197,10 +203,11 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 			tip = math.max(tip, rel.Y + reach);
 		}
 		slideBy = grip.Position.Y - (butt + CLIP_GRIP * (tip - butt));
+		spearLength = tip - butt;
 	}
 
 	let playing: Playing | undefined;
-	let shown: Shown = { joints: [], spear: undefined, slide: 0 };
+	let shown: Shown = { joints: [], spear: undefined, slide: 0, gripShift: 0 };
 	let gate = 1;
 	let ribbonOn: number | undefined;
 	let saved: [Joint, CFrame][] = [];
@@ -316,8 +323,12 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 		const from = p.from?.slide ?? 0;
 		shown.spear = rel;
 		shown.slide = (from + (1 - from) * b) * p.weight;
+		// Stroke 5 slides the whole weapon toward its tip, so the fist holds the rear section; it rides the same blend in,
+		// ease out and weight as the grip slide, so letting go, switching or interrupting puts the grip back.
+		const shiftFrom = p.from?.gripShift ?? 0;
+		shown.gripShift = (shiftFrom + (sample(p.frame).gripShift - shiftFrom) * b) * p.weight;
 		const world = hand.Rotation.mul(rel);
-		return $tuple(world.RightVector, world.UpVector, slideBy * shown.slide);
+		return $tuple(world.RightVector, world.UpVector, slideBy * shown.slide + shown.gripShift * spearLength);
 	};
 
 	/** Moves the clip on to the clock's time. */
@@ -346,7 +357,7 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 
 	const stopPlaying = (): void => {
 		playing = undefined;
-		shown = { joints: [], spear: undefined, slide: 0 };
+		shown = { joints: [], spear: undefined, slide: 0, gripShift: 0 };
 		overlayWeapon(model, undefined);
 		resetRibbon();
 	};
@@ -430,7 +441,7 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 				p.rate = p.frame < contact ? math.clamp((contact - p.frame) / (contact - stroke.startFrame), RATE_MIN, RATE_MAX) : 1;
 				return;
 			}
-			const from = p !== undefined ? { joints: [...shown.joints], spear: shown.spear, slide: shown.slide } : undefined;
+			const from = p !== undefined ? { joints: [...shown.joints], spear: shown.spear, slide: shown.slide, gripShift: shown.gripShift } : undefined;
 			// A stroke that interrupts keeps the share of the legs it had; a new one takes it from the movement.
 			if (p === undefined) gate = 1;
 			drawRibbon(undefined);
