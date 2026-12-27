@@ -4,7 +4,8 @@
 import { DEFAULT_DUNGEON_ID, getDungeonDef, listDungeons, type DungeonDef, type DungeonId } from "shared/dungeons";
 import { getDungeonRemotes, type DungeonOp, type DungeonScoreRow, type DungeonStateMsg, type LobbyView } from "shared/dungeonNet";
 import { EDGE, lordSize, TOP } from "./hudLayout";
-import { getDungeonRewardForGrade, type DungeonGrade } from "shared/dungeonRules";
+import { ITEMS } from "shared/armory";
+import { DUNGEON_ITEMS, getDungeonRewardForGrade, type DungeonGrade } from "shared/dungeonRules";
 import { commas, GREEN, outlined, RED, slimBar, toy, TOY, WHITE, YELLOW } from "./hudArt";
 import { addLobbyButtons, showRecruit } from "./dungeonRecruitUi";
 import { notify } from "./notice";
@@ -274,7 +275,7 @@ const banner = new Instance("Frame");
 banner.Name = "Result";
 banner.AnchorPoint = new Vector2(0.5, 0.5);
 banner.Position = UDim2.fromScale(0.5, 0.42);
-banner.Size = UDim2.fromOffset(360, 210);
+banner.Size = UDim2.fromOffset(360, 240);
 banner.Visible = false;
 toy(banner, TOY.violet, new UDim(0, 20), 4);
 banner.Parent = hud;
@@ -284,6 +285,10 @@ const gradeWord = outlined(banner, "", 64, UDim2.fromOffset(120, 84), UDim2.from
 const resultStats = outlined(banner, "", 20, UDim2.fromOffset(190, 60), UDim2.fromOffset(150, 66));
 resultStats.TextXAlignment = Enum.TextXAlignment.Left;
 const resultReward = outlined(banner, "", 20, UDim2.fromOffset(320, 32), UDim2.fromOffset(20, 160), YELLOW);
+
+const resultItems = outlined(banner, "", 16, UDim2.fromOffset(320, 24), UDim2.fromOffset(20, 194), Color3.fromRGB(169, 255, 204));
+resultItems.TextScaled = true;
+new Instance("UITextSizeConstraint", resultItems).MaxTextSize = 16;
 
 function layout(): void {
 	// 入口面板在自己的畫面裡，用那個畫面的大小；沒開啟的畫面大小可能是舊的。
@@ -368,6 +373,7 @@ function drawResult(): void {
 	banner.Visible = r !== undefined;
 	if (r === undefined) return;
 	drawScoreboard(r.scoreboard);
+	resultItems.Text = r.won && !r.limited ? DUNGEON_ITEMS[r.grade].map((item) => ITEMS[item.id].name + "×" + item.count).join("  ") : "";
 	if (!r.won) {
 		resultTitle.Text = "挑戰失敗";
 		gradeWord.Text = "";
@@ -629,7 +635,7 @@ Players.PlayerRemoving.Connect((leaving) => {
 // ---------- 結算排行（組隊副本） ----------
 // 結算卡下方加一張小表：主公／傷害／擊殺／倒地，依傷害排序；兩人以上時傷害最高的標金色 MVP。
 
-const SCORE = { width: 400, top: 200, head: 22, row: 24, pad: 12, baseWidth: 360, baseHeight: 210 };
+const SCORE = { width: 400, top: 230, head: 22, row: 24, pad: 12, baseWidth: 360, baseHeight: 240 };
 const MVP_GOLD = Color3.fromRGB(255, 205, 64);
 
 interface ScoreRowUi {
