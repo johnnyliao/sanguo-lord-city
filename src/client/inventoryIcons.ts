@@ -127,16 +127,20 @@ function accessory(kind: IconName) {
 		piece("2F7BEB", 0, -0.2, 1.8, 0.96, 0.24, 0.08);
 		piece("DCEBFF", -0.98, 0.45, 1.05, 0.28, 0.64, 0.16, -42, true);
 	} else {
-		piece("860D3A", 0, -0.5, 0, 3.06, 3.04, 2.85, 0, true);
-		piece("F02045", 0, -0.36, 0.21, 2.92, 2.74, 2.77, 0, true);
-		piece("FB4862", 0, 0.96, 0, 1.14, 0.93, 1.08);
+		piece(kind === "speedPotion" ? "126653" : "860D3A", 0, -0.5, 0, 3.06, 3.04, 2.85, 0, true);
+		piece(kind === "speedPotion" ? "11CC98" : kind === "medium" ? "A34CF5" : kind === "advanced" ? "FF950F" : "F02045", 0, -0.36, 0.21, 2.92, 2.74, 2.77, 0, true);
+		piece(kind === "speedPotion" ? "73FFBD" : kind === "medium" ? "C47CFF" : kind === "advanced" ? "FFBC40" : "FB4862", 0, 0.96, 0, 1.14, 0.93, 1.08);
 		piece("9C5023", 0, 1.75, 0, 1, 0.59, 0.86);
 		piece("F8AD56", 0, 2.02, 0, 1.1, 0.21, 1);
 		piece(gold, 0, 1.47, 0, 1.67, 0.38, 1.37);
 		piece(light, 0, 1.6, 0.69, 1.66, 0.11, 0.08);
 		piece(gold, 0, 0.8, 0, 1.94, 0.24, 1.62);
-		piece("FFF6DA", 0, -0.43, 1.6, 0.42, 1.49, 0.1);
-		piece("FFF6DA", 0, -0.43, 1.61, 1.49, 0.42, 0.1);
+		if (kind === "speedPotion") {
+			for (const y of [-0.72, -0.13]) for (const s of [-1, 1]) piece(light, s * 0.33, y, 1.61, 0.92, 0.24, 0.1, -s * 35);
+		} else {
+			piece("FFF6DA", 0, -0.43, 1.6, 0.42, 1.49, 0.1);
+			piece("FFF6DA", 0, -0.43, 1.61, 1.49, 0.42, 0.1);
+		}
 		piece("FFDFDD", -0.86, 0.3, 1.19, 0.28, 0.64, 0.16, -42, true);
 		piece("FF9B99", 0.88, -1.18, 1.04, 0.19, 0.64, 0.18, -42, true);
 	}
