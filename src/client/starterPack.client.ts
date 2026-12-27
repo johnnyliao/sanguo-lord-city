@@ -172,7 +172,7 @@ function apply(p: Profile): void {
 		// The window steps aside, so the buyer sees the title over the lord at once.
 		player.SetAttribute(OPEN, undefined);
 		cue("reward");
-		notify("reply", "獲得新手主公包！稱號「開國主公」已顯示");
+		notify("reply", "獲得新手主公包！已解鎖稱號「開國主公」");
 	}
 	drawBuy();
 }

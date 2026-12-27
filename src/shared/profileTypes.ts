@@ -69,6 +69,7 @@ export interface Profile {
 	daily: DailySave;
 	/** 新手主公包 has been paid (starterPack.ts). Also gives the title. */
 	starterPack: boolean;
+	selectedTitle?: string; // 舊存檔沿用新手包預設稱號
 	receipts: Record<string, number>;
 	thefts: Record<string, number>;
 	shards: Record<import("shared/mutationRules").Rarity, number>;
@@ -137,6 +138,7 @@ export function defaultProfile(): Profile {
 export const PROFILE_FOLDER = "ProfileNet";
 
 export interface ProfileRemotes {
+	SetTitle: RemoteEvent;
 	TipSeen: RemoteEvent;
 	GetProfile: RemoteFunction; // client -> server: () => Profile
 	ProfileChanged: RemoteEvent; // server -> client: (profile: Profile)
@@ -156,6 +158,11 @@ export function getProfileRemotes(): ProfileRemotes {
 			f.Name = "GetProfile";
 			f.Parent = folder;
 		}
+		if (!folder.FindFirstChild("SetTitle")) {
+			const event = new Instance("RemoteEvent");
+			event.Name = "SetTitle";
+			event.Parent = folder;
+		}
 		if (!folder.FindFirstChild("TipSeen")) {
 			const tip = new Instance("RemoteEvent");
 			tip.Name = "TipSeen";
@@ -167,6 +174,7 @@ export function getProfileRemotes(): ProfileRemotes {
 			e.Parent = folder;
 		}
 		return {
+			SetTitle: folder.FindFirstChild("SetTitle") as RemoteEvent,
 			TipSeen: folder.FindFirstChild("TipSeen") as RemoteEvent,
 			GetProfile: folder.FindFirstChild("GetProfile") as RemoteFunction,
 			ProfileChanged: folder.FindFirstChild("ProfileChanged") as RemoteEvent,
@@ -174,6 +182,7 @@ export function getProfileRemotes(): ProfileRemotes {
 	}
 	const folder = ReplicatedStorage.WaitForChild(PROFILE_FOLDER) as Folder;
 	return {
+		SetTitle: folder.WaitForChild("SetTitle") as RemoteEvent,
 		TipSeen: folder.WaitForChild("TipSeen") as RemoteEvent,
 		GetProfile: folder.WaitForChild("GetProfile") as RemoteFunction,
 		ProfileChanged: folder.WaitForChild("ProfileChanged") as RemoteEvent,

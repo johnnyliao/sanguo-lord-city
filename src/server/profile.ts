@@ -5,7 +5,7 @@ import { TOWER } from "shared/defenseRules";
 import { rarityOf } from "shared/mutationRules";
 import { ARMS, ITEM_IDS, itemCount, SKIN_OFFERS, grantSkins, useSkin, sanitizeArmory } from "shared/armory";
 import { sanitizeDaily } from "shared/daily";
-import { TITLE_ATTRIBUTE, titleOf } from "shared/starterPack";
+import { PACK_ATTRIBUTE, TITLE_ATTRIBUTE, canWearTitle, titleOf } from "shared/starterPack";
 import { GUIDE_TIPS } from "shared/profileTypes";
 import { defaultProfile, getProfileRemotes, parseLordWeapon, PROFILE_VERSION, type Country, type Profile } from "shared/profileTypes";
 import { isSpecialId, isWeaponId, parseLordClass, settleLoadout } from "shared/loadout";
@@ -338,6 +338,7 @@ function sanitizeProfile(raw: unknown): Profile {
 		dailyStealCount: wholeNumber(r.dailyStealCount) ?? 0,
 		daily: sanitizeDaily(r.daily),
 		starterPack: r.starterPack === true,
+		selectedTitle: canWearTitle(r.selectedTitle, lordLevel, r.starterPack === true) ? r.selectedTitle : undefined,
 		shards: { common: shards.common ?? 0, rare: shards.rare ?? 0, legendary: shards.legendary ?? 0 },
 		country: parseCountry(r.country),
 		starter: typeIs(starter, "string") ? starter : undefined,
@@ -649,6 +650,7 @@ function syncLordAttributes(player: Player, p: Profile): void {
 	player.SetAttribute("LordLevel", p.lordLevel);
 	player.SetAttribute("LordXp", p.lordXp);
 	player.SetAttribute("LordClass", p.lordClass);
+	player.SetAttribute(PACK_ATTRIBUTE, p.starterPack);
 	player.SetAttribute(TITLE_ATTRIBUTE, titleOf(p));
 }
 

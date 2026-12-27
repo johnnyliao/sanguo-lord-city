@@ -1,5 +1,6 @@
 // Loads each player's profile on join and serves it to clients through the GetProfile remote.
-import { loadProfile, releaseProfile, saveProfile, updateProfile } from "./profile";
+import { canWearTitle } from "shared/starterPack";
+import { getProfile, loadProfile, releaseProfile, saveProfile, updateProfile } from "./profile";
 import { defaultProfile, getProfileRemotes, type Profile } from "shared/profileTypes";
 
 const Players = game.GetService("Players");
@@ -50,6 +51,16 @@ function onJoin(player: Player): void {
 	});
 }
 
+const lastTitleChange = new Map<Player, number>();
+remotes.SetTitle.OnServerEvent.Connect((player, value: unknown) => {
+	const p = getProfile(player);
+	if (!p || !canWearTitle(value, p.lordLevel, p.starterPack) || value === p.selectedTitle) return;
+	const now = os.clock();
+	if (now - (lastTitleChange.get(player) ?? -1) < 0.15) return;
+	lastTitleChange.set(player, now);
+	updateProfile(player, data => { data.selectedTitle = value; });
+});
+
 remotes.GetProfile.OnServerInvoke = (player) => loadProfile(player);
 
 Players.PlayerAdded.Connect((player) => {
@@ -57,6 +68,7 @@ Players.PlayerAdded.Connect((player) => {
 });
 
 Players.PlayerRemoving.Connect((player) => {
+	lastTitleChange.delete(player);
 	seen.delete(player);
 	releaseProfile(player);
 });

@@ -1,4 +1,5 @@
 // 新手主公包: a one-time Game Pass with fixed contents and a title. Pure rules, shared by the server (which pays) and the client.
+import { RANKS } from "./rank";
 import { payGift, type DailyGift } from "./daily";
 import type { Profile } from "./profileTypes";
 
@@ -16,7 +17,17 @@ export const STARTER_PACK_GIFT: DailyGift = { gold: 2000, shards: 60, items: { p
 /** Player attribute with the title, set by the server. Clients draw it above the name. */
 export const TITLE_ATTRIBUTE = "LordTitle";
 
+export const PACK_ATTRIBUTE = "HasStarterPack";
+export const HIDE_TITLE = "none";
+
+export function canWearTitle(value: unknown, level: number, pack: boolean): value is string {
+	return value === HIDE_TITLE || (pack && value === STARTER_PACK.title) ||
+		RANKS.some(rank => rank.name === value && rank.minLevel <= level);
+}
+
 export function titleOf(p: Profile): string | undefined {
+	if (p.selectedTitle === HIDE_TITLE) return undefined;
+	if (canWearTitle(p.selectedTitle, p.lordLevel, p.starterPack)) return p.selectedTitle;
 	return p.starterPack ? STARTER_PACK.title : undefined;
 }
 
@@ -44,5 +55,15 @@ export function selfTestStarterPack(fresh: () => Profile): string[] {
 	expect(grantStarterPack(p) && paid(), "contents added to what was there");
 	expect(titleOf(p) === "開國主公", "title");
 	expect(!grantStarterPack(p) && paid(), "never paid twice");
+	expect(!canWearTitle(STARTER_PACK.title, 30, false), "pack required");
+	expect(!canWearTitle("自訂", 30, true) && !canWearTitle(1, 30, true), "invalid title");
+	for (const rank of RANKS) {
+		expect(!canWearTitle(rank.name, rank.minLevel - 1, false), "locked " + rank.name);
+		p.lordLevel = rank.minLevel;
+		p.selectedTitle = rank.name;
+		expect(titleOf(p) === rank.name, "unlocked " + rank.name);
+	}
+	p.selectedTitle = HIDE_TITLE;
+	expect(titleOf(p) === undefined, "hide owned title");
 	return fails;
 }
