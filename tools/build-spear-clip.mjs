@@ -393,13 +393,15 @@ function obbPenetration(F, butt, tip, samples = 40) {
 // Hand targets are in UpperTorso local space, spear azimuth / elevation in UpperTorso local space too (az -80 = across the
 // front toward the left, the two-handed bar direction), grip shift as a share of the spear length toward the butt.
 const H5_START = 46;
+// Strokes 1..4: the right hand holds further back along the shaft (grip 0.34 -> 0.22), the spear slid forward by 0.12 of its length.
+const BACK_GRIP_SHIFT = 0.12;
 // The choreography is authored through frame 80 and ends on the original carry targets.
 // Grip shift peaks at 0.24: 0.34 -> 0.10 along the shaft, the tail section, still a little butt behind the fist.
 const H5_KEYS = [
   //  f    rHx    rHy    rHz     lHx    lHy    lHz    spAz  spEl  shift
-  [46.0,  0.88,  1.32, -0.92,   0.04,  1.72, -1.42,  -80,   6,   0.00], // = stroke 4 end (overridden by the original pose)
-  [48.0,  1.15,  1.00, -1.00,  -0.70,  1.40, -1.20,  -70,   3,   0.07], // left hand lets go, swings out to the left
-  [50.0,  1.55,  0.62, -1.05,  -1.40,  0.90, -0.55,  -30,   0,   0.17], // right arm reaching out to the side, lowering to chest height
+  [46.0,  0.88,  1.32, -0.92,   0.04,  1.72, -1.42,  -80,   6,   0.12], // = stroke 4 end (pose overridden by the original), grip already back
+  [48.0,  1.15,  1.00, -1.00,  -0.70,  1.40, -1.20,  -70,   3,   0.16], // left hand lets go, swings out to the left; grip keeps sliding back
+  [50.0,  1.55,  0.62, -1.05,  -1.40,  0.90, -0.55,  -30,   0,   0.20], // right arm reaching out to the side, lowering to chest height
   [52.0,  1.95,  0.42, -1.00,  -1.70,  0.46,  0.20,  20,  8,   0.24], // one hand on the tail section, right arm stretched out sideways
   [54.5,  2.05,  0.38, -0.95,  -1.75,  0.34,  0.60,  50,  12,   0.24], // left arm back for balance, sweep accelerating
   [57.0,  2.05,  0.36, -0.95,  -1.75,  0.30,  0.70,  55,  12,   0.24], // CONTACT 5: horizontal sweep through the front
@@ -459,7 +461,7 @@ for (let r = 0; r < totalRows; r++) {
   const lArm = solveArmIKLocal([-1.0, 0.563, 0], [lHx, lHy, lHz], [-0.85, -0.55, 0.35]);
 
   // Stroke 5: right hand alone on the rear section, left arm released to the side and back for balance.
-  let gripShift = 0;
+  let gripShift = BACK_GRIP_SHIFT;
   let armR = rArm, armL = lArm;
   let h5Dir;
   if (f > H5_START) {
