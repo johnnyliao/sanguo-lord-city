@@ -1,4 +1,4 @@
-// Scheduled world events (shared/worldEvents.ts): 黃巾之亂 (rebel) and 名將降臨 (general) at their zone, 雷暴降臨 (storm)
+// Scheduled world events (shared/worldEvents.ts): 山賊作亂 (rebel) and 名將降臨 (general) at their zone, 雷暴降臨 (storm)
 // starts the thunderstorm through captureService. Each slot runs at most once per server. Rebel and general publish
 // Workspace attributes Event_<id>_Until and Event_<id>_Zone for the HUD (client/worldEvent.client.ts).
 import { getCityRemotes } from "shared/cityNet";
@@ -185,7 +185,7 @@ function rewardRebelWin(run: Run): void {
 			p.coins += REBEL_REWARD;
 		});
 		pushRoster(player);
-		remotes.StealAlert.FireClient(player, "info", `黃巾之亂平定！獎勵 ${REBEL_REWARD} 金`, "-");
+		remotes.StealAlert.FireClient(player, "info", `山賊作亂平定！獎勵 ${REBEL_REWARD} 金`, "-");
 	}
 }
 

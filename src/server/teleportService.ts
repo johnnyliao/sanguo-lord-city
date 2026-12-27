@@ -109,7 +109,7 @@ interface DestDef {
 /** Every destination the server knows. */
 const DESTS: DestDef[] = [];
 for (const zone of WILD_ZONES) {
-	DESTS.push({ id: `camp:${zone.id}`, kind: "camp", zone: zone.id, label: `${zone.name} 黃巾營地` });
+	DESTS.push({ id: `camp:${zone.id}`, kind: "camp", zone: zone.id, label: `${zone.name} 山賊營地` });
 	DESTS.push({ id: `boss:${zone.id}`, kind: "boss", zone: zone.id, label: `${zone.name} 魔王據點` });
 }
 DESTS.push({ id: MARKET_ID, kind: "market", zone: undefined, label: "中央市集" });
@@ -252,7 +252,7 @@ function statusOf(dest: DestDef): string {
 	if (zone === undefined) return "";
 	if (dest.kind === "camp") {
 		const counts = banditCampCounts(zoneFirstCampIndex(zone));
-		return `黃巾賊 ${counts.normal}・精英 ${counts.elite}`;
+		return `山賊 ${counts.normal}・寨主 ${counts.elite}`;
 	}
 	if (dest.kind === "boss") {
 		const status = wildCampStatus(zone);

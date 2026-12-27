@@ -598,7 +598,7 @@ function summonBossReinforcements(run: Run, boss: Model): void {
 		task.spawn(() => {
 			const [ok, err] = pcall(() => {
 				if (run.over) return;
-				const bandit = spawnBandit(at, run.centre, undefined, "normal", role, run.def.id === "chibi_fire" ? (role === "ranged" ? "bow" : "spear") : undefined);
+				const bandit = spawnBandit(at, run.centre, undefined, "normal", role, run.def.id === "chibi_fire" ? (role === "ranged" ? "bow" : "spear") : "yellow");
 				const hum = bandit.FindFirstChildOfClass("Humanoid");
 				if (hum !== undefined) {
 					hum.MaxHealth *= scale;
@@ -663,7 +663,7 @@ function launch(run: Run, plan: WavePlan): void {
 				// 外觀不改兵種、血量或技能。第三波第一位弩手穿金邊甲。
 				const kit = role === "ranged" ? "bow" : (kind === "elite" ? i - plan.normal : i / 2) % 2 === 0 ? "shield" : "spear";
 				const bandit = spawnBandit(at, run.centre, undefined, kind, role,
-					run.def.id === "chibi_fire" ? kit : undefined, run.wave === 3 && i === plan.rangedRemainder);
+					run.def.id === "chibi_fire" ? kit : "yellow", run.wave === 3 && i === plan.rangedRemainder);
 				const hum = bandit.FindFirstChildOfClass("Humanoid");
 				if (hum !== undefined) {
 					hum.MaxHealth *= plan.hpMult;

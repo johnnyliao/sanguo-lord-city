@@ -897,20 +897,27 @@ function spawnEnemy(
  * Yields once (rig build).
  */
 export function spawnBandit(position: Vector3, home?: Vector3, owner?: number, kind: EnemyKind = "normal", role: EnemyRole = "melee",
-	kit?: "shield" | "spear" | "bow", veteran = false,
+	outfit: "shield" | "spear" | "bow" | "yellow" | "field" = "field", veteran = false,
 ): Model {
 	const elite = kind === "elite";
 	const isRanged = kind === "normal" && role === "ranged";
+	const kit = outfit === "yellow" ? undefined : outfit !== "field" ? outfit
+		: elite ? "club" : isRanged ? "archer" : math.random(1, 2) === 1 ? "knife" : "axe";
 	const model = buildBanditModel(elite ? "xiaobing_huangjin_boss" : "xiaobing_huangjin", elite ? ELITE_SIZE_MULT : 1, !isRanged && !kit);
 	if (kit) {
+		// 遠處營地串流進來時，標籤、根部與 Humanoid 必須一起到，才能掛上外觀。
+		model.ModelStreamingMode = Enum.ModelStreamingMode.Atomic;
 		model.SetAttribute("RiverKit", kit);
 		model.SetAttribute("RiverGold", elite || veteran);
 		if (isRanged) model.SetAttribute("EnemyRole", "ranged");
-		// 保留 R15 碰撞與 AI。客戶端組裝甲冑。
+		// 保留 R15 碰撞與 AI。客戶端組裝外觀。
 		for (const d of model.GetDescendants()) {
 			if (d.IsA("BasePart") || d.IsA("Decal")) d.Transparency = 1;
 		}
-		const title = kit === "shield" ? "江東刀盾兵" : kit === "spear" ? "江東槍兵" : "江東弩兵";
+		const title = ({
+			knife: "獨眼刀賊", axe: "重斧山賊", archer: "斗笠弓手", club: "熊皮寨主",
+			shield: "江東刀盾兵", spear: "江東槍兵", bow: "江東弩兵",
+		})[kit];
 		return spawnEnemy(model, title, kind, position, home, owner, BANDIT_ATTACK_ID, undefined, 1, role);
 	}
 	if (isRanged) {

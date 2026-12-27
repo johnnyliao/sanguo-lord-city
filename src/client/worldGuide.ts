@@ -234,12 +234,12 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 		} else if (step === "market") {
 			heading = "2/3  去賺第一筆戰利品";
 			goal = market;
-			message = near(market, 8) ? `${usePad}，選「黃巾營地」。站穩等傳送！` : "走進市集的發光圓圈，準備去打黃巾賊。";
+			message = near(market, 8) ? `${usePad}，選「山賊營地」。站穩等傳送！` : "走進市集的發光圓圈，準備去打山賊。";
 			tip = lock === "locked" ? "城門已鎖！跟著箭頭走，站進傳送陣。" : "跟著箭頭走，傳送時別跑出圓圈。";
 		} else if (step === "camp") {
-			heading = `2/3  ${zone.name}黃巾營地`;
+			heading = `2/3  ${zone.name}山賊營地`;
 			goal = camp;
-			message = touch ? "按住攻擊打倒黃巾賊。敵人多就點「必殺」！" : "按 J 或左鍵打倒黃巾賊。敵人多就按 L 放必殺！";
+			message = touch ? "按住攻擊打倒山賊。敵人多就點「必殺」！" : "按 J 或左鍵打倒山賊。敵人多就按 L 放必殺！";
 			tip = `普通賊給 ${BANDIT_GOLD} 金，精英給 ${ELITE_GOLD} 金。打贏還有經驗！`;
 		} else if (step === "hunt" || step === "wild") {
 			heading = earned > 0 ? `入帳 +${earned} 金  ·  加碼挑戰` : "加碼挑戰";
@@ -277,7 +277,7 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 			? gui.Parent?.FindFirstChild("CityMenu")?.FindFirstChild("RosterButton") : undefined;
 		const destination = step === "stand" ? (starter ? "本命武將" : "展示台")
 			: step === "gate" ? "城門" : step === "hunt" || step === "wild" ? "野生武將" : step === "capture" ? "捕捉"
-			: step === "camp" ? "黃巾營地" : step === "roster" ? "點武將" : step === "market" ? "市集傳送陣" : "野外傳送陣";
+			: step === "camp" ? "山賊營地" : step === "roster" ? "點武將" : step === "market" ? "市集傳送陣" : "野外傳送陣";
 		const inMenu = gui.Parent?.FindFirstChild("TeleportUi")?.FindFirstChild("TeleportPanel") !== undefined;
 		const captureGui = gui.Parent?.FindFirstChild("CaptureShow");
 		const captureButton = captureGui?.GetChildren().some((child) => child.IsA("TextButton") && child.Visible);

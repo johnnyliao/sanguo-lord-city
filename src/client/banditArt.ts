@@ -24,8 +24,8 @@ export function makeBandit(kit: string, scale: number) {
 	const mouth = head.box(ink, wide ? 0.47 : 0.32, wide ? 0.18 : 0.087, 0.05, pos(0, -0.322, -0.662).mul(rot(0, 0, knife ? -11 : 0)));
 	head.box(edge, wide ? 0.36 : 0.24, 0.045, 0.03, pos(0, wide ? -0.26 : -0.30, -0.69).mul(rot(0, 0, knife ? -11 : 0)));
 	if (bow) {
-		for (let i = 0; i < 6; i++) head.disc(i === 3 ? coat : i % 2 === 0 ? tan : 0xb17a43, 0.55 + i * 0.13, 2.69 - i * 0.43, 0.143);
-		for (let i = 0; i < 10; i++) head.box(tan, 0.053, 0.054, 1.45, rot(0, i * 36).mul(pos(0, 0.9, 0.62)).mul(rot(31)));
+		for (let i = 0; i < 6; i++) head.disc(i === 3 ? coat : i % 2 === 0 ? tan : 0xb17a43, 0.55 + i * 0.13, 2.69 - i * 0.43, 0.16);
+		for (let i = 0; i < 10; i++) head.box(tan, 0.053, 0.054, 1.32, rot(0, i * 36).mul(pos(0, 0.85, 0.62)).mul(rot(31)));
 	} else {
 		head.box(hair, 0.46, 0.53, 0.47, pos(0, 0.78, 0.19));
 		if (!axe) head.disc(red, 0.91, 0.58, 0.135);
@@ -82,7 +82,7 @@ export function makeBandit(kit: string, scale: number) {
 		boot.box(fur, 0.58, 0.8, 0.66, pos(0, -0.35, 0));
 		for (const y of [-0.23, -0.53]) boot.box(hide, 0.6, 0.087, 0.68, pos(0, y, 0));
 		boot.box(hair, 0.71, 0.4, 1.04, pos(0, -0.79, -0.14));
-		const upper = sleeve.box(bow ? coat : skin, wide ? 0.77 : 0.55, wide ? 0.77 : 0.55, 0.8, CFrame.identity);
+		const upper = sleeve.box(bow ? coat : skin, wide ? 0.81 : 0.55, wide ? 0.81 : 0.55, 0.8, CFrame.identity);
 		const lower = arm.box(hide, wide ? 0.72 : 0.53, wide ? 0.72 : 0.53, 0.77, CFrame.identity);
 		for (const z of [-0.17, 0.16]) arm.box(hair, wide ? 0.74 : 0.55, wide ? 0.74 : 0.55, 0.094, pos(0, 0, z));
 		hand.box(skin, wide ? 0.65 : 0.54, 0.56, 0.57, CFrame.identity);
@@ -108,7 +108,7 @@ export function makeBandit(kit: string, scale: number) {
 		arrow.box(belt, 0.065, 0.065, 1.96, pos(0, 0, -0.98));
 		arrow.box(edge, 0.13, 0.13, 0.27, pos(0, 0, -2), wedge);
 	} else {
-		const shaft = weapon.disc(belt, 0.53, boss ? 0.32 : 0.19, boss ? 3.58 : 2.16);
+		const shaft = weapon.disc(belt, knife ? -0.08 : 0.53, boss ? 0.32 : 0.19, boss ? 3.58 : knife ? 0.94 : 2.76);
 		if (boss) {
 			weapon.disc(hide, 1.42, 0.65, 1.91);
 			for (const y of [0.64, 1.46, 2.13]) {
@@ -116,23 +116,23 @@ export function makeBandit(kit: string, scale: number) {
 				for (const z of [-0.37, 0.37]) weapon.box(0x95857a, 0.12, 0.12, 0.12, pos(0, y, z), Enum.PartType.Ball);
 			}
 		} else if (axe) {
-			weapon.box(iron, 0.26, 0.71, 1.03, pos(0, 1.15, -0.32));
+			weapon.box(iron, 0.26, 0.81, 1.03, pos(0, 1.41, -0.32));
 			for (const s of [-1, 1]) {
-				const at = pos(0, 1.15 + s * 0.25, -0.82).mul(rot(-s * 16));
-				weapon.box(iron, 0.24, 0.58, 0.48, at);
-				weapon.box(edge, 0.18, 0.59, 0.14, at.mul(pos(0, 0, -0.26)));
+				const at = pos(0, 1.41 + s * 0.29, -0.82).mul(rot(-s * 16));
+				weapon.box(iron, 0.24, 0.69, 0.48, at);
+				weapon.box(edge, 0.18, 0.69, 0.14, at.mul(pos(0, 0, -0.26)));
 			}
-			for (const y of [-0.38, 0.54]) weapon.disc(fur, y, 0.24, 0.12);
+			for (const y of [-0.61, 0.72]) weapon.disc(fur, y, 0.24, 0.12);
 		} else {
 			weapon.disc(iron, 0.35, 0.63, 0.13);
 			for (let i = 0; i < 3; i++) {
 				const at = pos(0, 0.62 + i * 0.46, i * i * 0.065).mul(rot(i * 14));
-				weapon.box(iron, 0.16, 0.59, 0.39, at);
-				weapon.box(edge, 0.14, 0.56, 0.103, at.mul(pos(0, 0, -0.22)));
+				weapon.box(iron, 0.16, 0.59, 0.42, at);
+				weapon.box(edge, 0.14, 0.56, 0.115, at.mul(pos(0, 0, -0.22)));
 			}
 			weapon.box(edge, 0.14, 0.46, 0.43, pos(0, 1.89, 0.45).mul(rot(26)), wedge);
 		}
-		trail = strikeTrail(shaft, vec(0.24, 0, 0).mul(scale), vec(boss ? 1.81 : 1.21, 0, axe ? -1 : 0).mul(scale), Color3.fromRGB(255, 184, 103));
+		trail = strikeTrail(shaft, vec(knife ? 0.52 : 0.24, 0, 0).mul(scale), vec(knife ? 2.07 : boss ? 1.81 : 1.43, 0, axe ? -1 : 0).mul(scale), Color3.fromRGB(255, 184, 103));
 		trail.Lifetime = 0.085;
 		trail.Transparency = new NumberSequence(0.6, 1);
 	}

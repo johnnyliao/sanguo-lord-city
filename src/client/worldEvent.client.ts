@@ -21,7 +21,7 @@ gui.DisplayOrder = 21;
 gui.Parent = player.WaitForChild("PlayerGui");
 
 /** Short names: the line has to be read at a glance on a phone. */
-const SHORT: Record<WorldEventId, string> = { rebel: "黃巾", general: "名將", storm: "雷暴" };
+const SHORT: Record<WorldEventId, string> = { rebel: "山賊", general: "名將", storm: "雷暴" };
 const EVENT_ICONS: Record<WorldEventId, HudIcon> = { rebel: "turban", general: "star", storm: "storm" };
 const LIST_SECONDS = 8;
 const LIST_ROW = 26;
@@ -149,7 +149,7 @@ for (const id of RUN_IDS) {
 		const isRunning = typeIs(Workspace.GetAttribute(untilName), "number");
 		if (isRunning && !running) {
 			const zone = runZone(id);
-			notify("news", id === "rebel" ? `黃巾之亂！${zone}出現黃巾大軍` : `名將降臨！${zone}出現名將，擊敗可收服`);
+			notify("news", id === "rebel" ? `山賊作亂！${zone}出現山賊大軍` : `名將降臨！${zone}出現名將，擊敗可收服`);
 		}
 		running = isRunning;
 	});

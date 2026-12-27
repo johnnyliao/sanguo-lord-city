@@ -1,11 +1,11 @@
-// Scheduled world events (主公城池): 黃巾之亂 (rebel), 名將降臨 (general), 雷暴降臨 (storm). Pure: `now` is unix seconds
+// Scheduled world events (主公城池): 山賊作亂 (rebel), 名將降臨 (general), 雷暴降臨 (storm). Pure: `now` is unix seconds
 // (Workspace.GetServerTimeNow) passed in by the caller. server/worldEvents.ts runs them.
 import { CAMP_RADIUS, polarAt, WILD_ZONES, type WildZone } from "shared/mapLayout";
 import { STORM_SECONDS } from "shared/mutationRules";
 
 export type WorldEventId = "rebel" | "general" | "storm";
 export const WORLD_EVENT_IDS: WorldEventId[] = ["rebel", "general", "storm"];
-export const WORLD_EVENT_NAMES: Record<WorldEventId, string> = { rebel: "黃巾之亂", general: "名將降臨", storm: "雷暴降臨" };
+export const WORLD_EVENT_NAMES: Record<WorldEventId, string> = { rebel: "山賊作亂", general: "名將降臨", storm: "雷暴降臨" };
 
 export interface WorldEventOccurrence {
 	id: WorldEventId;

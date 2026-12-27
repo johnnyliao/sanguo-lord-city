@@ -13,10 +13,13 @@ function ramp(t: number, a: number, b: number) {
 }
 
 function attach(model: Model, root: BasePart, hum: Humanoid, kit: string) {
-	const scale = (hum.HipHeight + root.Size.Y / 2) / 2.75;
+	const height = hum.HipHeight + root.Size.Y / 2;
+	// 寨主原碰撞骨架比普通兵高約 67%，縮小外觀後仍以腳底對齊。
+	const scale = height / 2.75 * (kit === "club" ? 0.74 : 1);
 	const blade = kit === "knife" || kit === "axe", club = kit === "club", archer = kit === "archer";
 	const shield = kit === "shield" || blade || club, bow = kit === "bow";
 	const rig = blade || club || archer ? makeBandit(kit, scale) : makeTroop(kit, model.GetAttribute("RiverGold") === true, scale);
+	const restingMouth = rig.mouth.Size;
 	const f = rig.frames, moves = new Array<CFrame>();
 	let hp = hum.Health, hitAt = -10, deathAt = -1, lastFade = 0, hurt = false, shouting = false;
 	let phase = math.random() * 6, stride = 0, ready = 0, down = 0, elapsed = 0;
@@ -99,7 +102,7 @@ function attach(model: Model, root: BasePart, hum: Humanoid, kit: string) {
 		const yell = !dead && (push + pull + flinch > 0.45);
 		if (shouting !== yell) {
 			shouting = yell;
-			rig.mouth.Size = vec(0.29, yell ? 0.176 : 0.048, 0.05).mul(scale);
+			rig.mouth.Size = yell ? vec(0.29, 0.176, 0.05).mul(scale) : restingMouth;
 		}
 		let left: CFrame, right: CFrame;
 		const carry = pos(0, bob + 0.18 * flinch - 0.41 * slump, 0.16 * flinch + 0.26 * slump + 0.33 * lie)
@@ -108,7 +111,7 @@ function attach(model: Model, root: BasePart, hum: Humanoid, kit: string) {
 			const draw = math.max(aim, pull);
 			left = carry.mul(pos(-1.24 + 0.96 * draw, -0.22 + 0.78 * draw, -0.79 - 1.02 * draw));
 			right = carry.mul(pos(1.14 - 0.83 * draw, -0.38 + 0.94 * draw, -0.72 - 0.1 * draw + 0.29 * recoil));
-			const grip = left.mul(rot(0, -24 * (1 - draw), 19 * (1 - draw)));
+			const grip = left.mul(rot(0, -60 * (1 - draw), 19 * (1 - draw)));
 			f[rig.weapon.id] = grip;
 			f[rig.arrow.id] = grip.mul(pos(0.09, 0.12, 0.94 * draw));
 			for (const s of [-1, 1]) {
@@ -127,8 +130,9 @@ function attach(model: Model, root: BasePart, hum: Humanoid, kit: string) {
 			right = carry.mul(pos(1.32 - 0.84 * push + 0.49 * slump, -0.356 + 0.326 * brace + 0.998 * pull + 0.35 * push, -0.67 + 0.44 * pull - 0.91 * push + 0.24 * walk));
 			f[rig.guard.id] = left.mul(rot(-4, 19 + 21 * push, 5)).mul(pos(0, 0, -0.398));
 			if (blade) {
-				left = left.add(vec(0.04, -0.32, 0.21));
-				f[rig.weapon.id] = right.mul(rot(-17 + 48 * pull - 85 * push, 8 + 33 * push, -23 + 49 * push));
+				const bladeYaw = kit === "axe" ? -77 : -61;
+				left = left.add(vec(-0.09, -0.54, 0.36));
+				f[rig.weapon.id] = right.mul(rot(-17 + 48 * pull - 85 * push, bladeYaw + 25 * push, -14 + 40 * push));
 			} else f[rig.weapon.id] = right.mul(rot(-31 + 34 * brace - 16 * slump + 52 * pull - 16 * push, -32 - 37 * pull + 82 * push, -22 * push));
 		} else if (bow) {
 			const cross = carry.mul(pos(0.1 - 0.1 * aim, 0.088 + 0.696 * aim - 0.27 * load + 0.18 * push, -1.145 - 0.53 * push + 0.26 * recoil))
@@ -167,7 +171,7 @@ function attach(model: Model, root: BasePart, hum: Humanoid, kit: string) {
 			f[limb.hand.id] = hand.mul(rot(0, 0, s * (12 + 19 * pull)));
 		}
 		// 倒地時原碰撞身體厚於江東甲，將背甲貼齊地面。
-		const origin = base.mul(pos(0, 0, lie * (1.1 * model.GetScale() - 0.69 * scale)));
+		const origin = base.mul(pos(0, (2.75 * scale - height) * (1 - lie), lie * (1.1 * model.GetScale() - 0.69 * scale)));
 		for (let i = 0; i < f.size(); i++) f[i] = origin.mul(new CFrame(f[i].Position.mul(scale))).mul(f[i].Rotation);
 		const fade = ramp(age, 0.8, 1.6);
 		for (let i = 0; i < rig.parts.size(); i++) {
