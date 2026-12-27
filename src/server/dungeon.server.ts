@@ -8,7 +8,7 @@ import {
 } from "shared/dungeons";
 import { DUNGEON_ID, getDungeonRemotes, IN_DUNGEON, type DungeonScoreRow, type DungeonStateMsg, type LobbyView } from "shared/dungeonNet";
 import {
-	canEnter, canReward, computeDungeonGrade, getDungeonRewardForGrade, hpMult, rewardKey, selfTestDungeonRules, waveFor,
+	DUNGEON_ITEMS, type DungeonGrade, canEnter, canReward, computeDungeonGrade, getDungeonRewardForGrade, hpMult, rewardKey, selfTestDungeonRules, waveFor,
 	type WavePlan,
 } from "shared/dungeonRules";
 import { MAP_RADIUS } from "shared/mapLayout";
@@ -18,6 +18,7 @@ import { dressArena } from "./dungeonArenaArt";
 import { EnemyDefeated, spawnBandit, spawnWildGeneral, withdrawGuard, type EnemyKind, type EnemyRole } from "./enemies";
 import { registerBossPhase2Hook } from "./enemySkills";
 import { getEnemySkillRemotes } from "shared/enemySkillNet";
+import { addItem } from "shared/armory";
 import { getProfile, isHolding, updateProfile } from "./profile";
 import { addLordXp } from "shared/rank";
 import { notifyLordLevelUp } from "./fieldCombatService";
@@ -530,15 +531,17 @@ function usedToday(dungeonId: DungeonId, userId: number): number {
 }
 
 /** 先記「已發」再加獎勵，所以重複呼叫也不會多發。回傳是否真的發了。 */
-function reward(run: Run, player: Player, gold: number, shards: number, xp: number): boolean {
+function reward(run: Run, player: Player, grade: DungeonGrade): boolean {
 	const used = usedToday(run.def.id, player.UserId);
 	if (player.Parent !== Players || getProfile(player) === undefined || !canReward(run.id, player.UserId, used, paid, run.def)) return false;
 	paid.add(rewardKey(run.id, player.UserId));
 	rewardsToday.set(rewardDayKey(run.def.id, player.UserId), { day: today(), count: used + 1 });
+	const { gold, shards, xp } = getDungeonRewardForGrade(grade, run.def);
 	let beforeLevel = 1;
 	let afterLevel = 1;
 	let advanced = false;
 	updateProfile(player, (p) => {
+		for (const item of DUNGEON_ITEMS[grade]) addItem(p.armory, item.id, item.count);
 		p.coins += gold;
 		p.shards.common += shards;
 		beforeLevel = p.lordLevel;
@@ -560,7 +563,7 @@ function finishRun(run: Run, won: boolean, reason: EndReason = won ? "cleared" :
 		const deaths = run.deaths.get(player) ?? 0;
 		const grade = computeDungeonGrade(deaths, run.def);
 		const tier = getDungeonRewardForGrade(grade, run.def);
-		const got = won && reward(run, player, tier.gold, tier.shards, tier.xp);
+		const got = won && reward(run, player, grade);
 		send(player, {
 			kind: "result", dungeonId: run.def.id, won, reason: won ? "cleared" : reason, gold: got ? tier.gold : 0, shards: got ? tier.shards : 0, xp: got ? tier.xp : 0, limited: won && !got,
 			grade, deaths, clearSeconds, scoreboard: scoreboard(run),

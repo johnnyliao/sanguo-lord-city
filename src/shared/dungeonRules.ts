@@ -4,7 +4,16 @@ import {
 	type DungeonDef, type DungeonGrade,
 } from "./dungeons";
 
+import type { ItemId } from "./armory";
+
 export type { DungeonGrade };
+
+export const DUNGEON_ITEMS: Record<DungeonGrade, { id: ItemId; count: number }[]> = {
+	S: [{ id: "advanced", count: 2 }, { id: "guard", count: 1 }, { id: "swift", count: 1 }],
+	A: [{ id: "advanced", count: 1 }, { id: "medium", count: 1 }, { id: "scroll", count: 1 }],
+	B: [{ id: "medium", count: 1 }, { id: "swift", count: 1 }],
+	C: [{ id: "potion", count: 1 }],
+};
 
 const DEFAULT_DEF = getDungeonDef(DEFAULT_DUNGEON_ID);
 
@@ -139,6 +148,14 @@ export function selfTestDungeonRules(): string[] {
 	expect(computeDungeonGrade(1) === "A" && computeDungeonGrade(2) === "A", "1-2 deaths is A");
 	expect(computeDungeonGrade(3) === "B" && computeDungeonGrade(5) === "B", "3-5 deaths is B");
 	expect(computeDungeonGrade(6) === "C" && computeDungeonGrade(99) === "C", "6+ deaths is C");
+
+	let previousCount = 0;
+	for (const grade of ["C", "B", "A", "S"] as DungeonGrade[]) {
+		let count = 0;
+		for (const item of DUNGEON_ITEMS[grade]) count += item.count;
+		expect(count > previousCount, grade + " increases item reward");
+		previousCount = count;
+	}
 
 	// 2. 驗證所有已註冊副本的結構一致性（含未來新增副本）
 	const all = listDungeons();

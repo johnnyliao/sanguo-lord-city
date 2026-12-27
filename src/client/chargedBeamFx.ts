@@ -26,7 +26,7 @@ const DEEP = Color3.fromRGB(255, 160, 50);
 
 /** Textures, tints and shares of one cast. */
 function skinOf(tier: number, eastWind = false) {
-	const look = eastWind ? { ...ultimateLook(2), ...windColors } : ultimateLook(tier);
+	const look = eastWind ? { ...ultimateLook(4), ...windColors } : ultimateLook(tier);
 	const baked = !eastWind && tier === 3;
 	return {
 		tex: baked ? GOLD_TEXTURES : GREY_TEXTURES,

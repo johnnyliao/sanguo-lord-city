@@ -1,7 +1,8 @@
+import { placeShopkeeper } from "./shopkeeper";
 import { ITEM_SHOP_SITE } from "shared/mapLayout";
 import { healLord } from "./contribution";
 import {
-	ARMORY_RANGE, ITEMS, POTION, QUICK_SLOTS, SCROLL, addItem, armById, itemCount, itemId, placeQuick, useArm, type ItemId,
+	ARMORY_RANGE, ITEMS, validQuantity, SHOP_IDS, HEALS, cooldownKey, isPotion, QUICK_SLOTS, SCROLL, addItem, armById, itemCount, itemId, placeQuick, useArm, type ItemId,
 } from "shared/armory";
 import { startBuff } from "./itemBuffs";
 import { startScroll } from "./teleportService";
@@ -19,7 +20,7 @@ export function openInventoryService(shop: Model, origin: CFrame) {
 		if (part.Name === "Wall" || part.Name === "Counter") part.Color = Color3.fromHex("185451");
 	}
 	shop.FindFirstChild("Sign")!.FindFirstChildOfClass("SurfaceGui")!.FindFirstChildOfClass("TextLabel")!.Text = "道具商店";
-	for (const x of [-3, 0, 3]) {
+	for (const x of [-3.6, -2, 3]) {
 		for (const [y, w, h, color] of [[2.95, 1.55, 1.55, "DF3450"], [3.68, 0.74, 0.65, "DC2542"], [4, 0.9, 0.27, "FFCA5B"]] as const) {
 			const bottle = new Instance("Part");
 			bottle.Anchored = true;
@@ -31,9 +32,10 @@ export function openInventoryService(shop: Model, origin: CFrame) {
 			bottle.Parent = shop;
 		}
 	}
+	placeShopkeeper(shop, target, "herbalist");
 	const counter = shop.FindFirstChild("CounterTop") as BasePart;
 	const prompt = new Instance("ProximityPrompt");
-	prompt.ObjectText = "道具商店";
+	prompt.ObjectText = "道具商店・阿杏";
 	prompt.ActionText = "購買道具";
 	prompt.RequiresLineOfSight = false;
 	prompt.MaxActivationDistance = ARMORY_RANGE;
@@ -59,14 +61,14 @@ export function openInventoryService(shop: Model, origin: CFrame) {
 	function spend(player: Player, id: ItemId): boolean {
 		const p = getProfile(player);
 		if (!p || !canShop(player) || itemCount(p.armory, id) < 1) return false;
-		ready.set(player, { ...ready.get(player), [id]: game.Workspace.GetServerTimeNow() + ITEMS[id].cooldown });
+		ready.set(player, { ...ready.get(player), [cooldownKey(id)]: game.Workspace.GetServerTimeNow() + ITEMS[id].cooldown });
 		updateProfile(player, (profile) => addItem(profile.armory, id, -1));
 		return true;
 	}
 
 	function use(player: Player, hum: Humanoid, id: ItemId): void {
 		const info = ITEMS[id];
-		if (game.Workspace.GetServerTimeNow() < (ready.get(player)?.[id] ?? 0)) return reply(player, info.name + "冷卻中");
+		if (game.Workspace.GetServerTimeNow() < (ready.get(player)?.[cooldownKey(id)] ?? 0)) return reply(player, info.name + "冷卻中");
 		if (itemCount(getProfile(player)!.armory, id) < 1) return reply(player, "請到主城道具商店購買" + info.name);
 		if (id === "scroll") {
 			const refusal = startScroll(player, SCROLL.channel, () => {
@@ -78,12 +80,12 @@ export function openInventoryService(shop: Model, origin: CFrame) {
 		}
 		const root = player.Character?.FindFirstChild("HumanoidRootPart");
 		if (!root?.IsA("BasePart")) return;
-		if (id === "potion" && hum.Health >= hum.MaxHealth) return reply(player, "生命已滿");
+		if (isPotion(id) && hum.Health >= hum.MaxHealth) return reply(player, "生命已滿");
 		if (!spend(player, id)) return reply(player, "現在無法操作，請稍後再試");
-		if (id === "potion") {
-			healLord(player, hum, hum.MaxHealth * POTION.heal * (player.GetAttribute("CompanionChar") === "xiaoqiao" ? 1.2 : 1));
-		} else startBuff(player, hum, root, id);
-		reply(player, "已使用" + info.name, id === "swift" ? "travel" : "heal");
+		if (isPotion(id)) {
+			healLord(player, hum, hum.MaxHealth * HEALS[id] * (player.GetAttribute("CompanionChar") === "xiaoqiao" ? 1.2 : 1));
+		} else startBuff(player, hum, root, id === "speedPotion" ? "swift" : id);
+		reply(player, "已使用" + info.name, cooldownKey(id) === "swift" ? "travel" : "heal");
 	}
 
 	remote.OnServerEvent.Connect((player, action: unknown, id: unknown, slot: unknown) => {
@@ -108,12 +110,15 @@ export function openInventoryService(shop: Model, origin: CFrame) {
 			reply(player, item ? ITEMS[item].name + " 放到快捷 " + (slot + 1) : "已取下快捷 " + (slot + 1), "click");
 		} else if (action === "buy" && item) {
 			if (!nearby(player)) return reply(player, "請靠近道具商店");
-			if (p.coins < ITEMS[item].price) return reply(player, "金幣不足");
+			const count = slot === undefined ? 1 : slot;
+			if (!validQuantity(count) || !SHOP_IDS.some((id) => id === item)) return;
+			const total = ITEMS[item].price * count;
+			if (p.coins < total) return reply(player, "金幣不足");
 			updateProfile(player, (profile) => {
-				profile.coins -= ITEMS[item].price;
-				addItem(profile.armory, item, 1);
+				profile.coins -= total;
+				addItem(profile.armory, item, count);
 			});
-			reply(player, ITEMS[item].name + " +1", "coin");
+			reply(player, ITEMS[item].name + " +" + count, "coin");
 		} else if (action === "use" && item) use(player, hum, item);
 	});
 	game.GetService("Players").PlayerRemoving.Connect((player) => {

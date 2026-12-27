@@ -1,7 +1,7 @@
 import { ARMORY_SITE } from "shared/mapLayout";
 import { openInventoryService } from "./inventory";
 import { ARMORY_RANGE, armById, useArm, useSkin } from "shared/armory";
-import { generalModel } from "./generalModel";
+import { placeShopkeeper } from "./shopkeeper";
 import { canShop, getProfile, isHolding, updateProfile } from "./profile";
 import { sendWeapon } from "./fieldCombatService";
 import { isStunned } from "./stealService";
@@ -66,23 +66,10 @@ title.Parent = board;
 
 // Share the roof, counter and lanterns, before adding the smith.
 openInventoryService(shop.Clone(), facing);
-const smith = generalModel("zhangfei", wood);
-smith.Name = "軍械官";
-const root = smith.FindFirstChild("HumanoidRootPart") as BasePart;
-const hum = smith.FindFirstChildOfClass("Humanoid")!;
-hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None;
-root.Anchored = true;
-for (const part of smith.GetDescendants()) {
-	if (part.IsA("BasePart")) part.CanCollide = part.CanTouch = false;
-	if (part.IsA("BaseScript")) part.Disabled = true;
-}
-smith.PivotTo(facing.mul(new CFrame(0, 0, -0.6)));
-const [center, size] = smith.GetBoundingBox();
-smith.PivotTo(smith.GetPivot().add(new Vector3(0, site.Y + 0.24 + size.Y / 2 - center.Y, 0)));
-smith.Parent = shop;
+const root = placeShopkeeper(shop, facing, "smith");
 const prompt = new Instance("ProximityPrompt");
 prompt.Name = "TalkSmith";
-prompt.ObjectText = "兵器部・張飛";
+prompt.ObjectText = "兵器部・石師傅";
 prompt.ActionText = "交談";
 prompt.MaxActivationDistance = ARMORY_RANGE;
 prompt.RequiresLineOfSight = false;

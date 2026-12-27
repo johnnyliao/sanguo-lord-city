@@ -143,7 +143,7 @@ cmd.exe /c %LOCALAPPDATA%\Roblox\mcp.bat
 ### Studio
 
 11. **除錯屬性和測試物件只在 Play 中建立。** 留在編輯模式會被存進場景。曾經有一個忘了清掉的屬性，讓主公完全不能動。
-12. **例外：Workspace 的 `DebugQuickStart = 2` 要保留。** 它讓 Studio 試玩跳過教學，只在 Studio 有效。
+12. **場景檔不保留 `DebugQuickStart`（12-25 起移除）。** 按 Play 會進教學。要跳過教學時，由同一支腳本在 Edit 設 `DebugQuickStart=2` → 啟動 Play → 馬上在 Edit 清成 nil（出錯也要清），期間不可存場景。
 13. **不要用腳本改寫或重新產生 `lord-city.rbxl`。**
 
 ### 美術
@@ -514,7 +514,7 @@ python -B tools/qa-run.py tools/qa-p2.luau Server
 | `DebugGrantAll = true` | Player（伺服器） | 解鎖所有武將的武器和大招，不含收藏裝備與外裝 |
 | `DebugLordLevel = n` | Player（伺服器） | 設定主公等級 |
 | `DebugResetProfile = true` | Player（伺服器） | 重置存檔 |
-| `DebugQuickStart = 2` | Workspace（編輯模式） | 跳過教學，**保留不要刪** |
+| `DebugQuickStart = 2` | Workspace（編輯模式，啟動 Play 前設） | 跳過教學，**啟動後馬上清成 nil，不可存進場景** |
 
 其他開關搜尋 `GetAttribute("Debug`。使用前先看程式確認設在哪個物件。
 
@@ -604,7 +604,7 @@ model: haiku
 3. 圖片全白、全黑或沒更新時，等一秒重拍。
 4. 能用數值佐證就附上數值。最後檢查輸出視窗有沒有錯誤。
 5. 先看完清單再動手，用一支腳本完成擺設和讀值。三次都進不了指定狀態就回報 BLOCKED。
-6. 結束前停止 Play，清掉自己設的除錯屬性，保留 DebugQuickStart。
+6. 結束前停止 Play，清掉自己設的除錯屬性，包含 Edit 裡的 DebugQuickStart。
 
 用繁體中文回報：STATUS、逐項結果、輸出視窗錯誤、其他異常。
 ```

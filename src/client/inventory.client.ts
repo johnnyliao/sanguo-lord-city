@@ -1,13 +1,13 @@
 import { play as cue } from "./sfx";
 import { QUICK_WIDTH, placeQuickSlots } from "./mobileControls";
 import { updateGuideTips } from "./guideTips";
-import { hudIcon, outlined, setIcon, toy, TOY, WHITE } from "./hudArt";
+import { hudIcon, outlined, toy, TOY, WHITE } from "./hudArt";
 import { giftArt, packOffered } from "./giftArt";
 import { menuEntry, updateRosterDot } from "./hudMenu";
 import { notify } from "./notice";
 import { itemIcon } from "./inventoryIcons";
 import {
-	ARMS, ARMORY_RANGE, ITEMS, ITEM_IDS, QUICK_SLOTS, cleanQuick, itemCount, itemId, type Arm, type ArmorySave, type ItemId,
+	ARMS, ARMORY_RANGE, ITEMS, ITEM_IDS, HEALS, validQuantity, SHOP_IDS, cooldownKey, isPotion, QUICK_SLOTS, cleanQuick, itemCount, itemId, type Arm, type ArmorySave, type ItemId,
 } from "shared/armory";
 import { getProfileRemotes, type Profile } from "shared/profileTypes";
 import { IN_DUNGEON } from "shared/dungeonNet";
@@ -86,7 +86,8 @@ function quickSlot(parent: Instance, i: number, x: number, w: number, h: number)
 /** The bar on the main screen shows only the items the lord has; the editor row in the bag (rowSlots) keeps every slot. */
 interface HudSlot {
 	button: TextButton;
-	icon: ImageLabel;
+	icon?: ImageLabel | ViewportFrame;
+	strength: TextLabel;
 	count: TextLabel;
 	id: string;
 }
@@ -95,13 +96,14 @@ for (let i = 0; i < QUICK_SLOTS; i++) {
 	const b = button(bar, "Slot" + (i + 1), "", 0, 2, 54, 54, "FFF3D2");
 	toy(b, TOY.cream, new UDim(0, 16));
 	b.Visible = false;
-	const icon = hudIcon(b, "potion", 40, UDim2.fromScale(0.5, 0.46), new Vector2(0.5, 0.5));
 	const amount = outlined(b, "", 18, UDim2.fromOffset(60, 20), new UDim2(1, 6, 1, 5));
 	amount.AnchorPoint = new Vector2(1, 1);
 	amount.TextXAlignment = Enum.TextXAlignment.Right;
 	amount.ZIndex = 3;
 	if (!input.TouchEnabled) outlined(b, tostring(i + 1), 12, UDim2.fromOffset(14, 14), UDim2.fromOffset(2, 2)).ZIndex = 3;
-	slots.push({ button: b, icon, count: amount, id: "" });
+	const strength = outlined(b, "", 13, UDim2.fromOffset(33, 16), UDim2.fromOffset(20, 1));
+	strength.ZIndex = 3;
+	slots.push({ button: b, strength, count: amount, id: "" });
 }
 const shade = button(gui, "Shade", "", 0, 0, 0, 0, "070C17");
 shade.Size = UDim2.fromScale(1, 1);
@@ -147,6 +149,8 @@ detail.TextXAlignment = description.TextXAlignment = Enum.TextXAlignment.Left;
 description.TextWrapped = description.TextScaled = true;
 new Instance("UITextSizeConstraint", description).MaxTextSize = 16;
 const action = button(footer, "Action", "", 0, 10, 108, 48, "A93141");
+action.TextScaled = true;
+new Instance("UITextSizeConstraint", action).MaxTextSize = 18;
 // Shop only: the starter pack row between the items and the footer.
 const skins = button(panel, "Skins", "外觀商城", 166, 10, 106, 40, "56397A", gold);
 const packRow = button(panel, "Pack", "", 14, 0, 0, 0, "5A3B1E", gold);
@@ -159,10 +163,22 @@ packSee.Position = new UDim2(1, -70, 0, 0);
 const cells = new Array<TextButton>();
 const edges = new Array<UIStroke>();
 const contents = new Array<Frame>();
+const quantityLabel = label(footer, "數量", 0, 12, 48, 44, 16);
+const quantity = box(new Instance("TextBox"), footer, "Quantity", 0, 12, 76, 44, "101B30", gold);
+quantity.Text = "1";
+quantity.PlaceholderText = "1~9999";
+quantity.TextSize = 18;
+quantity.TextColor3 = WHITE;
+quantity.Font = Enum.Font.GothamBold;
+quantity.ClearTextOnFocus = true;
+function buyCount() {
+	return quantity.Text.match("^%d+$")[0] !== undefined ? tonumber(quantity.Text) : undefined;
+}
+quantity.GetPropertyChangedSignal("Text").Connect(() => updateAction());
 let selected = "";
 let previous = "";
 function secondsLeft(id: ItemId) {
-	return math.ceil((ready[id] ?? 0) - game.Workspace.GetServerTimeNow());
+	return math.ceil((ready[cooldownKey(id)] ?? 0) - game.Workspace.GetServerTimeNow());
 }
 function updateAction() {
 	const id = itemId(selected);
@@ -170,10 +186,12 @@ function updateAction() {
 	const equipped = arm !== undefined && arm.id === inventory.equipped;
 	const wait = id ? secondsLeft(id) : 0;
 	const none = id !== undefined && itemCount(inventory, id) < 1;
-	const usable = shop !== undefined || (id ? wait <= 0 && !none : !equipped);
+	const count = buyCount();
+	const usable = shop !== undefined ? validQuantity(count) : (id ? wait <= 0 && !none : !equipped);
 	action.Visible = id !== undefined || arm !== undefined;
 	action.Interactable = action.AutoButtonColor = usable;
-	action.Text = shop && id ? ITEMS[id].price + " 金幣購買" : id ? none ? "沒有了" : wait > 0 ? "冷卻 " + wait + " 秒" : "使用"
+	quantity.Visible = quantityLabel.Visible = shop !== undefined;
+	action.Text = shop && id ? validQuantity(count) ? ITEMS[id].price * count + " 金購買" : "輸入數量" : id ? none ? "沒有了" : wait > 0 ? "冷卻 " + wait + " 秒" : "使用"
 		: equipped ? "已裝備" : "換上";
 	action.BackgroundColor3 = rgb(equipped ? "266058" : !usable ? "4A5262" : id ? "AE3549" : "DE9B41");
 	action.TextColor3 = rgb(!id && !equipped ? "241C19" : "FFF6E6");
@@ -187,7 +205,7 @@ function updateSelection() {
 	};
 	detail.Text = id ? ITEMS[id].name + "  ×" + itemCount(inventory, id) : arm ? arm.name : "背包還是空的";
 	detail.TextColor3 = rgb(color(selected) ?? gold);
-	description.Text = id ? ITEMS[id].note + " · 冷卻 " + ITEMS[id].cooldown + " 秒"
+	description.Text = id ? ITEMS[id].note + (isPotion(id) ? " · 補血共用冷卻 " : " · 冷卻 ") + ITEMS[id].cooldown + " 秒"
 		: arm ? arm.label + "  ·  攻擊力 +" + arm.bonus + "%" : "到主城兵器部或道具商店選購";
 	updateAction();
 	cells.forEach((cell, i) => {
@@ -205,9 +223,19 @@ function updateSelection() {
 function drawQuick() {
 	const quick = cleanQuick(inventory.quick);
 	slots.forEach((slot, i) => {
+		if (slot.id === quick[i]) return;
 		slot.id = quick[i];
+		slot.icon?.Destroy();
+		slot.icon = undefined;
 		const id = itemId(slot.id);
-		if (id) setIcon(slot.icon, id);
+		slot.strength.Text = id && isPotion(id) ? tostring(HEALS[id] * 100) + "%" : "";
+		if (!id) return;
+		const at = UDim2.fromScale(0.5, 0.46);
+		if (isPotion(id) || id === "speedPotion") {
+			slot.icon = itemIcon(slot.button, id);
+			slot.icon.Size = UDim2.fromOffset(45, 45);
+			slot.icon.Position = at;
+		} else slot.icon = hudIcon(slot.button, id, 40, at, new Vector2(0.5, 0.5));
 	});
 	for (const list of [rowSlots]) {
 		list.forEach((slot, i) => {
@@ -242,7 +270,7 @@ function updateCounts() {
 		if (slot.count.Text !== text) slot.count.Text = text;
 		if (slot.count.TextColor3 !== WHITE) slot.count.TextColor3 = WHITE;
 		const fade = wait > 0 ? 0.6 : 0;
-		if (slot.icon.ImageTransparency !== fade) slot.icon.ImageTransparency = fade;
+		if (slot.icon && slot.icon.ImageTransparency !== fade) slot.icon.ImageTransparency = fade;
 		const position = UDim2.fromOffset((QUICK_WIDTH - (shown.size() * 66 - 12)) / 2 + k * 66, 2);
 		if (slot.button.Position !== position) slot.button.Position = position;
 	});
@@ -269,6 +297,7 @@ for (let i = 0; i < capacity; i++) {
 	contents[i].Size = UDim2.fromScale(1, 1);
 	cell.Activated.Connect(() => {
 		if (!cell.Active) return;
+		if (selected !== cell.Name) quantity.Text = "1";
 		selected = cell.Name;
 		updateSelection();
 	});
@@ -277,12 +306,12 @@ function fit() {
 	const size = gui.AbsoluteSize;
 	if (size.X < 1 || size.Y < 1) return;
 	placeQuickSlots(size, input.TouchEnabled, bar, barScale);
-	scale.Scale = math.min(1, (size.X - 16) / 362, (size.Y - 12) / 285);
+	scale.Scale = math.min(1, (size.X - 16) / (shop ? 540 : 362), (size.Y - 12) / 285);
 	const width = math.floor((size.X - 16) / scale.Scale);
-	const w = math.min(shop ? 560 : 812, width, math.max(460, math.floor(size.X * 0.82 / scale.Scale)));
+	const w = math.min(shop ? 760 : 812, width, math.max(shop ? 540 : 460, math.floor(size.X * 0.82 / scale.Scale)));
 	const gap = w < 500 ? 7 : 10;
 	const usable = w - 28 - 2 * gap - 6;
-	const columns = shop ? ITEM_IDS.size() : math.clamp(math.floor((usable + gap) / (size.Y < 430 ? 89 : 111)), 4, 6);
+	const columns = shop ? SHOP_IDS.size() : math.clamp(math.floor((usable + gap) / (size.Y < 430 ? 89 : 111)), 4, 6);
 	const side = math.floor((usable + gap) / columns) - gap;
 	const room = math.floor((size.Y - 22) / scale.Scale);
 	const packed = shop !== undefined && offered;
@@ -310,8 +339,11 @@ function fit() {
 	footer.Position = UDim2.fromOffset(14, h - 80);
 	footer.Size = UDim2.fromOffset(w - 28, 68);
 	action.Position = UDim2.fromOffset(w - 146, 10);
-	detail.Size = UDim2.fromOffset(w - 166, 26);
-	description.Size = UDim2.fromOffset(w - 166, 32);
+	quantityLabel.Position = UDim2.fromOffset(w - 287, 12);
+	quantity.Position = UDim2.fromOffset(w - 234, 12);
+	const textWidth = w - (shop ? 322 : 166);
+	detail.Size = UDim2.fromOffset(textWidth, 26);
+	description.Size = UDim2.fromOffset(textWidth, 32);
 	grid.Size = UDim2.fromOffset(w - 28, h - 152 - rowSpace - packSpace);
 	grid.CanvasSize = UDim2.fromOffset(0, shop ? 0 : math.ceil(capacity / columns) * (side + gap) + gap);
 	// Low screens: the shop row gets flatter cells, so names and prices are never cut.
@@ -325,15 +357,15 @@ new Instance("UITextSizeConstraint", wallet).MaxTextSize = 18;
 function render() {
 	const owned = ARMS.filter((a) => inventory.owned.includes(a.id));
 	const held = ITEM_IDS.filter((id) => itemCount(inventory, id) > 0);
-	const list: (Arm | ItemId)[] = shop ? [...ITEM_IDS] : [...owned, ...held];
+	const list: (Arm | ItemId)[] = shop ? [...SHOP_IDS] : [...owned, ...held];
 	const quick = cleanQuick(inventory.quick);
 	row.Visible = !shop;
 	heading.Text = shop ? "道具商店" : "主公背包";
-	counter.Text = shop ? "主城市集" : "已用 " + list.size() + " / " + capacity + " 格";
+	counter.Text = shop ? "店員・阿杏" : "已用 " + list.size() + " / " + capacity + " 格";
 	const chosen = itemId(selected);
 	const valid = chosen ? shop !== undefined || held.includes(chosen) || quick.includes(chosen)
 		: !shop && owned.some((a) => a.id === selected);
-	if (!valid) selected = shop ? ITEM_IDS[0] : inventory.equipped ?? owned[0]?.id ?? held[0] ?? "";
+	if (!valid) selected = shop ? SHOP_IDS[0] : inventory.equipped ?? owned[0]?.id ?? held[0] ?? "";
 	const signature = (shop ? "shop" : "bag") + inventory.owned.join(",") + ":" + (inventory.equipped ?? "") + ":" +
 		ITEM_IDS.map((id) => tostring(itemCount(inventory, id))).join(",");
 	if (signature !== previous) {
@@ -347,7 +379,7 @@ function render() {
 				: arm && arm.id === inventory.equipped ? "裝備中" : undefined;
 			const name = id ?? arm?.id;
 			const key = name === undefined ? "empty" : name + (badgeText ?? "");
-			cell.Visible = !shop || i < ITEM_IDS.size();
+			cell.Visible = !shop || i < SHOP_IDS.size();
 			if (content.GetAttribute("Item") === key) return;
 			content.SetAttribute("Item", key);
 			content.ClearAllChildren();
@@ -358,7 +390,8 @@ function render() {
 			const icon = itemIcon(content, entry);
 			const iconScale = arm?.kind === "spear" ? 0.94 : 0.79;
 			icon.Size = UDim2.fromScale(iconScale, iconScale);
-			icon.Position = UDim2.fromScale(0.5, arm?.kind === "spear" ? 0.418 : 0.407);
+			icon.Position = shop && id && isPotion(id) ? UDim2.fromScale(0.55, 0.43)
+				: UDim2.fromScale(0.5, arm?.kind === "spear" ? 0.418 : 0.407);
 			const title = label(content, id ? ITEMS[id].name : arm!.name, 0, 0, 0, 0, 16, id ? ITEMS[id].color : arm!.color);
 			title.Size = UDim2.fromScale(0.94, 0.21);
 			title.Position = UDim2.fromScale(0.03, 0.765);
@@ -367,7 +400,7 @@ function render() {
 			if (badgeText !== undefined) {
 				const badge = box(new Instance("Frame"), content, "Badge", 0, 0, 0, 0, id ? "101A2A" : "0D6959");
 				badge.Position = UDim2.fromScale(0.02, 0.02);
-				badge.Size = UDim2.fromScale(0.45, 0.21);
+				badge.Size = UDim2.fromScale(shop ? 0.38 : 0.45, 0.21);
 				const status = label(badge, badgeText, 0, 0, 0, 0, 14, "FFF9CF");
 				status.Size = UDim2.fromScale(1, 1);
 				status.TextScaled = true;
@@ -382,11 +415,12 @@ function render() {
 action.Activated.Connect(() => {
 	const id = itemId(selected);
 	if (shop) {
-		if (id) remote.FireServer("buy", id);
+		const count = buyCount();
+		if (id && validQuantity(count)) remote.FireServer("buy", id, count);
 	} else if (id) {
 		if (scrollBlockedHere(id)) return;
 		remote.FireServer("use", id);
-		if (id !== "potion") show(false);
+		if (!isPotion(id)) show(false);
 	} else if (selected !== "" && selected !== inventory.equipped) remote.FireServer("equip", selected);
 });
 rowSlots.forEach((slot, i) => slot.button.Activated.Connect(() => {
@@ -414,6 +448,7 @@ function show(open: boolean, anchor?: Vector3) {
 	player.SetAttribute("InventoryOpen", open);
 	if (open) {
 		grid.CanvasPosition = Vector2.zero;
+		quantity.Text = "1";
 		selected = "";
 		render();
 	}

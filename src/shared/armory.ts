@@ -36,8 +36,19 @@ export const SWIFT = { price: 25, speed: 0.3, seconds: 8, cooldown: 30 };
 export const GUARD = { price: 20, cut: 0.5, seconds: 10, cooldown: 30 };
 
 /** Consumables of the item shop, in shop and backpack order. */
-export const ITEM_IDS = ["potion", "scroll", "swift", "guard"] as const;
+export const HEALS = { potion: POTION.heal, medium: 0.6, advanced: 0.8 };
+export const SHOP_IDS = ["potion", "medium", "advanced", "scroll", "swift", "guard"] as const;
+export const ITEM_IDS = [...SHOP_IDS, "speedPotion"] as const;
+export function validQuantity(count: unknown): count is number {
+	return typeIs(count, "number") && count >= 1 && count <= 9999 && count % 1 === 0;
+}
 export type ItemId = typeof ITEM_IDS[number];
+export function isPotion(id: ItemId): id is keyof typeof HEALS {
+	return id === "potion" || id === "medium" || id === "advanced";
+}
+export function cooldownKey(id: ItemId): ItemId {
+	return isPotion(id) ? "potion" : id === "speedPotion" ? "swift" : id;
+}
 export interface ItemInfo {
 	name: string;
 	price: number;
@@ -49,8 +60,14 @@ export interface ItemInfo {
 export const ITEMS: Record<ItemId, ItemInfo> = {
 	potion: { name: "補血藥水", price: POTION.price, cooldown: POTION.cooldown, color: "FFACA2", bg: "51273B",
 		note: "立即回復 " + POTION.heal * 100 + "% 生命" },
+	medium: { name: "中型藥水", price: 20, cooldown: POTION.cooldown, color: "DBF5FF", bg: "284155",
+		note: "立即回復 " + HEALS.medium * 100 + "% 生命" },
+	advanced: { name: "高級藥水", price: 30, cooldown: POTION.cooldown, color: "FFE09A", bg: "58361D",
+		note: "立即回復 " + HEALS.advanced * 100 + "% 生命" },
 	scroll: { name: "回城卷軸", price: SCROLL.price, cooldown: SCROLL.cooldown, color: "FFE1A0", bg: "4E3B22",
 		note: "唸 " + SCROLL.channel + " 秒傳回自己的城，被打會中斷" },
+	speedPotion: { name: "加速藥水", price: 0, cooldown: SWIFT.cooldown, color: "A6F7D2", bg: "1E4A40",
+		note: "跑速 +" + SWIFT.speed * 100 + "%，持續 " + SWIFT.seconds + " 秒，與神行符共用冷卻" },
 	swift: { name: "神行符", price: SWIFT.price, cooldown: SWIFT.cooldown, color: "A6F7D2", bg: "1E4A40",
 		note: "跑速 +" + SWIFT.speed * 100 + "%，持續 " + SWIFT.seconds + " 秒" },
 	guard: { name: "守護藥水", price: GUARD.price, cooldown: GUARD.cooldown, color: "A9D4FF", bg: "233F6B",
@@ -81,9 +98,9 @@ export function addItem(save: ArmorySave, id: ItemId, amount: number): void {
 	else save.items = { ...save.items, [id]: total };
 }
 
-/** A full layout without unknown or repeated ids. A save without one gets the shop order. */
+/** A full layout without unknown or repeated ids. A save without one keeps the original four shortcuts. */
 export function cleanQuick(raw: unknown): string[] {
-	const source = typeIs(raw, "table") ? raw as unknown[] : [...ITEM_IDS];
+	const source = typeIs(raw, "table") ? raw as unknown[] : ["potion", "scroll", "swift", "guard"];
 	const quick: string[] = [];
 	for (let i = 0; i < QUICK_SLOTS; i++) {
 		const id = itemId(source[i]);
