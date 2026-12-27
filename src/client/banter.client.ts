@@ -1,4 +1,5 @@
 // 武將頭上的搞笑對話泡泡。只做畫面：看 Banter 標籤和屬性（shared/banter.ts），句子由伺服器時間決定，每個人看到的一樣。
+import { ARMORY_RANGE } from "shared/armory";
 import { BANTER_TAG, BANTER_TIME, lineAt, selfTestBanter, type Mood } from "shared/banter";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import { getCityRemotes } from "shared/cityNet";
@@ -34,6 +35,7 @@ const WILD_RANGE = 45;
 const FAR_RANGE = 90;
 
 interface Speaker {
+	shop?: (typeof shops)[number];
 	gui: BillboardGui;
 	/** 泡泡釘在這個世界座標點上。BillboardGui 的 WorldSpace 位移會跟著武將頭轉向，不能拿來往鏡頭拉。 */
 	pin: Attachment;
@@ -149,7 +151,49 @@ function moodOf(model: Model): Mood | undefined {
 	return hum.Health < hum.MaxHealth * 0.4 ? "hurt" : "wild";
 }
 
-function lineOf(model: Model, s: Speaker, head: BasePart, now: number): LuaTuple<[string | undefined, Mood | undefined]> {
+// 招呼只看自己的主公。離開再回來才換句，避免在交談距離邊緣反覆觸發。
+const shops = [
+	{ stall: "Armory", npc: "軍械官", name: "石師傅", lines: [
+		"鏘鏘！主公，來挑把好劍！",
+		"主公！新打的劍，還熱著呢！",
+		"寶劍等英雄，主公快來瞧！",
+	] },
+	{ stall: "ItemShop", npc: "道具商", name: "阿杏", lines: [
+		"主公，出門帶瓶補血藥水吧！",
+		"想跑得像風？來張神行符！",
+		"回城路好遠？帶張回城卷軸！",
+	] },
+].map((shop) => ({ ...shop, model: undefined as Model | undefined, inside: false, index: -1, untilTime: 0 }));
+
+function updateShops(now: number) {
+	const world = Workspace.FindFirstChild("World");
+	const root = player.Character?.FindFirstChild("HumanoidRootPart");
+	for (const shop of shops) {
+		const npc = world?.FindFirstChild(shop.stall)?.FindFirstChild(shop.npc);
+		if (npc !== shop.model) {
+			if (shop.model) drop(shop.model);
+			shop.model = npc?.IsA("Model") ? npc : undefined;
+			if (shop.model) speakers.set(shop.model, { ...build(), shop });
+		}
+		const head = shop.model?.FindFirstChild("Head");
+		const distance = root?.IsA("BasePart") && head?.IsA("BasePart") ? root.Position.sub(head.Position).Magnitude : math.huge;
+		if (distance > ARMORY_RANGE + 4) shop.inside = false;
+		if (!shop.inside && distance <= ARMORY_RANGE + 1 && Workspace.GetAttribute("LookPreviewActive") !== true) {
+			shop.inside = true;
+			if (now >= shop.untilTime + 2) {
+				shop.index = (shop.index + 1) % shop.lines.size();
+				shop.untilTime = now + 4;
+			}
+		}
+	}
+}
+
+function lineOf(model: Model, s: Speaker, head: BasePart, now: number): LuaTuple<[string | undefined, Mood | "shop" | undefined]> {
+	const shop = s.shop;
+	if (shop) {
+		if (shop.inside && now < shop.untilTime) return $tuple(shop.lines[shop.index], "shop");
+		return $tuple(undefined, undefined);
+	}
 	const mood = moodOf(model);
 	const at = model.GetAttribute("BanterAt");
 	const charId = model.GetAttribute("BanterChar");
@@ -237,11 +281,11 @@ function twoLines(line: string): string {
 	return chars.filter((_, i) => i < cut).join("") + "\n" + chars.filter((_, i) => i >= cut).join("");
 }
 
-function show(s: Speaker, charId: unknown, line: string, mood: Mood): void {
+function show(s: Speaker, charId: unknown, line: string, mood: Mood | "shop"): void {
 	const angry = mood === "carried" || mood === "hit" || mood === "bound" || mood === "hurt";
 	const color = angry ? ANGRY : CALM;
 	s.label.Text = twoLines(line);
-	s.chip.Text = RAW_CHARACTERS.find((d) => d.id === charId)?.name ?? "武將";
+	s.chip.Text = s.shop?.name ?? RAW_CHARACTERS.find((d) => d.id === charId)?.name ?? "武將";
 	s.chip.BackgroundColor3 = color;
 	s.stroke.Color = color;
 	s.tail.BackgroundColor3 = color;
@@ -296,6 +340,7 @@ RunService.RenderStepped.Connect(() => {
 task.spawn(() => {
 	while (true) {
 		const now = Workspace.GetServerTimeNow();
+		updateShops(now);
 		for (const [model, s] of speakers) {
 			const head = model.FindFirstChild("Head");
 			if (head === undefined || !head.IsA("BasePart") || Workspace.GetAttribute("LookPreviewActive") === true) {
