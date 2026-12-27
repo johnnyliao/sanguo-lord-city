@@ -238,7 +238,8 @@ function place(): void {
 	const cityShown = cityMenu !== undefined && cityMenu.IsA("ScreenGui") && cityMenu.Enabled;
 	if (cityShown && shown(cityMenu?.FindFirstChild("RosterButton"))) {
 		const entry = entryRect(size, 0);
-		left = entry.x + entry.side;
+		const lord = entryRect(size, 3);
+		left = math.max(entry.x + entry.side, lord.x + lord.side);
 		if (!isPortrait(size) && shown(cityMenu?.FindFirstChild("DailyGift"))) {
 			const gift = giftRect(size);
 			left = math.max(left, gift.x + gift.side);

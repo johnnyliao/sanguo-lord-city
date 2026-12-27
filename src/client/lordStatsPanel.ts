@@ -1,7 +1,10 @@
-// 點擊左上角主公頭像／等級條展開的「主公戰力」浮動卡片（不新增主畫面多餘按鈕、不擠壓手機 HUD）。
+// 頭像與左側「主公」共用戰力和稱號面板。
+import { getProfileRemotes } from "shared/profileTypes";
+import { HIDE_TITLE, PACK_ATTRIBUTE, STARTER_PACK, TITLE_ATTRIBUTE, canWearTitle } from "shared/starterPack";
+import { menuEntry } from "./hudMenu";
 // 即時顯示目前等級與官階、血量／攻擊加成、全部 4 個官階里程碑解鎖狀態與下一個解鎖等級。
-import { LORD_MAX_LEVEL, LORD_MILESTONES, lordCombatStats, lordLevelOf, rankFor, xpToNext } from "shared/rank";
-import { OUTLINE, outlined } from "./hudArt";
+import { RANKS, LORD_MAX_LEVEL, LORD_MILESTONES, lordCombatStats, lordLevelOf, rankFor, xpToNext } from "shared/rank";
+import { TOY, OUTLINE, outlined } from "./hudArt";
 
 const Players = game.GetService("Players");
 
@@ -26,7 +29,7 @@ function stroke(gui: GuiObject, color: Color3, thickness: number): void {
 	s.Parent = gui;
 }
 
-export function mountLordStatsPanel(root: Frame, triggerParent: Frame): () => void {
+export function mountLordStatsPanel(triggerParent: Frame): () => void {
 	const me = Players.LocalPlayer;
 
 	// 透明點擊區覆蓋在左上角主公頭像與血量／經驗條上，不增加任何額外主畫面按鈕。
@@ -38,20 +41,34 @@ export function mountLordStatsPanel(root: Frame, triggerParent: Frame): () => vo
 	hitArea.ZIndex = 6;
 	hitArea.Parent = triggerParent;
 
+	const entry = menuEntry(3, "LordButton");
+	entry.set("主公", "star", TOY.orange);
+	const setTitle = getProfileRemotes().SetTitle;
+	const gui = new Instance("ScreenGui");
+	gui.Name = "LordMenu";
+	gui.ResetOnSpawn = false;
+	gui.DisplayOrder = 96; // 蓋過背包快捷列
+	gui.Parent = me.WaitForChild("PlayerGui");
+
+	const sheet = new Instance("Frame");
+	sheet.Name = "Sheet";
+	sheet.AnchorPoint = new Vector2(0.5, 0.5);
+	sheet.Position = UDim2.fromScale(0.5, 0.5);
+	sheet.BackgroundColor3 = BG;
+	sheet.Active = true;
+	sheet.Visible = false;
+	round(sheet, 14);
+	stroke(sheet, GOLD, 2);
+	sheet.Parent = gui;
+	const scale = new Instance("UIScale", sheet);
+
 	const panel = new Instance("Frame");
 	panel.Name = "LordStatsPanel";
-	panel.Size = UDim2.fromOffset(296, 266);
-	panel.Position = UDim2.fromOffset(12, 74);
-	panel.BackgroundColor3 = BG;
-	panel.BackgroundTransparency = 0.06;
-	panel.BorderSizePixel = 0;
-	panel.Visible = false;
-	panel.ZIndex = 20;
-	round(panel, 12);
-	stroke(panel, Color3.fromRGB(182, 146, 83), 2);
-	panel.Parent = root;
+	panel.Size = UDim2.fromOffset(308, 266);
+	panel.BackgroundTransparency = 1;
+	panel.Parent = sheet;
 
-	const title = outlined(panel, "主公戰力", 18, UDim2.fromOffset(190, 24), UDim2.fromOffset(12, 8), GOLD);
+	const title = outlined(panel, "主公戰力", 18, UDim2.fromOffset(253, 24), UDim2.fromOffset(12, 8), GOLD);
 	title.TextXAlignment = Enum.TextXAlignment.Left;
 	title.ZIndex = 21;
 
@@ -60,13 +77,13 @@ export function mountLordStatsPanel(root: Frame, triggerParent: Frame): () => vo
 	closeBtn.Size = UDim2.fromOffset(26, 26);
 	closeBtn.Position = new UDim2(1, -34, 0, 7);
 	closeBtn.BackgroundColor3 = Color3.fromRGB(54, 68, 92);
-	closeBtn.Text = "✕";
+	closeBtn.Text = "X";
 	closeBtn.Font = Enum.Font.GothamBold;
 	closeBtn.TextSize = 15;
 	closeBtn.TextColor3 = WHITE;
 	closeBtn.ZIndex = 22;
 	round(closeBtn, 8);
-	closeBtn.Parent = panel;
+	closeBtn.Parent = sheet;
 
 	const xpText = outlined(panel, "", 13, new UDim2(1, -24, 0, 18), UDim2.fromOffset(12, 34), MUTED);
 	xpText.TextXAlignment = Enum.TextXAlignment.Left;
@@ -102,7 +119,7 @@ export function mountLordStatsPanel(root: Frame, triggerParent: Frame): () => vo
 	const hpCard = statCard(0, 0);
 	const atkCard = statCard(0.5, 4);
 
-	const msHeader = outlined(panel, "官階被動里程碑", 14, new UDim2(1, -24, 0, 20), UDim2.fromOffset(12, 110), GOLD);
+	const msHeader = outlined(panel, "官階加成", 14, new UDim2(1, -24, 0, 20), UDim2.fromOffset(12, 110), GOLD);
 	msHeader.TextXAlignment = Enum.TextXAlignment.Left;
 	msHeader.ZIndex = 21;
 
@@ -118,8 +135,50 @@ export function mountLordStatsPanel(root: Frame, triggerParent: Frame): () => vo
 	nextHint.TextXAlignment = Enum.TextXAlignment.Left;
 	nextHint.ZIndex = 21;
 
+	const titles = new Instance("Frame");
+	titles.Name = "Titles";
+	titles.Size = UDim2.fromOffset(288, 266);
+	titles.BackgroundColor3 = CARD;
+	round(titles, 10);
+	titles.Parent = sheet;
+	const summary = outlined(titles, "", 16, UDim2.fromOffset(232, 24), UDim2.fromOffset(12, 6), GOLD);
+	summary.TextXAlignment = Enum.TextXAlignment.Left;
+	const choices = new Map<string, TextButton>();
+	function choice(value: string, i: number): void {
+		const hide = value === HIDE_TITLE;
+		const button = new Instance("TextButton");
+		button.Name = value;
+		button.Size = UDim2.fromOffset(hide ? 264 : 129, 28);
+		button.Position = UDim2.fromOffset(12 + (i % 2) * 135, 35 + math.floor(i / 2) * 33);
+		button.Font = Enum.Font.GothamBold;
+		button.TextSize = 14;
+		round(button, 7);
+		button.Parent = titles;
+		button.Activated.Connect(() => {
+			if (button.Interactable) setTitle.FireServer(value);
+		});
+		choices.set(value, button);
+	}
+	RANKS.forEach((rank, i) => choice(rank.name, i));
+	choice(STARTER_PACK.title, RANKS.size());
+	choice(HIDE_TITLE, RANKS.size() + 1);
+
 	function refresh(): void {
 		const lv = lordLevelOf(me);
+		const active = me.GetAttribute(TITLE_ATTRIBUTE) ?? HIDE_TITLE;
+		const pack = me.GetAttribute(PACK_ATTRIBUTE) === true;
+		summary.Text = "頭頂稱號  ·  " + (active === HIDE_TITLE ? "隱藏中" : tostring(active));
+		choices.forEach((button, value) => {
+			const selected = active === value;
+			const unlocked = canWearTitle(value, lv, pack);
+			const rank = RANKS.find(r => r.name === value);
+			const label = value === HIDE_TITLE ? "隱藏稱號" : value;
+			const lock = rank ? "Lv." + rank.minLevel + " " : "新手包 · ";
+			button.Text = (selected ? "✓ " : unlocked ? "" : lock) + label;
+			button.Interactable = unlocked && !selected;
+			button.BackgroundColor3 = selected ? GOLD : unlocked ? Color3.fromRGB(41, 102, 116) : BG;
+			button.TextColor3 = selected ? BG : unlocked ? WHITE : MUTED;
+		});
 		const stats = lordCombatStats(lv);
 		const rank = rankFor(lv);
 		const xpRaw = me.GetAttribute("LordXp");
@@ -132,7 +191,7 @@ export function mountLordStatsPanel(root: Frame, triggerParent: Frame): () => vo
 		title.Text = string.format("主公 Lv.%d · %s", lv, rank.name);
 		xpText.Text = lv >= LORD_MAX_LEVEL
 			? "經驗：已達最高等級 Lv.30"
-			: string.format("經驗：%d / %d（點頭像可收合）", xp, xpToNext(lv));
+			: string.format("經驗：%d / %d", xp, xpToNext(lv));
 		hpCard.main.Text = string.format("血量 +%d%%", hpPct);
 		hpCard.sub.Text = string.format("上限 %d HP", liveMax);
 		atkCard.main.Text = string.format("攻擊 +%d%%", atkPct);
@@ -154,29 +213,40 @@ export function mountLordStatsPanel(root: Frame, triggerParent: Frame): () => vo
 	}
 
 	function fit(): void {
-		const w = math.clamp(root.AbsoluteSize.X - 24, 240, 304);
-		const topY = triggerParent.AbsolutePosition.Y - root.AbsolutePosition.Y + triggerParent.AbsoluteSize.Y + 8;
-		panel.Size = UDim2.fromOffset(w, 266);
-		panel.Position = UDim2.fromOffset(12, math.max(66, topY));
+		const size = gui.AbsoluteSize;
+		const tall = size.Y > size.X;
+		const w = tall ? 308 : 602;
+		const h = tall ? 542 : 278;
+		panel.Position = UDim2.fromOffset(0, 6);
+		titles.Position = tall ? UDim2.fromOffset(10, 270) : UDim2.fromOffset(308, 6);
+		sheet.Size = UDim2.fromOffset(w, h);
+		scale.Scale = math.clamp(math.min((size.X - 18) / w, (size.Y - 18) / h), 0.1, 1.15);
 	}
 
+	const hud = triggerParent.FindFirstAncestorOfClass("ScreenGui");
+	hud?.GetPropertyChangedSignal("Enabled").Connect(() => {
+		if (!hud.Enabled) sheet.Visible = false;
+	});
+
 	function toggle(): void {
-		panel.Visible = !panel.Visible;
-		if (panel.Visible) {
+		if (hud && !hud.Enabled) return;
+		sheet.Visible = !sheet.Visible;
+		if (sheet.Visible) {
 			fit();
 			refresh();
 		}
 	}
 
+	entry.button.Activated.Connect(toggle);
 	hitArea.Activated.Connect(toggle);
-	closeBtn.Activated.Connect(() => { panel.Visible = false; });
-	for (const attr of ["LordLevel", "LordXp", "CompanionChar"]) {
+	closeBtn.Activated.Connect(() => { sheet.Visible = false; });
+	for (const attr of ["LordLevel", "LordXp", "CompanionChar", TITLE_ATTRIBUTE, PACK_ATTRIBUTE]) {
 		me.GetAttributeChangedSignal(attr).Connect(() => {
-			if (panel.Visible) refresh();
+			if (sheet.Visible) refresh();
 		});
 	}
-	root.GetPropertyChangedSignal("AbsoluteSize").Connect(() => {
-		if (panel.Visible) fit();
+	gui.GetPropertyChangedSignal("AbsoluteSize").Connect(() => {
+		if (sheet.Visible) fit();
 	});
 	return refresh;
 }

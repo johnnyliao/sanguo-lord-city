@@ -195,7 +195,7 @@ export function mountBattleHud(gui: ScreenGui, remotes: FieldRemotes): void {
 	me.GetAttributeChangedSignal("LordLevel").Connect(refreshXp);
 	me.GetAttributeChangedSignal("LordXp").Connect(refreshXp);
 	refreshXp();
-	mountLordStatsPanel(root, lord);
+	mountLordStatsPanel(lord);
 	// The target: its name over one bar. The capture hint only appears once it is close to earned.
 	const enemy = frame(root, UDim2.fromOffset(200, 40), UDim2.fromOffset(0, TOP), ink, 1);
 	enemy.Name = "Target";

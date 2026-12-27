@@ -1,4 +1,4 @@
-// The three entries under the lord (武將, 背包, 城門), one under the other: a bright round button, its icon and a short word.
+// The four entries under the lord (武將, 背包, 城門, 主公): a bright round button, its icon and a short word.
 // cityUi and inventory own what the buttons do; this file owns how they look, where they sit, and the red dot.
 import { MUTATIONS } from "shared/mutationRules";
 import { quote } from "shared/merge";
@@ -35,7 +35,7 @@ function layout(): void {
 }
 menuGui.GetPropertyChangedSignal("AbsoluteSize").Connect(layout);
 
-export function menuEntry(slot: 0 | 1 | 2, name: string, key?: string): MenuEntry {
+export function menuEntry(slot: 0 | 1 | 2 | 3, name: string, key?: string): MenuEntry {
 	const button = new Instance("TextButton");
 	button.Name = name;
 	button.Text = "";

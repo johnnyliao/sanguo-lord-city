@@ -1,5 +1,5 @@
 // Shared HUD geometry. Every rectangle is measured in the safe ScreenGui area (below the Roblox top bar).
-// Top left: the lord. Below the lord: the three entries, one under the other. Top right: coins, then one
+// Top left: the lord. Below the lord: the four entries. Top right: coins, then one
 // world event, then revenge. The middle stays free for the lord, the generals and the city.
 
 export const EDGE = 10;
@@ -35,11 +35,16 @@ export function entryRect(size: Vector2, slot: number): { x: number; y: number; 
 	const compact = isCompact(size);
 	const side = compact ? 52 : 60;
 	const y = TOP + lordSize(size).face + (compact ? 10 : 18);
-	return { x: EDGE, y: y + slot * (side + (compact ? 10 : 17)), side };
+	const pitch = side + (compact ? 10 : 17);
+	// 矮螢幕把主公放在背包旁，留出左下移動區。
+	if (slot === 3 && size.Y < y + 3 * pitch + side + 90) {
+		return { x: EDGE + side + 14, y: y + pitch, side };
+	}
+	return { x: EDGE, y: y + slot * pitch, side };
 }
 /** The daily gift, shown only while one is waiting: beside the entries, or under them on upright phones (the notice line is beside). */
 export function giftRect(size: Vector2): { x: number; y: number; side: number } {
-	if (isPortrait(size)) return entryRect(size, 3);
+	if (isPortrait(size)) return entryRect(size, 4);
 	const first = entryRect(size, 0);
 	return { x: first.x + first.side + 14, y: first.y, side: first.side };
 }
