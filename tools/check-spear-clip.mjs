@@ -2,7 +2,8 @@
 // Usage: node tools/check-spear-clip.mjs [clip.ts] [baseline clip.ts]
 //   baseline: the clip strokes 1..4 must still match (default: origin/main's src/client/spearClip.ts, if git has it).
 // - jumps > 35 deg per row and spikes, over every joint and the spear (as before)
-// - strokes 1..4 (frames 0..46): identical to the baseline, grip shift 0, two-handed left hand on the shaft
+// - strokes 1..4 (frames 0..46): joints and spear rotation identical to the baseline, grip shift back by 0.10..0.14 and steady,
+//   two-handed left hand on the shaft and inside the shaft span (as is the right hand)
 // - stroke 5 (whirl): one-handed, left hand / arm clear of the shaft once released, left arm clear of the body,
 //   grip shift smooth, within range and back to 0 by the end, spear sweeps >= 360 deg, ends on the baseline carry pose
 // - spear clear of the body OBBs and the floor, planted feet do not slide
@@ -99,6 +100,8 @@ if (B) {
 
 // ---- per-row geometry ----
 let twoErr = 0, twoN = 0;
+const BACK_SHIFT = 0.12;
+let leftAlongMin = Infinity, leftAlongMax = -Infinity, rightAlongMin = Infinity, rightAlongMax = -Infinity;
 let shiftMax = 0, shiftStep = 0, shiftNeg = 0;
 let leftShaft = Infinity, leftShaftAt = 0, leftBody = Infinity, leftBodyAt = 0;
 let spearPen = -Infinity, spearPenAt = 0, minFloor = Infinity;
@@ -108,7 +111,15 @@ let rhReach = 0, rhReachAt = 0, tipRadius = 0, tipRadiusAt = 0, rhHoriz = 0;
 for (let i = 0; i < F.length; i++) {
   const f = i / SUB, row = F[i], K = fk(row), shift = row[SHIFT] ?? 0;
   if (row.length !== 68) fail(`row ${i} has ${row.length} values (expected 68)`);
-  if (f <= H5 && shift !== 0) fail(`grip shift ${shift} at frame ${f} (strokes 1..4)`);
+  if (f <= H5 && (Math.abs(shift - BACK_SHIFT) > 1e-6)) fail(`grip shift ${shift} at frame ${f} (strokes 1..4, expected ${BACK_SHIFT})`);
+  if (f <= H5) {
+    const ab = sub(K.tip, K.butt);
+    const lAlong = dot(sub(K.P[8], K.butt), ab) / dot(ab, ab);
+    const rAlong = dot(sub(K.P[5], K.butt), ab) / dot(ab, ab);
+    leftAlongMin = Math.min(leftAlongMin, lAlong); leftAlongMax = Math.max(leftAlongMax, lAlong);
+    rightAlongMin = Math.min(rightAlongMin, rAlong); rightAlongMax = Math.max(rightAlongMax, rAlong);
+  }
+  if (f > H5 && f <= 52 && shift < BACK_SHIFT - 1e-6) fail(`grip shift ${shift} at frame ${f} dips below the strokes 1..4 grip`);
   if (shift < 0) shiftNeg++;
   shiftMax = Math.max(shiftMax, shift);
   if (i > 0) shiftStep = Math.max(shiftStep, Math.abs(shift - (F[i - 1][SHIFT] ?? 0)));
@@ -147,6 +158,7 @@ for (let i = 0; i < F.length; i++) {
 sweepEnd = Math.abs(sweep);
 const endShift = F[F.length - 1][SHIFT] ?? 0;
 console.log(`strokes 1..4 two-handed LeftHand-to-shaft max error (${twoN} rows): ${twoErr.toFixed(4)} studs`);
+console.log(`strokes 1..4 along the shaft (0 = butt, 1 = tip): right hand ${rightAlongMin.toFixed(3)}..${rightAlongMax.toFixed(3)}, left hand ${leftAlongMin.toFixed(3)}..${leftAlongMax.toFixed(3)}`);
 console.log(`grip shift: max ${shiftMax.toFixed(3)} of spear length (grip ${GRIP} -> ${(GRIP - shiftMax).toFixed(3)}), max step per row ${shiftStep.toFixed(4)}, end ${endShift}`);
 console.log(`stroke 5 left hand/forearm to shaft, f=52..66: min ${leftShaft.toFixed(2)} studs (f=${leftShaftAt.toFixed(2)})`);
 console.log(`stroke 5 left arm to body OBB clearance: min ${leftBody.toFixed(3)} studs (f=${leftBodyAt.toFixed(2)})`);
@@ -154,6 +166,8 @@ console.log(`spear vs body OBB max penetration: ${Math.max(0, spearPen).toFixed(
 console.log(`stroke 5 spear direction sweep f=46..66: ${sweepEnd.toFixed(0)} deg; tip path sweep: ${tipSweepMax.toFixed(0)} deg (f=${tipSweepAt.toFixed(2)})`);
 console.log(`stroke 5 f=52..62: right shoulder-to-hand reach max ${rhReach.toFixed(2)} of 1.59 studs (f=${rhReachAt.toFixed(2)}), right hand horizontal distance from torso centre max ${rhHoriz.toFixed(2)}, tip horizontal radius max ${tipRadius.toFixed(2)} (f=${tipRadiusAt.toFixed(2)})`);
 if (twoErr > 0.01) fail('strokes 1..4 left hand off the shaft');
+if (leftAlongMax > 0.98 || leftAlongMin < 0.02 || rightAlongMin < 0.02) fail('strokes 1..4 hand off the shaft span');
+if (leftAlongMin <= rightAlongMax) fail('strokes 1..4 left hand not in front of the right hand');
 if (shiftMax < 0.22 || shiftMax > 0.26) fail(`grip shift max ${shiftMax} outside 0.22..0.26 (grip 0.08..0.12)`);
 if (shiftStep > 0.02) fail(`grip shift step ${shiftStep} too large`);
 if (shiftNeg) fail('negative grip shift');
