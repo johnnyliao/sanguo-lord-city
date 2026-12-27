@@ -651,7 +651,7 @@ export function startLances(origin: Vector3, aim: Vector3, own: boolean, tier: n
 	const planted = S.map((s, i) => s.add(dirs[i].mul(2.1 * SCALES[i])));
 	const camera = own && !game.GetService("GuiService").ReducedMotionEnabled ? shaker() : undefined;
 	const calm = game.GetService("GuiService").ReducedMotionEnabled;
-	const fit = dress(r, tier);
+	const fit = dress(r, r.carrot ? 4 : tier);
 	const grade = own ? grader(fit.dusk) : undefined;
 	// Bolts keep their shape between strikes; a new cast starts from none.
 	for (const w of r.wild) w.seed = -1;

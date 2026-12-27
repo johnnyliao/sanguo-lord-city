@@ -158,7 +158,7 @@ function paintFor(tier: number, water = false): Paint {
 			fissureGlow: 1.6,
 		};
 	}
-	const look = water ? { ...ultimateLook(tier), main: WATER, pale: FOAM, core: FOAM, deep: DEEP } : ultimateLook(tier);
+	const look = water ? { ...ultimateLook(4), main: WATER, pale: FOAM, core: FOAM, deep: DEEP } : ultimateLook(tier);
 	const main = new ColorSequence(look.main);
 	const pale = new ColorSequence(look.pale);
 	const core = new ColorSequence(look.core);
