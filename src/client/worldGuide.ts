@@ -258,7 +258,7 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 			tip = "剛挨打要等五秒。押送武將時不能傳送。";
 		} else {
 			heading = "3/3  出征完成";
-			message = recruited ? "點「武將」！駐城賺金，收回再選隨行就能幫你打怪。" : atMarket ? "回到市集了！想換兵器就去找張飛。" : voice.end;
+			message = recruited ? "點「武將」！駐城賺金，收回再選隨行就能幫你打怪。" : atMarket ? "回到市集了！想換兵器就去找馬超。" : voice.end;
 			choice = "我自己來！";
 		}
 		if (smallTalk > 0) {

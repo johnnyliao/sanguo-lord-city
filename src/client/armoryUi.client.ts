@@ -284,7 +284,7 @@ function render(note = "") {
 	action.Text = worn ? "裝備中" : owned ? "裝備 " + pick.name : short > 0 ? "還差 " + short + " 金幣" : confirm ? "確認花 " + pick.price + " 金幣" : "購買並裝備";
 	action.Active = !worn && (owned || short <= 0);
 	action.BackgroundColor3 = action.Active ? gold : rgb("8794A3");
-	speech.Text = "張飛　" + (note !== "" ? note : confirm ? "確定買下" + pick.name + "嗎？" : "普攻和必殺都會更強！");
+	speech.Text = "馬超　" + (note !== "" ? note : confirm ? "確定買下" + pick.name + "嗎？" : "普攻和必殺都會更強！");
 }
 tabs.forEach((tab, i) => tab.Activated.Connect(() => {
 	if (page) return openPage(ARMORY_KINDS[i]);

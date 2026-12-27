@@ -1,3 +1,4 @@
+import { placeShopkeeper } from "./shopkeeper";
 import { ITEM_SHOP_SITE } from "shared/mapLayout";
 import { healLord } from "./contribution";
 import {
@@ -19,7 +20,7 @@ export function openInventoryService(shop: Model, origin: CFrame) {
 		if (part.Name === "Wall" || part.Name === "Counter") part.Color = Color3.fromHex("185451");
 	}
 	shop.FindFirstChild("Sign")!.FindFirstChildOfClass("SurfaceGui")!.FindFirstChildOfClass("TextLabel")!.Text = "道具商店";
-	for (const x of [-3, 0, 3]) {
+	for (const x of [-3.6, -2, 3]) {
 		for (const [y, w, h, color] of [[2.95, 1.55, 1.55, "DF3450"], [3.68, 0.74, 0.65, "DC2542"], [4, 0.9, 0.27, "FFCA5B"]] as const) {
 			const bottle = new Instance("Part");
 			bottle.Anchored = true;
@@ -31,9 +32,10 @@ export function openInventoryService(shop: Model, origin: CFrame) {
 			bottle.Parent = shop;
 		}
 	}
+	placeShopkeeper(shop, target, "xiaoqiao", Color3.fromHex("185451"));
 	const counter = shop.FindFirstChild("CounterTop") as BasePart;
 	const prompt = new Instance("ProximityPrompt");
-	prompt.ObjectText = "道具商店";
+	prompt.ObjectText = "道具商店・小喬";
 	prompt.ActionText = "購買道具";
 	prompt.RequiresLineOfSight = false;
 	prompt.MaxActivationDistance = ARMORY_RANGE;

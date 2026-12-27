@@ -458,7 +458,7 @@ function showChoose(state: TutorialState): void {
 			picked = w.id;
 			for (const c of cards) c.line.Color = c.id === w.id ? GOLD : color;
 			for (const c of cards) c.line.Thickness = c.id === w.id ? 9 : 5;
-			summary.Text = `開局武器：${starter.name}（白階）。紅階武器之後可以在市集的兵器部（張飛）買到`;
+			summary.Text = `開局武器：${starter.name}（白階）。紅階武器之後可以在市集的兵器部（馬超）買到`;
 			ok.BackgroundColor3 = Color3.fromRGB(40, 150, 70);
 			ok.AutoButtonColor = true;
 			trialSwing(w.id);
