@@ -1,3 +1,4 @@
+import { makeBandit } from "./banditArt";
 ﻿import { ENEMY_ALERT_ATTR, FIELD_ENEMY_TAG } from "shared/enemyAnimProfiles";
 import { readSkillPhase } from "./enemySkillPose";
 import { makeTroop, pos, rot, vec } from "./chibiTroopArt";
@@ -13,8 +14,9 @@ function ramp(t: number, a: number, b: number) {
 
 function attach(model: Model, root: BasePart, hum: Humanoid, kit: string) {
 	const scale = (hum.HipHeight + root.Size.Y / 2) / 2.75;
-	const shield = kit === "shield", bow = kit === "bow";
-	const rig = makeTroop(kit, model.GetAttribute("RiverGold") === true, scale);
+	const blade = kit === "knife" || kit === "axe", club = kit === "club", archer = kit === "archer";
+	const shield = kit === "shield" || blade || club, bow = kit === "bow";
+	const rig = blade || club || archer ? makeBandit(kit, scale) : makeTroop(kit, model.GetAttribute("RiverGold") === true, scale);
 	const f = rig.frames, moves = new Array<CFrame>();
 	let hp = hum.Health, hitAt = -10, deathAt = -1, lastFade = 0, hurt = false, shouting = false;
 	let phase = math.random() * 6, stride = 0, ready = 0, down = 0, elapsed = 0;
@@ -102,11 +104,32 @@ function attach(model: Model, root: BasePart, hum: Humanoid, kit: string) {
 		let left: CFrame, right: CFrame;
 		const carry = pos(0, bob + 0.18 * flinch - 0.41 * slump, 0.16 * flinch + 0.26 * slump + 0.33 * lie)
 			.mul(rot(7 * flinch, -6 * flinch, 6 * flinch - 13 * slump));
-		if (shield) {
+		if (archer) {
+			const draw = math.max(aim, pull);
+			left = carry.mul(pos(-1.24 + 0.96 * draw, -0.22 + 0.78 * draw, -0.79 - 1.02 * draw));
+			right = carry.mul(pos(1.14 - 0.83 * draw, -0.38 + 0.94 * draw, -0.72 - 0.1 * draw + 0.29 * recoil));
+			const grip = left.mul(rot(0, -24 * (1 - draw), 19 * (1 - draw)));
+			f[rig.weapon.id] = grip;
+			f[rig.arrow.id] = grip.mul(pos(0.09, 0.12, 0.94 * draw));
+			for (const s of [-1, 1]) {
+				const tip = grip.PointToWorldSpace(vec(0, s * 1.69, 0.52));
+				const nock = grip.PointToWorldSpace(vec(0, 0, 0.52 + 0.42 * draw));
+				f[s < 0 ? rig.guard.id : rig.tail.id] = CFrame.lookAt(tip.Lerp(nock, 0.5), nock);
+			}
+		} else if (club) {
+			const handle = carry.mul(pos(0.55 + 0.65 * pull, -0.27 + 1.13 * pull + 0.45 * push, -1.17 - 0.78 * push))
+				.mul(rot(-12 - 66 * push, 0, 64 - 83 * pull + 56 * push));
+			f[rig.weapon.id] = handle;
+			right = handle.mul(pos(0, -0.52, 0));
+			left = handle.mul(pos(0, 0.28, 0));
+		} else if (shield) {
 			left = carry.mul(pos(-1.115 + 0.28 * pull - 0.56 * lie, 0.016 + 0.22 * brace, -0.844 - 0.26 * pull + 0.3 * push));
 			right = carry.mul(pos(1.32 - 0.84 * push + 0.49 * slump, -0.356 + 0.326 * brace + 0.998 * pull + 0.35 * push, -0.67 + 0.44 * pull - 0.91 * push + 0.24 * walk));
 			f[rig.guard.id] = left.mul(rot(-4, 19 + 21 * push, 5)).mul(pos(0, 0, -0.398));
-			f[rig.weapon.id] = right.mul(rot(-31 + 34 * brace - 16 * slump + 52 * pull - 16 * push, -32 - 37 * pull + 82 * push, -22 * push));
+			if (blade) {
+				left = left.add(vec(0.04, -0.32, 0.21));
+				f[rig.weapon.id] = right.mul(rot(-17 + 48 * pull - 85 * push, 8 + 33 * push, -23 + 49 * push));
+			} else f[rig.weapon.id] = right.mul(rot(-31 + 34 * brace - 16 * slump + 52 * pull - 16 * push, -32 - 37 * pull + 82 * push, -22 * push));
 		} else if (bow) {
 			const cross = carry.mul(pos(0.1 - 0.1 * aim, 0.088 + 0.696 * aim - 0.27 * load + 0.18 * push, -1.145 - 0.53 * push + 0.26 * recoil))
 				.mul(rot(6 - 6 * aim + 13 * recoil - 15 * load, (54 - 88 * push) * (1 - aim), -24 + 24 * aim));
@@ -150,7 +173,7 @@ function attach(model: Model, root: BasePart, hum: Humanoid, kit: string) {
 		for (let i = 0; i < rig.parts.size(); i++) {
 			moves[i] = f[rig.joints[i]].mul(rig.offsets[i]);
 			if (rig.joints[i] === rig.arrow.id) {
-				rig.parts[i].Transparency = aiming && !winding && u < 0.55 ? 1 : fade;
+				rig.parts[i].Transparency = (archer ? !aiming || !winding : aiming && !winding && u < 0.55) ? 1 : fade;
 			} else if (fade !== lastFade) rig.parts[i].Transparency = fade;
 		}
 		lastFade = fade;

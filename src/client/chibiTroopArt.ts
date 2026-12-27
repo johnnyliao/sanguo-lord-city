@@ -8,15 +8,13 @@ const ink = 0x201b26, iron = 0x393749, rim = 0x80757a, navy = 0x3b4063, blue = 0
 const gold = 0xe1ad64, darkGold = 0x976039, red = 0xb73629, wine = 0x76232a, ivory = 0xe2cbb6;
 const skin = 0xffbc85, wood = 0x754332, oak = 0x985d40, steel = 0xbec1d1;
 
-export function makeTroop(kit: string, veteran: boolean, scale: number) {
-	const shield = kit === "shield", bow = kit === "bow";
-	const trim = veteran ? gold : rim;
+export function troopRig(scale: number, folderName: string) {
 	const parts = new Array<Part>();
 	const offsets = new Array<CFrame>();
 	const joints = new Array<number>();
 	const frames = new Array<CFrame>();
 	const folder = new Instance("Folder");
-	folder.Name = "RiverArmor";
+	folder.Name = folderName;
 	function joint(name: string) {
 		const id = frames.size();
 		frames.push(CFrame.identity);
@@ -46,6 +44,13 @@ export function makeTroop(kit: string, veteran: boolean, scale: number) {
 	}
 	const head = joint("Helm"), body = joint("Coat"), waist = joint("Sash"), tail = joint("Mantle");
 	const weapon = joint("Weapon"), guard = joint("Shield"), arrow = joint("Bolt");
+	return { parts, offsets, joints, frames, folder, joint, head, body, waist, tail, weapon, guard, arrow };
+}
+
+export function makeTroop(kit: string, veteran: boolean, scale: number) {
+	const shield = kit === "shield", bow = kit === "bow";
+	const trim = veteran ? gold : rim;
+	const { parts, offsets, joints, frames, folder, joint, head, body, waist, tail, weapon, guard, arrow } = troopRig(scale, "RiverArmor");
 	const bare = shield && !veteran;
 	head.box(skin, 1.31, 1.13, 1.18, pos(0, 0, -0.05));
 	head.box(ink, 1.42, 1.15, 0.89, pos(0, 0.05, 0.22));
