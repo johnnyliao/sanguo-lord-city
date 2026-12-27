@@ -32,10 +32,10 @@ export function openInventoryService(shop: Model, origin: CFrame) {
 			bottle.Parent = shop;
 		}
 	}
-	placeShopkeeper(shop, target, "xiaoqiao", Color3.fromHex("185451"));
+	placeShopkeeper(shop, target, "herbalist");
 	const counter = shop.FindFirstChild("CounterTop") as BasePart;
 	const prompt = new Instance("ProximityPrompt");
-	prompt.ObjectText = "道具商店・小喬";
+	prompt.ObjectText = "道具商店・阿杏";
 	prompt.ActionText = "購買道具";
 	prompt.RequiresLineOfSight = false;
 	prompt.MaxActivationDistance = ARMORY_RANGE;

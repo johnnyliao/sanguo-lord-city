@@ -66,10 +66,10 @@ title.Parent = board;
 
 // Share the roof, counter and lanterns, before adding the smith.
 openInventoryService(shop.Clone(), facing);
-const root = placeShopkeeper(shop, facing, "machao", wood);
+const root = placeShopkeeper(shop, facing, "smith");
 const prompt = new Instance("ProximityPrompt");
 prompt.Name = "TalkSmith";
-prompt.ObjectText = "兵器部・馬超";
+prompt.ObjectText = "兵器部・石師傅";
 prompt.ActionText = "交談";
 prompt.MaxActivationDistance = ARMORY_RANGE;
 prompt.RequiresLineOfSight = false;

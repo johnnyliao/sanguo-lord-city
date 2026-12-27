@@ -62,7 +62,7 @@ function message(id: GuideTip): [string, string] {
 		case "second": return ["有新夥伴了！", "點「武將」打開。選「守城」或「隨行」，一次只能做一件事。"];
 		case "duplicate": return ["有同名同階的武將！", "在武將庫點「異變」。可用重複武將升階或拆成碎片。先看會用掉誰！"];
 		case "full": return ["守城滿了！", `在武將庫點「換人」，再選要換下誰。想多放一位，也能花 ${FOURTH_SLOT_COST} 金開第 4 格。`];
-		case "weapon": return ["可以換更強的兵器了！", `${upgrade}。去市集的兵器部（馬超）比一比，買了再到背包按「換上」。`];
+		case "weapon": return ["可以換更強的兵器了！", `${upgrade}。去市集的兵器部（石師傅）比一比，買了再到背包按「換上」。`];
 	}
 }
 

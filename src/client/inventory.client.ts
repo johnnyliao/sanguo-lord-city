@@ -329,7 +329,7 @@ function render() {
 	const quick = cleanQuick(inventory.quick);
 	row.Visible = !shop;
 	heading.Text = shop ? "道具商店" : "主公背包";
-	counter.Text = shop ? "店員・小喬" : "已用 " + list.size() + " / " + capacity + " 格";
+	counter.Text = shop ? "店員・阿杏" : "已用 " + list.size() + " / " + capacity + " 格";
 	const chosen = itemId(selected);
 	const valid = chosen ? shop !== undefined || held.includes(chosen) || quick.includes(chosen)
 		: !shop && owned.some((a) => a.id === selected);
