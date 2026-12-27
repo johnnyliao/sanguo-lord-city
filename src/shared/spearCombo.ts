@@ -31,7 +31,7 @@ export const SPEAR_STROKES: SpearStroke[] = [
 	cut("flipSweep", 12, 17.5, 23), // left to right horizontal sweep
 	cut("lowSweep", 23, 29.0, 35), // right-hip chamber into deep lunge thrust-sweep R->L
 	cut("backSweep", 35, 40.5, 46), // low-left rising backhand sweep L->R
-	cut("whirl", 46, 57.0, 70, 220, 12.5, 1.5, 56), // 360° overhead whirl finisher
+	cut("whirl", 46, 57.0, 70, 360, 12.5, 1.5, 56), // 360° overhead whirl finisher: hits all around
 ];
 
 export const SPEAR_FINISHER = SPEAR_STROKES.size();
