@@ -60,7 +60,7 @@ export interface ItemInfo {
 export const ITEMS: Record<ItemId, ItemInfo> = {
 	potion: { name: "補血藥水", price: POTION.price, cooldown: POTION.cooldown, color: "FFACA2", bg: "51273B",
 		note: "立即回復 " + POTION.heal * 100 + "% 生命" },
-	medium: { name: "中型藥水", price: 20, cooldown: POTION.cooldown, color: "F1C3FF", bg: "48265D",
+	medium: { name: "中型藥水", price: 20, cooldown: POTION.cooldown, color: "DBF5FF", bg: "284155",
 		note: "立即回復 " + HEALS.medium * 100 + "% 生命" },
 	advanced: { name: "高級藥水", price: 30, cooldown: POTION.cooldown, color: "FFE09A", bg: "58361D",
 		note: "立即回復 " + HEALS.advanced * 100 + "% 生命" },

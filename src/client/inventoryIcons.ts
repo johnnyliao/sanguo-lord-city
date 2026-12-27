@@ -128,13 +128,35 @@ function accessory(kind: IconName) {
 		piece("DCEBFF", -0.98, 0.45, 1.05, 0.28, 0.64, 0.16, -42, true);
 	} else {
 		piece(kind === "speedPotion" ? "126653" : "860D3A", 0, -0.5, 0, 3.06, 3.04, 2.85, 0, true);
-		piece(kind === "speedPotion" ? "11CC98" : kind === "medium" ? "A34CF5" : kind === "advanced" ? "FF950F" : "F02045", 0, -0.36, 0.21, 2.92, 2.74, 2.77, 0, true);
-		piece(kind === "speedPotion" ? "73FFBD" : kind === "medium" ? "C47CFF" : kind === "advanced" ? "FFBC40" : "FB4862", 0, 0.96, 0, 1.14, 0.93, 1.08);
+		piece(kind === "speedPotion" ? "11CC98" : "F02045", 0, -0.36, 0.21, 2.92, 2.74, 2.77, 0, true);
+		piece(kind === "speedPotion" ? "73FFBD" : "FB4862", 0, 0.96, 0, 1.14, 0.93, 1.08);
 		piece("9C5023", 0, 1.75, 0, 1, 0.59, 0.86);
 		piece("F8AD56", 0, 2.02, 0, 1.1, 0.21, 1);
 		piece(gold, 0, 1.47, 0, 1.67, 0.38, 1.37);
 		piece(light, 0, 1.6, 0.69, 1.66, 0.11, 0.08);
 		piece(gold, 0, 0.8, 0, 1.94, 0.24, 1.62);
+		// Silver diamond for medium, winged gold diamond and crown for advanced.
+		if (kind === "medium" || kind === "advanced") {
+			const royal = kind === "advanced";
+			const trim = royal ? gold : "A6D7F6";
+			const shine = royal ? light : "F0FCFF";
+			for (const s of [-1, 1]) {
+				piece(trim, s * 0.92, -0.68, 1.13, 0.84, 0.18, 0.12, s * 24);
+				if (royal) {
+					piece(trim, s * 1.38, 0.1, 0.88, 1.1, 0.34, 0.18, s * 28);
+					piece(light, s * 1.32, -0.23, 1.02, 0.86, 0.2, 0.15, s * 22);
+					piece(gold, s * 0.53, 1.75, 0.84, 0.46, 0.74, 0.18, -s * 30);
+				}
+			}
+			piece(trim, 0, 1.42, 0.84, 1.62, 0.32, 0.18);
+			piece(shine, 0, 1.51, 0.95, 1.62, 0.08, 0.06);
+			if (royal) {
+				piece(light, 0, 1.8, 0.99, 0.63, 0.63, 0.12, 45);
+				piece("E61938", 0, 1.78, 1.08, 0.31, 0.31, 0.08, 45);
+			}
+			piece(trim, 0, -0.43, 1.42, 1.66, 1.66, 0.11, 45);
+			piece("B7082D", 0, -0.43, 1.51, 1.34, 1.34, 0.06, 45);
+		}
 		if (kind === "speedPotion") {
 			for (const y of [-0.72, -0.13]) for (const s of [-1, 1]) piece(light, s * 0.33, y, 1.61, 0.92, 0.24, 0.1, -s * 35);
 		} else {

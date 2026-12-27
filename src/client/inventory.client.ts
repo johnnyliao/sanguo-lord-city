@@ -1,7 +1,7 @@
 import { play as cue } from "./sfx";
 import { QUICK_WIDTH, placeQuickSlots } from "./mobileControls";
 import { updateGuideTips } from "./guideTips";
-import { hudIcon, outlined, setIcon, toy, TOY, WHITE } from "./hudArt";
+import { hudIcon, outlined, toy, TOY, WHITE } from "./hudArt";
 import { giftArt, packOffered } from "./giftArt";
 import { menuEntry, updateRosterDot } from "./hudMenu";
 import { notify } from "./notice";
@@ -86,7 +86,7 @@ function quickSlot(parent: Instance, i: number, x: number, w: number, h: number)
 /** The bar on the main screen shows only the items the lord has; the editor row in the bag (rowSlots) keeps every slot. */
 interface HudSlot {
 	button: TextButton;
-	icon: ImageLabel;
+	icon?: ImageLabel | ViewportFrame;
 	strength: TextLabel;
 	count: TextLabel;
 	id: string;
@@ -96,7 +96,6 @@ for (let i = 0; i < QUICK_SLOTS; i++) {
 	const b = button(bar, "Slot" + (i + 1), "", 0, 2, 54, 54, "FFF3D2");
 	toy(b, TOY.cream, new UDim(0, 16));
 	b.Visible = false;
-	const icon = hudIcon(b, "potion", 40, UDim2.fromScale(0.5, 0.46), new Vector2(0.5, 0.5));
 	const amount = outlined(b, "", 18, UDim2.fromOffset(60, 20), new UDim2(1, 6, 1, 5));
 	amount.AnchorPoint = new Vector2(1, 1);
 	amount.TextXAlignment = Enum.TextXAlignment.Right;
@@ -104,7 +103,7 @@ for (let i = 0; i < QUICK_SLOTS; i++) {
 	if (!input.TouchEnabled) outlined(b, tostring(i + 1), 12, UDim2.fromOffset(14, 14), UDim2.fromOffset(2, 2)).ZIndex = 3;
 	const strength = outlined(b, "", 13, UDim2.fromOffset(33, 16), UDim2.fromOffset(20, 1));
 	strength.ZIndex = 3;
-	slots.push({ button: b, icon, strength, count: amount, id: "" });
+	slots.push({ button: b, strength, count: amount, id: "" });
 }
 const shade = button(gui, "Shade", "", 0, 0, 0, 0, "070C17");
 shade.Size = UDim2.fromScale(1, 1);
@@ -224,13 +223,19 @@ function updateSelection() {
 function drawQuick() {
 	const quick = cleanQuick(inventory.quick);
 	slots.forEach((slot, i) => {
+		if (slot.id === quick[i]) return;
 		slot.id = quick[i];
+		slot.icon?.Destroy();
+		slot.icon = undefined;
 		const id = itemId(slot.id);
-		if (id) {
-			setIcon(slot.icon, id);
-			slot.strength.Text = isPotion(id) ? tostring(HEALS[id] * 100) + "%" : "";
-			slot.icon.ImageColor3 = rgb(id === "medium" ? "C18AFF" : id === "advanced" ? "FFCF4B" : "FFFFFF");
-		}
+		slot.strength.Text = id && isPotion(id) ? tostring(HEALS[id] * 100) + "%" : "";
+		if (!id) return;
+		const at = UDim2.fromScale(0.5, 0.46);
+		if (isPotion(id) || id === "speedPotion") {
+			slot.icon = itemIcon(slot.button, id);
+			slot.icon.Size = UDim2.fromOffset(45, 45);
+			slot.icon.Position = at;
+		} else slot.icon = hudIcon(slot.button, id, 40, at, new Vector2(0.5, 0.5));
 	});
 	for (const list of [rowSlots]) {
 		list.forEach((slot, i) => {
@@ -265,7 +270,7 @@ function updateCounts() {
 		if (slot.count.Text !== text) slot.count.Text = text;
 		if (slot.count.TextColor3 !== WHITE) slot.count.TextColor3 = WHITE;
 		const fade = wait > 0 ? 0.6 : 0;
-		if (slot.icon.ImageTransparency !== fade) slot.icon.ImageTransparency = fade;
+		if (slot.icon && slot.icon.ImageTransparency !== fade) slot.icon.ImageTransparency = fade;
 		const position = UDim2.fromOffset((QUICK_WIDTH - (shown.size() * 66 - 12)) / 2 + k * 66, 2);
 		if (slot.button.Position !== position) slot.button.Position = position;
 	});
@@ -385,7 +390,8 @@ function render() {
 			const icon = itemIcon(content, entry);
 			const iconScale = arm?.kind === "spear" ? 0.94 : 0.79;
 			icon.Size = UDim2.fromScale(iconScale, iconScale);
-			icon.Position = UDim2.fromScale(0.5, arm?.kind === "spear" ? 0.418 : 0.407);
+			icon.Position = shop && id && isPotion(id) ? UDim2.fromScale(0.55, 0.43)
+				: UDim2.fromScale(0.5, arm?.kind === "spear" ? 0.418 : 0.407);
 			const title = label(content, id ? ITEMS[id].name : arm!.name, 0, 0, 0, 0, 16, id ? ITEMS[id].color : arm!.color);
 			title.Size = UDim2.fromScale(0.94, 0.21);
 			title.Position = UDim2.fromScale(0.03, 0.765);
@@ -394,7 +400,7 @@ function render() {
 			if (badgeText !== undefined) {
 				const badge = box(new Instance("Frame"), content, "Badge", 0, 0, 0, 0, id ? "101A2A" : "0D6959");
 				badge.Position = UDim2.fromScale(0.02, 0.02);
-				badge.Size = UDim2.fromScale(0.45, 0.21);
+				badge.Size = UDim2.fromScale(shop ? 0.38 : 0.45, 0.21);
 				const status = label(badge, badgeText, 0, 0, 0, 0, 14, "FFF9CF");
 				status.Size = UDim2.fromScale(1, 1);
 				status.TextScaled = true;

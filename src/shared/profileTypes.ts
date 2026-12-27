@@ -102,7 +102,7 @@ export function parseLordWeapon(v: unknown): LordWeapon | undefined {
 export function defaultProfile(): Profile {
 	return {
 		version: PROFILE_VERSION,
-		armory: { owned: [], items: { speedPotion: 3 } },
+		armory: { owned: [], items: { speedPotion: 3 }, quick: ["potion", "scroll", "swift", "guard", "speedPotion"] },
 		lordLevel: 1,
 		lordXp: 0,
 		coins: 0,
