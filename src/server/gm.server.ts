@@ -14,6 +14,7 @@ const localStudio = game.GetService("RunService").IsStudio() && game.CreatorId =
 const GM_USER_IDS = new Set<number>([
 	12057104072, // tim0515vcd
 	12264132985, // Rblx_Sharp7568
+	12064414497, // Powerharry4
 ]);
 const remote = new Instance("RemoteFunction");
 remote.Name = "LordCityGM";
