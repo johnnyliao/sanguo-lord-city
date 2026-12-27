@@ -394,23 +394,23 @@ function obbPenetration(F, butt, tip, samples = 40) {
 // front toward the left, the two-handed bar direction), grip shift as a share of the spear length toward the butt.
 const H5_START = 46;
 // The choreography is authored through frame 80 and ends on the original carry targets.
-// Grip shift peaks at 0.15: 0.34 -> 0.19 along the shaft, the rear fifth, still ~1 stud of butt behind the fist.
+// Grip shift peaks at 0.24: 0.34 -> 0.10 along the shaft, the tail section, still a little butt behind the fist.
 const H5_KEYS = [
   //  f    rHx    rHy    rHz     lHx    lHy    lHz    spAz  spEl  shift
   [46.0,  0.88,  1.32, -0.92,   0.04,  1.72, -1.42,  -80,   6,   0.00], // = stroke 4 end (overridden by the original pose)
-  [48.0,  1.02,  1.02, -0.98,  -0.62,  1.42, -1.22,  -80,   3,   0.05], // left hand lets go, swings out to the left
-  [50.0,  1.10,  0.66, -1.04,  -1.30,  0.92, -0.62,  -80,   0,   0.11], // lowering to chest height, left arm opening
-  [52.0,  1.12,  0.42, -1.08,  -1.62,  0.46,  0.10,  -80,  -2,   0.15], // one-hand grip on the rear section, left arm out to the side
-  [54.5,  1.12,  0.36, -1.10,  -1.70,  0.34,  0.50,  -80,  -2,   0.15], // left arm back for balance, sweep accelerating
-  [57.0,  1.10,  0.34, -1.12,  -1.70,  0.30,  0.60,  -80,  -2,   0.15], // CONTACT 5: horizontal sweep through the front
-  [60.0,  1.08,  0.34, -1.12,  -1.70,  0.30,  0.58,  -80,  -2,   0.15], // follow-through
-  [63.0,  1.06,  0.36, -1.10,  -1.70,  0.30,  0.54,  -80,  -1,   0.15], // sweep ends
-  [66.0,  1.04,  0.34, -1.08,  -1.70,  0.28,  0.48,  -80,   0,   0.14], // hold, then recover along the left side
-  [69.0,  1.02,  0.10, -1.10,  -1.72,  0.05,  0.05,  -70,  -6,   0.10], // left arm stays wide on the left
-  [72.0,  1.06, -0.25, -1.00,  -1.66, -0.25, -0.45,  -40, -14,   0.06], // left hand comes forward outside the left hip
-  [75.0,  1.10, -0.58, -0.70,  -1.48, -0.55, -0.75,   -2, -17,   0.02], // settling
-  [78.0,  1.12, -0.78, -0.30,  -1.22, -0.76, -0.40,   12, -18,   0.00],
-  [80.0,  1.12, -0.82, -0.22,  -1.12, -0.82, -0.22,   14, -18,   0.00], // = original carry idle
+  [48.0,  1.15,  1.00, -1.00,  -0.70,  1.40, -1.20,  -70,   3,   0.07], // left hand lets go, swings out to the left
+  [50.0,  1.55,  0.62, -1.05,  -1.40,  0.90, -0.55,  -30,   0,   0.17], // right arm reaching out to the side, lowering to chest height
+  [52.0,  1.95,  0.42, -1.00,  -1.70,  0.46,  0.20,  20,  8,   0.24], // one hand on the tail section, right arm stretched out sideways
+  [54.5,  2.05,  0.38, -0.95,  -1.75,  0.34,  0.60,  50,  12,   0.24], // left arm back for balance, sweep accelerating
+  [57.0,  2.05,  0.36, -0.95,  -1.75,  0.30,  0.70,  55,  12,   0.24], // CONTACT 5: horizontal sweep through the front
+  [60.0,  2.02,  0.36, -0.95,  -1.75,  0.30,  0.68,  55,  12,   0.24], // follow-through
+  [63.0,  1.95,  0.38, -0.95,  -1.75,  0.30,  0.62,  50,  12,   0.24], // sweep ends
+  [66.0,  1.80,  0.36, -0.98,  -1.72,  0.28,  0.52,  40,  10,   0.22], // hold, then recover along the left side
+  [69.0,  1.50,  0.10, -1.05,  -1.72,  0.05,  0.05,  10,  4,   0.15], // left arm stays wide on the left
+  [72.0,  1.22, -0.25, -1.00,  -1.66, -0.25, -0.45,  -20, -14,   0.08], // left hand comes forward outside the left hip
+  [75.0,  1.10, -0.58, -0.70,  -1.48, -0.55, -0.75,  -2, -17,   0.03], // settling
+  [78.0,  1.12, -0.78, -0.30,  -1.22, -0.76, -0.40,  12, -18,   0.00],
+  [80.0,  1.12, -0.82, -0.22,  -1.12, -0.82, -0.22,  14, -18,   0.00], // = original carry idle
 ];
 const H5T = H5_KEYS.map(k => k[0]);
 function sampleH5(f) {
