@@ -27,11 +27,11 @@ const cut = (id: string, start: number, contact: number, ready: number, arcDeg =
 	({ id, startFrame: start, shape: "arc", contacts: [(contact - start) / 30], linger: 0.06, range, width: 0, arcDeg, cooldown: (ready - start) / 30, share, knockback });
 
 export const SPEAR_STROKES: SpearStroke[] = [
-	cut("slash", 0, 9.7, 14), // right to left
-	cut("flipSweep", 14, 20.8, 24), // left to right
-	cut("lowSweep", 24, 27.6, 33), // right to left
-	cut("backSweep", 33, 36.6, 38), // left to right
-	cut("whirl", 38, 51.6, 70, 220, 12.5, 1.5, 56),
+	cut("slash", 0, 6.5, 12), // high-right to low-left diagonal cleave
+	cut("flipSweep", 12, 17.5, 23), // left to right horizontal sweep
+	cut("lowSweep", 23, 29.0, 35), // right-hip chamber into deep lunge thrust-sweep R->L
+	cut("backSweep", 35, 40.5, 46), // low-left rising backhand sweep L->R
+	cut("whirl", 46, 57.0, 70, 220, 12.5, 1.5, 56), // 360° overhead whirl finisher
 ];
 
 export const SPEAR_FINISHER = SPEAR_STROKES.size();

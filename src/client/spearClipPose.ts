@@ -1,5 +1,4 @@
-// Plays the field spear combo: slices of one keyframed clip (spearClip.ts) on the lord's own joints, the spear held in the right
-// hand only (no IK; the left arm does what the clip says). A stroke asked for while the one before it still runs goes on in the
+// Plays the field spear combo: slices of one keyframed two-handed clip (spearClip.ts) on the lord's own joints. A stroke asked for while the one before it still runs goes on in the
 // clip without a seam; its pace is nudged so that the blade still lands on the server's contact.
 import { SPEAR_STROKES } from "shared/spearCombo";
 import { CLIP_FPS, CLIP_FRAMES, CLIP_GRIP, CLIP_JOINTS, CLIP_SUB } from "./spearClip";
@@ -30,16 +29,13 @@ const GATE_RATE = 10;
 
 /** Clip frames the blade draws its ribbon in; `alpha` is the transparency at the blade, `inner` where the ribbon starts. */
 const TRAILS: { from: number; to: number; alpha: number; inner: number; last?: boolean }[] = [
-	{ from: 8.6, to: 12, alpha: 0.05, inner: 0.5 },
-	{ from: 18.5, to: 23, alpha: 0.05, inner: 0.5 },
-	{ from: 26.4, to: 30, alpha: 0.05, inner: 0.5 },
-	{ from: 34.5, to: 38.5, alpha: 0.05, inner: 0.5 },
-	// Stroke 5. The gaps are where the tip's path turns more than some 40 degrees within a step (worked out from spearClip.ts):
-	// the double turn overhead (41..51), the bounce off the ground (53..) and the start of the draw back (62). A ribbon there is
-	// a hard-cornered polygon. Its ribbon is also short, and cleared at each gap, so that nothing stays on the ground.
-	{ from: 39, to: 41, alpha: 0.3, inner: 0.7, last: true },
-	{ from: 51, to: 52.8, alpha: 0, inner: 0.35, last: true },
-	{ from: 62.5, to: 66, alpha: 0.3, inner: 0.6, last: true },
+	{ from: 4.8, to: 8.5, alpha: 0.05, inner: 0.5 },
+	{ from: 15.5, to: 19.5, alpha: 0.05, inner: 0.5 },
+	{ from: 27.0, to: 31.0, alpha: 0.05, inner: 0.5 },
+	{ from: 38.5, to: 42.5, alpha: 0.05, inner: 0.5 },
+	// Stroke 5: overhead whirl windup ribbon (47..53) then explosive 220° finisher cleave (54.8..60.5), cleared between phases.
+	{ from: 47.0, to: 53.0, alpha: 0.28, inner: 0.65, last: true },
+	{ from: 54.8, to: 60.5, alpha: 0, inner: 0.35, last: true },
 ];
 const TRAIL_LIFE = 0.13;
 const FINISH_LIFE = 0.06;
@@ -48,10 +44,10 @@ const FINISH_LIFE = 0.06;
  * The head runs from clip frame `at` to `done`; azimuths in degrees (+ right); heights as SwingShape.
  */
 const ARCS = [
-	{ at: 8.7, done: 11.3, from: 80, to: -80, lift: 0.5, front: 1.1, roll: -0.7 },
-	{ at: 18.6, done: 21.2, from: -80, to: 80, lift: 0.2, front: 1.3, roll: 0.7 },
-	{ at: 24.6, done: 27.5, from: 85, to: -75, lift: -0.5, front: 1.4, roll: -0.4 },
-	{ at: 34.7, done: 37.2, from: -80, to: 85, lift: 0.5, front: 1, roll: 1.1 },
+	{ at: 5.0, done: 8.2, from: 75, to: -85, lift: 0.4, front: 1.2, roll: -0.65 },
+	{ at: 15.8, done: 19.0, from: -85, to: 75, lift: 0.15, front: 1.3, roll: 0.15 },
+	{ at: 27.2, done: 30.5, from: 65, to: -85, lift: -0.35, front: 1.5, roll: -0.35 },
+	{ at: 38.8, done: 42.0, from: -85, to: 75, lift: 0.45, front: 1.2, roll: 0.85 },
 ];
 const ARC_RADIUS = 8.6;
 /** The red spear's flame ribbon runs this much past the tip, so that it reaches what the 13-stud hit reaches. Looks only. */
