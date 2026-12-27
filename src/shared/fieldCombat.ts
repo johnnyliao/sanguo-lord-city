@@ -111,6 +111,9 @@ export function inArc(origin: Vector3, look: Vector3, target: Target, range: num
 	const d = flatDelta(origin, target.pos);
 	const dist = d.Magnitude;
 	if (dist > range + target.radius) return false;
+	// A full circle hits every direction in range. Skip the angle test: a target straight behind has a dot of about -1,
+	// which floating-point rounding can push just below cos(180°) = -1.
+	if (arcDeg >= 360) return true;
 	if (dist <= target.radius) return true; // standing inside the lord's body: always hit
 	const cos = d.Dot(look) / dist;
 	// Widen by the target's angular size so a body that just overlaps the edge of the cone still counts.
@@ -287,6 +290,25 @@ export function selfTestFieldCombat(): string[] {
 	check("spear slash misses at 100 degrees", spearHits(slash, o, fwd, [behind]).size() === 0);
 	check("spear sweeps hit a 60 degree flank", spearHits(slash, o, fwd, [flank]).size() === 1 && spearHits(flipSweep, o, fwd, [flank]).size() === 1 && spearHits(backSweep, o, fwd, [flank]).size() === 1);
 	check("spear whirl hits at 100 degrees", spearHits(whirl, o, fwd, [behind]).size() === 1);
+	check("spear whirl is a full circle", whirl.arcDeg === 360 && whirl.range === 12.5 && whirl.share === 1.5 && whirl.knockback === 56);
+	const ring = (reach: number): Target[] => {
+		const out: Target[] = [];
+		for (let deg = 0; deg < 360; deg += 5) out.push(at(deg, reach * math.sin(math.rad(deg)), -reach * math.cos(math.rad(deg))));
+		return out;
+	};
+	const straightBack = at(9, 0, 8);
+	check("spear whirl hits straight behind", spearHits(whirl, o, fwd, [straightBack]).size() === 1);
+	check("spear whirl hits every direction", spearHits(whirl, o, fwd, ring(8)).size() === 72 && spearHits(whirl, o, fwd, ring(whirl.range + BODY_RADIUS - 0.1)).size() === 72);
+	check("spear whirl hits every direction with a turned facing", spearHits(whirl, o, new Vector3(1, 0, 0), ring(8)).size() === 72);
+	check("spear whirl misses every direction past its range", spearHits(whirl, o, fwd, ring(whirl.range + BODY_RADIUS + 0.1)).size() === 0);
+	check("full circle inArc ignores the facing", inArc(o, fwd, straightBack, 12.5, 360) && inArc(o, fwd, straightBack, 12.5, 400));
+	// Below 360 the cone test is unchanged: 220 degrees still misses straight behind but reaches its own edge.
+	const arc220: SpearStroke = { ...whirl, arcDeg: 220 };
+	const edge220 = at(4, 8 * math.sin(math.rad(105)), -8 * math.cos(math.rad(105)));
+	const outside220 = at(5, 8 * math.sin(math.rad(135)), -8 * math.cos(math.rad(135)));
+	check("220 degree arc misses straight behind", spearHits(arc220, o, fwd, [straightBack]).size() === 0 && !inArc(o, fwd, straightBack, 12.5, 220));
+	check("220 degree arc keeps its edge", spearHits(arc220, o, fwd, [edge220]).size() === 1 && spearHits(arc220, o, fwd, [outside220]).size() === 0);
+	check("earlier spear strokes miss straight behind", [slash, flipSweep, backSweep].every((s) => spearHits(s, o, fwd, [straightBack]).size() === 0));
 	for (const s of SPEAR_STROKES) {
 		check("spear " + s.id + " reaches nothing past its range", spearHits(s, o, fwd, [at(1, 0, -(s.range + BODY_RADIUS + 0.1))]).size() === 0);
 	}

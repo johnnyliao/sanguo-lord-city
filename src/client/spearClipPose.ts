@@ -1,5 +1,4 @@
-// Plays the field spear combo: slices of one keyframed clip (spearClip.ts) on the lord's own joints, the spear held in the right
-// hand only (no IK; the left arm does what the clip says). A stroke asked for while the one before it still runs goes on in the
+// Plays the field spear combo: slices of one keyframed two-handed clip (spearClip.ts) on the lord's own joints. A stroke asked for while the one before it still runs goes on in the
 // clip without a seam; its pace is nudged so that the blade still lands on the server's contact.
 import { SPEAR_STROKES } from "shared/spearCombo";
 import { CLIP_FPS, CLIP_FRAMES, CLIP_GRIP, CLIP_JOINTS, CLIP_SUB } from "./spearClip";
@@ -30,28 +29,35 @@ const GATE_RATE = 10;
 
 /** Clip frames the blade draws its ribbon in; `alpha` is the transparency at the blade, `inner` where the ribbon starts. */
 const TRAILS: { from: number; to: number; alpha: number; inner: number; last?: boolean }[] = [
-	{ from: 8.6, to: 12, alpha: 0.05, inner: 0.5 },
-	{ from: 18.5, to: 23, alpha: 0.05, inner: 0.5 },
-	{ from: 26.4, to: 30, alpha: 0.05, inner: 0.5 },
-	{ from: 34.5, to: 38.5, alpha: 0.05, inner: 0.5 },
-	// Stroke 5. The gaps are where the tip's path turns more than some 40 degrees within a step (worked out from spearClip.ts):
-	// the double turn overhead (41..51), the bounce off the ground (53..) and the start of the draw back (62). A ribbon there is
-	// a hard-cornered polygon. Its ribbon is also short, and cleared at each gap, so that nothing stays on the ground.
-	{ from: 39, to: 41, alpha: 0.3, inner: 0.7, last: true },
-	{ from: 51, to: 52.8, alpha: 0, inner: 0.35, last: true },
-	{ from: 62.5, to: 66, alpha: 0.3, inner: 0.6, last: true },
+	{ from: 4.8, to: 8.5, alpha: 0.05, inner: 0.5 },
+	{ from: 15.5, to: 19.5, alpha: 0.05, inner: 0.5 },
+	{ from: 27.0, to: 31.0, alpha: 0.05, inner: 0.5 },
+	{ from: 38.5, to: 42.5, alpha: 0.05, inner: 0.5 },
+	// Stroke 5: one ribbon over the whole one-handed 360° horizontal sweep (47..61), fading in through the release.
+	{ from: 47.0, to: 61.0, alpha: 0, inner: 0.35, last: true },
 ];
 const TRAIL_LIFE = 0.13;
-const FINISH_LIFE = 0.06;
+/** Stroke 5's tip ribbon: a little longer than the ordinary strokes', so the big circle stays readable, still gone quickly. */
+const FINISH_LIFE = 0.16;
 /**
  * Strokes 1..4 draw a wide crescent round the lord instead of the blade's ribbon (the first four TRAILS serve the ultimate only).
  * The head runs from clip frame `at` to `done`; azimuths in degrees (+ right); heights as SwingShape.
  */
-const ARCS = [
-	{ at: 8.7, done: 11.3, from: 80, to: -80, lift: 0.5, front: 1.1, roll: -0.7 },
-	{ at: 18.6, done: 21.2, from: -80, to: 80, lift: 0.2, front: 1.3, roll: 0.7 },
-	{ at: 24.6, done: 27.5, from: 85, to: -75, lift: -0.5, front: 1.4, roll: -0.4 },
-	{ at: 34.7, done: 37.2, from: -80, to: 85, lift: 0.5, front: 1, roll: 1.1 },
+const ARCS: { at: number; done: number; from: number; to: number; lift: number; front: number; roll: number; radius?: number }[] = [
+	{ at: 5.0, done: 8.2, from: 75, to: -85, lift: 0.4, front: 1.2, roll: -0.65 },
+	{ at: 15.8, done: 19.0, from: -85, to: 75, lift: 0.15, front: 1.3, roll: 0.15 },
+	{ at: 27.2, done: 30.5, from: 65, to: -85, lift: -0.35, front: 1.5, roll: -0.35 },
+	{ at: 38.8, done: 42.0, from: -85, to: 75, lift: 0.45, front: 1.2, roll: 0.85 },
+];
+/**
+ * Stroke 5: the one-handed 360° sweep gets the same crescent, wider (radius share of ARC_RADIUS), in three crescents that
+ * hand over to each other, since one Beam curve cannot bend past about half a turn. Angles follow the tip: from the right
+ * (+35° at 46) back round the left and behind, to the right (+90° at 57) and on to the front-right (+23° at 60).
+ */
+const FINISH_ARCS = [
+	{ at: 47.0, done: 51.5, from: 15, to: -140, lift: 0.6, front: 0.3, roll: 0, radius: 1.18 },
+	{ at: 51.5, done: 56.0, from: -140, to: -245, lift: 0.3, front: 0.2, roll: 0, radius: 1.18 },
+	{ at: 56.0, done: 60.5, from: -245, to: -340, lift: 0.1, front: 0.2, roll: 0, radius: 1.18 },
 ];
 const ARC_RADIUS = 8.6;
 /** The red spear's flame ribbon runs this much past the tip, so that it reaches what the 13-stud hit reaches. Looks only. */
@@ -90,7 +96,9 @@ function rowAt(i: number): CFrame[] {
 	return made;
 }
 
-function sample(frame: number): { turns: CFrame[]; offset: Vector3 } {
+const GRIP_SHIFT = SPEAR_JOINT + 4;
+
+function sample(frame: number): { turns: CFrame[]; offset: Vector3; gripShift: number } {
 	const last = CLIP_FRAMES.size() - 1;
 	const f = math.clamp(frame * CLIP_SUB, 0, last);
 	const i = math.min(math.floor(f), last - 1);
@@ -98,7 +106,8 @@ function sample(frame: number): { turns: CFrame[]; offset: Vector3 } {
 	const b = rowAt(i + 1);
 	const turns = rowAt(i).map((a, j) => a.Lerp(b[j], t));
 	const [p, q] = [CLIP_FRAMES[i], CLIP_FRAMES[i + 1]];
-	return { turns, offset: new Vector3(p[0], p[1], p[2]).Lerp(new Vector3(q[0], q[1], q[2]), t) };
+	const shift = (p[GRIP_SHIFT] ?? 0) + ((q[GRIP_SHIFT] ?? 0) - (p[GRIP_SHIFT] ?? 0)) * t;
+	return { turns, offset: new Vector3(p[0], p[1], p[2]).Lerp(new Vector3(q[0], q[1], q[2]), t), gripShift: shift };
 }
 
 function smooth(t: number): number {
@@ -114,6 +123,8 @@ interface Shown {
 	/** Spear in the hand's frame, and how far it was slid from the carry grip toward the clip's (0..1). */
 	spear: CFrame | undefined;
 	slide: number;
+	/** Stroke 5: share of the spear length the grip is slid toward the butt (0 = the clip's usual grip). */
+	gripShift: number;
 }
 
 interface Playing {
@@ -129,8 +140,9 @@ interface Playing {
 	/** Seconds the clip has been held at its end (undefined: still running). */
 	held: number | undefined;
 	from: Shown | undefined;
-	/** Stroke whose crescent is already started. */
+	/** Crescents of stroke `arcedFor` already started, as bits (stroke 5 draws three). */
 	arced?: number;
+	arcedFor?: number;
 	/** Seconds into the clip clock: weight of the clip over the live animation. */
 	weight: number;
 	/** Axis of the turn from the carry to the clip while easing out, so that it does not change sides midway. */
@@ -188,6 +200,8 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 	const red = model.GetAttribute("FieldWeapon") === "spear_4";
 	const reach = red ? FLAME_REACH : 1;
 	let slideBy = 0;
+	/** Length of the held spear from butt to tip (studs), to turn the clip's grip shift (a share of it) into studs. */
+	let spearLength = 0;
 	const grip = held?.FindFirstChild("RightGrip", true);
 	const shaft = grip?.Parent;
 	if (grip?.IsA("Attachment") && shaft?.IsA("BasePart") && held !== undefined) {
@@ -201,10 +215,11 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 			tip = math.max(tip, rel.Y + reach);
 		}
 		slideBy = grip.Position.Y - (butt + CLIP_GRIP * (tip - butt));
+		spearLength = tip - butt;
 	}
 
 	let playing: Playing | undefined;
-	let shown: Shown = { joints: [], spear: undefined, slide: 0 };
+	let shown: Shown = { joints: [], spear: undefined, slide: 0, gripShift: 0 };
 	let gate = 1;
 	let ribbonOn: number | undefined;
 	let saved: [Joint, CFrame][] = [];
@@ -272,30 +287,38 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 
 	const startArc = (p: Playing, root: BasePart): void => {
 		const n = p.n;
-		const arc = ARCS[n - 1];
-		if (arc === undefined || p.ultimate || p.arced === n || p.held !== undefined || p.frame < arc.at) return;
-		p.arced = n;
-		if (carrot) {
-			for (const socket of [inner, outer]) {
-				const burst = socket?.FindFirstChildOfClass("ParticleEmitter");
-				burst?.Emit(5);
+		if (p.ultimate || p.held !== undefined) return;
+		const arcs = n === SPEAR_STROKES.size() ? FINISH_ARCS : ARCS[n - 1] !== undefined ? [ARCS[n - 1]] : [];
+		for (let i = 0; i < arcs.size(); i++) {
+			const arc = arcs[i];
+			const bit = 2 ** i;
+			const started = p.arcedFor === n ? (p.arced ?? 0) : 0;
+			if ((math.floor(started / bit) % 2) === 1 || p.frame < arc.at) continue;
+			p.arced = started + bit;
+			p.arcedFor = n;
+			if (i === 0 && carrot) {
+				for (const socket of [inner, outer]) {
+					const burst = socket?.FindFirstChildOfClass("ParticleEmitter");
+					burst?.Emit(5);
+				}
 			}
+			const tier = armById(model.GetAttribute("FieldWeapon"))?.tier ?? 1;
+			const size = model.GetScale();
+			const radius = ARC_RADIUS * size * (arc.radius ?? 1);
+			swingArc(
+				root,
+				{ from: arc.from, to: arc.to, radius, lift: arc.lift, front: arc.front, roll: arc.roll, width: tier >= 3 ? 1.1 : 1 },
+				carrot
+					? { edge: Color3.fromHex("FFF27D"), body: Color3.fromHex("FFAC12"), deep: Color3.fromHex("FF6708") }
+					: arcTint("spear", tier, red ? spearLook() : undefined),
+				model === game.GetService("Players").LocalPlayer.Character,
+				// Eased out: the blade is fastest at first. Gone (another stroke, or let go) leaves the sweep where it is.
+				() => playing === p && p.n === n && p.held === undefined
+					? 1 - (1 - math.clamp((p.frame - arc.at) / (arc.done - arc.at), 0, 1)) ** 1.7
+					: undefined,
+				() => p.clock(),
+			);
 		}
-		const tier = armById(model.GetAttribute("FieldWeapon"))?.tier ?? 1;
-		const size = model.GetScale();
-		swingArc(
-			root,
-			{ from: arc.from, to: arc.to, radius: ARC_RADIUS * size, lift: arc.lift, front: arc.front, roll: arc.roll, width: tier >= 3 ? 1.1 : 1 },
-			carrot
-				? { edge: Color3.fromHex("FFF27D"), body: Color3.fromHex("FFAC12"), deep: Color3.fromHex("FF6708") }
-				: arcTint("spear", tier, red ? spearLook() : undefined),
-			model === game.GetService("Players").LocalPlayer.Character,
-			// Eased out: the blade is fastest at first. Gone (another stroke, or let go) leaves the sweep where it is.
-			() => playing === p && p.n === n && p.held === undefined
-				? 1 - (1 - math.clamp((p.frame - arc.at) / (arc.done - arc.at), 0, 1)) ** 1.7
-				: undefined,
-			() => p.clock(),
-		);
 	};
 
 	/** Share of the blend from the shown pose into the slice. */
@@ -320,8 +343,12 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 		const from = p.from?.slide ?? 0;
 		shown.spear = rel;
 		shown.slide = (from + (1 - from) * b) * p.weight;
+		// Stroke 5 slides the whole weapon toward its tip, so the fist holds the rear section; it rides the same blend in,
+		// ease out and weight as the grip slide, so letting go, switching or interrupting puts the grip back.
+		const shiftFrom = p.from?.gripShift ?? 0;
+		shown.gripShift = (shiftFrom + (sample(p.frame).gripShift - shiftFrom) * b) * p.weight;
 		const world = hand.Rotation.mul(rel);
-		return $tuple(world.RightVector, world.UpVector, slideBy * shown.slide);
+		return $tuple(world.RightVector, world.UpVector, slideBy * shown.slide + shown.gripShift * spearLength);
 	};
 
 	/** Moves the clip on to the clock's time. */
@@ -350,7 +377,7 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 
 	const stopPlaying = (): void => {
 		playing = undefined;
-		shown = { joints: [], spear: undefined, slide: 0 };
+		shown = { joints: [], spear: undefined, slide: 0, gripShift: 0 };
 		overlayWeapon(model, undefined);
 		resetRibbon();
 	};
@@ -434,7 +461,7 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 				p.rate = p.frame < contact ? math.clamp((contact - p.frame) / (contact - stroke.startFrame), RATE_MIN, RATE_MAX) : 1;
 				return;
 			}
-			const from = p !== undefined ? { joints: [...shown.joints], spear: shown.spear, slide: shown.slide } : undefined;
+			const from = p !== undefined ? { joints: [...shown.joints], spear: shown.spear, slide: shown.slide, gripShift: shown.gripShift } : undefined;
 			// A stroke that interrupts keeps the share of the legs it had; a new one takes it from the movement.
 			if (p === undefined) gate = 1;
 			drawRibbon(undefined);
