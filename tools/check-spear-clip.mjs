@@ -103,6 +103,8 @@ let shiftMax = 0, shiftStep = 0, shiftNeg = 0;
 let leftShaft = Infinity, leftShaftAt = 0, leftBody = Infinity, leftBodyAt = 0;
 let spearPen = -Infinity, spearPenAt = 0, minFloor = Infinity;
 let sweep = 0, prevAz, sweepEnd = 0;
+let tipSweep = 0, prevTipAz, tipSweepMax = 0, tipSweepAt = 0;
+let rhReach = 0, rhReachAt = 0, tipRadius = 0, tipRadiusAt = 0, rhHoriz = 0;
 for (let i = 0; i < F.length; i++) {
   const f = i / SUB, row = F[i], K = fk(row), shift = row[SHIFT] ?? 0;
   if (row.length !== 68) fail(`row ${i} has ${row.length} values (expected 68)`);
@@ -119,6 +121,17 @@ for (let i = 0; i < F.length; i++) {
   minFloor = Math.min(minFloor, K.tip[1] - FLOOR, K.butt[1] - FLOOR);
   if (f > H5) {
     const az = Math.atan2(K.dir[0], -K.dir[2]) / D;
+    const tipAz = Math.atan2(K.tip[0], -K.tip[2]) / D;
+    if (prevTipAz !== undefined && f <= 66) { tipSweep += ((tipAz - prevTipAz + 540) % 360) - 180; if (Math.abs(tipSweep) > tipSweepMax) { tipSweepMax = Math.abs(tipSweep); tipSweepAt = f; } }
+    prevTipAz = tipAz;
+    if (f >= 52 && f <= 62) {
+      const sh = add(K.P[1], mv(K.R[1], 1, 0.563, 0));
+      const reach = len(sub(K.P[5], sh));
+      if (reach > rhReach) { rhReach = reach; rhReachAt = f; }
+      rhHoriz = Math.max(rhHoriz, Math.hypot(K.P[5][0] - K.P[1][0], K.P[5][2] - K.P[1][2]));
+      const tr = Math.hypot(K.tip[0], K.tip[2]);
+      if (tr > tipRadius) { tipRadius = tr; tipRadiusAt = f; }
+    }
     if (prevAz !== undefined && f <= 66) sweep += ((az - prevAz + 540) % 360) - 180;
     prevAz = az;
     if (f >= 52 && f <= 66) {
@@ -138,9 +151,10 @@ console.log(`grip shift: max ${shiftMax.toFixed(3)} of spear length (grip ${GRIP
 console.log(`stroke 5 left hand/forearm to shaft, f=52..66: min ${leftShaft.toFixed(2)} studs (f=${leftShaftAt.toFixed(2)})`);
 console.log(`stroke 5 left arm to body OBB clearance: min ${leftBody.toFixed(3)} studs (f=${leftBodyAt.toFixed(2)})`);
 console.log(`spear vs body OBB max penetration: ${Math.max(0, spearPen).toFixed(4)} studs (f=${spearPenAt.toFixed(2)}) | min floor clearance ${minFloor.toFixed(2)}`);
-console.log(`stroke 5 spear sweep f=46..66: ${sweepEnd.toFixed(0)} deg`);
+console.log(`stroke 5 spear direction sweep f=46..66: ${sweepEnd.toFixed(0)} deg; tip path sweep: ${tipSweepMax.toFixed(0)} deg (f=${tipSweepAt.toFixed(2)})`);
+console.log(`stroke 5 f=52..62: right shoulder-to-hand reach max ${rhReach.toFixed(2)} of 1.59 studs (f=${rhReachAt.toFixed(2)}), right hand horizontal distance from torso centre max ${rhHoriz.toFixed(2)}, tip horizontal radius max ${tipRadius.toFixed(2)} (f=${tipRadiusAt.toFixed(2)})`);
 if (twoErr > 0.01) fail('strokes 1..4 left hand off the shaft');
-if (shiftMax < 0.1 || shiftMax > 0.22) fail(`grip shift max ${shiftMax} outside 0.10..0.22`);
+if (shiftMax < 0.22 || shiftMax > 0.26) fail(`grip shift max ${shiftMax} outside 0.22..0.26 (grip 0.08..0.12)`);
 if (shiftStep > 0.02) fail(`grip shift step ${shiftStep} too large`);
 if (shiftNeg) fail('negative grip shift');
 if (endShift !== 0) fail('grip shift not 0 at the end');
@@ -148,7 +162,8 @@ if (leftShaft < 0.8) fail('stroke 5 left hand/arm touches the shaft');
 if (leftBody < 0) fail('stroke 5 left arm enters the body');
 if (spearPen > 0.05) fail('spear enters the body');
 if (minFloor < 0.3) fail('spear hits the floor');
-if (sweepEnd < 360) fail('stroke 5 sweep under 360 deg');
+if (tipSweepMax < 360) fail('stroke 5 tip sweep under 360 deg');
+if (rhReach < 1.45) fail('stroke 5 right arm not stretched out');
 
 if (fails.length) { console.log('check-spear-clip: FAIL\n - ' + fails.join('\n - ')); process.exit(1); }
 console.log('check-spear-clip: OK');

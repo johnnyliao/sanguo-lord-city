@@ -37,16 +37,27 @@ const TRAILS: { from: number; to: number; alpha: number; inner: number; last?: b
 	{ from: 47.0, to: 61.0, alpha: 0, inner: 0.35, last: true },
 ];
 const TRAIL_LIFE = 0.13;
-const FINISH_LIFE = 0.06;
+/** Stroke 5's tip ribbon: a little longer than the ordinary strokes', so the big circle stays readable, still gone quickly. */
+const FINISH_LIFE = 0.16;
 /**
  * Strokes 1..4 draw a wide crescent round the lord instead of the blade's ribbon (the first four TRAILS serve the ultimate only).
  * The head runs from clip frame `at` to `done`; azimuths in degrees (+ right); heights as SwingShape.
  */
-const ARCS = [
+const ARCS: { at: number; done: number; from: number; to: number; lift: number; front: number; roll: number; radius?: number }[] = [
 	{ at: 5.0, done: 8.2, from: 75, to: -85, lift: 0.4, front: 1.2, roll: -0.65 },
 	{ at: 15.8, done: 19.0, from: -85, to: 75, lift: 0.15, front: 1.3, roll: 0.15 },
 	{ at: 27.2, done: 30.5, from: 65, to: -85, lift: -0.35, front: 1.5, roll: -0.35 },
 	{ at: 38.8, done: 42.0, from: -85, to: 75, lift: 0.45, front: 1.2, roll: 0.85 },
+];
+/**
+ * Stroke 5: the one-handed 360° sweep gets the same crescent, wider (radius share of ARC_RADIUS), in three crescents that
+ * hand over to each other, since one Beam curve cannot bend past about half a turn. Angles follow the tip: from the right
+ * (+35° at 46) back round the left and behind, to the right (+90° at 57) and on to the front-right (+23° at 60).
+ */
+const FINISH_ARCS = [
+	{ at: 47.0, done: 51.5, from: 15, to: -140, lift: 0.6, front: 0.3, roll: 0, radius: 1.18 },
+	{ at: 51.5, done: 56.0, from: -140, to: -245, lift: 0.3, front: 0.2, roll: 0, radius: 1.18 },
+	{ at: 56.0, done: 60.5, from: -245, to: -340, lift: 0.1, front: 0.2, roll: 0, radius: 1.18 },
 ];
 const ARC_RADIUS = 8.6;
 /** The red spear's flame ribbon runs this much past the tip, so that it reaches what the 13-stud hit reaches. Looks only. */
@@ -129,8 +140,9 @@ interface Playing {
 	/** Seconds the clip has been held at its end (undefined: still running). */
 	held: number | undefined;
 	from: Shown | undefined;
-	/** Stroke whose crescent is already started. */
+	/** Crescents of stroke `arcedFor` already started, as bits (stroke 5 draws three). */
 	arced?: number;
+	arcedFor?: number;
 	/** Seconds into the clip clock: weight of the clip over the live animation. */
 	weight: number;
 	/** Axis of the turn from the carry to the clip while easing out, so that it does not change sides midway. */
@@ -275,30 +287,38 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 
 	const startArc = (p: Playing, root: BasePart): void => {
 		const n = p.n;
-		const arc = ARCS[n - 1];
-		if (arc === undefined || p.ultimate || p.arced === n || p.held !== undefined || p.frame < arc.at) return;
-		p.arced = n;
-		if (carrot) {
-			for (const socket of [inner, outer]) {
-				const burst = socket?.FindFirstChildOfClass("ParticleEmitter");
-				burst?.Emit(5);
+		if (p.ultimate || p.held !== undefined) return;
+		const arcs = n === SPEAR_STROKES.size() ? FINISH_ARCS : ARCS[n - 1] !== undefined ? [ARCS[n - 1]] : [];
+		for (let i = 0; i < arcs.size(); i++) {
+			const arc = arcs[i];
+			const bit = 2 ** i;
+			const started = p.arcedFor === n ? (p.arced ?? 0) : 0;
+			if ((math.floor(started / bit) % 2) === 1 || p.frame < arc.at) continue;
+			p.arced = started + bit;
+			p.arcedFor = n;
+			if (i === 0 && carrot) {
+				for (const socket of [inner, outer]) {
+					const burst = socket?.FindFirstChildOfClass("ParticleEmitter");
+					burst?.Emit(5);
+				}
 			}
+			const tier = armById(model.GetAttribute("FieldWeapon"))?.tier ?? 1;
+			const size = model.GetScale();
+			const radius = ARC_RADIUS * size * (arc.radius ?? 1);
+			swingArc(
+				root,
+				{ from: arc.from, to: arc.to, radius, lift: arc.lift, front: arc.front, roll: arc.roll, width: tier >= 3 ? 1.1 : 1 },
+				carrot
+					? { edge: Color3.fromHex("FFF27D"), body: Color3.fromHex("FFAC12"), deep: Color3.fromHex("FF6708") }
+					: arcTint("spear", tier, red ? spearLook() : undefined),
+				model === game.GetService("Players").LocalPlayer.Character,
+				// Eased out: the blade is fastest at first. Gone (another stroke, or let go) leaves the sweep where it is.
+				() => playing === p && p.n === n && p.held === undefined
+					? 1 - (1 - math.clamp((p.frame - arc.at) / (arc.done - arc.at), 0, 1)) ** 1.7
+					: undefined,
+				() => p.clock(),
+			);
 		}
-		const tier = armById(model.GetAttribute("FieldWeapon"))?.tier ?? 1;
-		const size = model.GetScale();
-		swingArc(
-			root,
-			{ from: arc.from, to: arc.to, radius: ARC_RADIUS * size, lift: arc.lift, front: arc.front, roll: arc.roll, width: tier >= 3 ? 1.1 : 1 },
-			carrot
-				? { edge: Color3.fromHex("FFF27D"), body: Color3.fromHex("FFAC12"), deep: Color3.fromHex("FF6708") }
-				: arcTint("spear", tier, red ? spearLook() : undefined),
-			model === game.GetService("Players").LocalPlayer.Character,
-			// Eased out: the blade is fastest at first. Gone (another stroke, or let go) leaves the sweep where it is.
-			() => playing === p && p.n === n && p.held === undefined
-				? 1 - (1 - math.clamp((p.frame - arc.at) / (arc.done - arc.at), 0, 1)) ** 1.7
-				: undefined,
-			() => p.clock(),
-		);
 	};
 
 	/** Share of the blend from the shown pose into the slice. */
