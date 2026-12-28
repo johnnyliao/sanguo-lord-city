@@ -63,6 +63,8 @@ const FINISH_ARCS = [
 	{ at: 56.0, done: 60.5, from: -245, to: -340, lift: 0.1, front: 0.2, roll: 0, radius: 1.18 },
 ];
 const ARC_RADIUS = 8.6;
+/** Crescent radius follows the bigger V6 swings (+12%). */
+const ARC_AMP = 1.12;
 /** The red spear's flame ribbon runs this much past the tip, so that it reaches what the 13-stud hit reaches. Looks only. */
 const FLAME_REACH = 1.53;
 function ribbonColors(head: string, middle: string, tail: string) {
@@ -119,6 +121,36 @@ function sample(frame: number, ultimate: boolean): { turns: CFrame[]; offset: Ve
 function smooth(t: number): number {
 	const c = math.clamp(t, 0, 1);
 	return c * c * (3 - 2 * c);
+}
+
+// [TEST ONLY] V6 basic strokes play bigger: joint turns scaled about the rest pose, root travel scaled horizontally.
+/** Root X/Z travel. */
+const AMP_ROOT_MOVE = 1.2;
+/** Pelvis turn (Root rotation) and waist / neck. */
+const AMP_TORSO = 1.18;
+/** Shoulders, elbows, wrists. */
+const AMP_ARMS = 1.22;
+/** Hips, knees, ankles: modest, so the soles stay near the floor. */
+const AMP_LEGS = 1.1;
+/** Upward root travel (jumps); downward sink is left as authored so the feet do not sink into the floor. */
+const AMP_ROOT_UP = 1.12;
+/** Never scale a turn past this, so a joint near 180° cannot flip to the other side. */
+const AMP_MAX_ANGLE = math.rad(176);
+const AMP_JOINT = [AMP_TORSO, AMP_TORSO, AMP_TORSO, AMP_ARMS, AMP_ARMS, AMP_ARMS, AMP_ARMS, AMP_ARMS, AMP_ARMS, AMP_LEGS, AMP_LEGS, AMP_LEGS, AMP_LEGS, AMP_LEGS, AMP_LEGS];
+
+/** Scales a rotation's angle from identity by `k`, keeping its axis; capped below 180°. */
+function amplifyTurn(cf: CFrame, k: number): CFrame {
+	const [axis, angle] = cf.ToAxisAngle();
+	if (axis !== axis || angle !== angle || axis.Magnitude < 0.5 || angle < 1e-4) return cf;
+	const scaled = math.min(angle * k, math.max(angle, AMP_MAX_ANGLE));
+	return CFrame.fromAxisAngle(axis.Unit, scaled);
+}
+
+function amplifyPose(turns: CFrame[], offset: Vector3): { turns: CFrame[]; offset: Vector3 } {
+	return {
+		turns: turns.map((cf, j) => (j < AMP_JOINT.size() ? amplifyTurn(cf, AMP_JOINT[j]) : cf)),
+		offset: new Vector3(offset.X * AMP_ROOT_MOVE, offset.Y > 0 ? offset.Y * AMP_ROOT_UP : offset.Y, offset.Z * AMP_ROOT_MOVE),
+	};
 }
 
 type Joint = Motor6D | AnimationConstraint;
@@ -313,7 +345,7 @@ export function createSpearClipPoseV6(model: Model): SpearClipPose {
 			}
 			const tier = armById(model.GetAttribute("FieldWeapon"))?.tier ?? 1;
 			const size = model.GetScale();
-			const radius = ARC_RADIUS * size * (arc.radius ?? 1);
+			const radius = ARC_RADIUS * size * (arc.radius ?? 1) * ARC_AMP;
 			swingArc(
 				root,
 				{ from: arc.from, to: arc.to, radius, lift: arc.lift, front: arc.front, roll: arc.roll, width: tier >= 3 ? 1.1 : 1 },
@@ -370,10 +402,10 @@ export function createSpearClipPoseV6(model: Model): SpearClipPose {
 			p.held += dt;
 		} else {
 			const stroke = SPEAR_STROKES[p.n - 1];
-			// Basic strokes play at 0.7x (21 fps), so seconds of the V6 table map back to the same clip frames.
-			// The ultimate keeps the original lance clip at 30 fps; its table seconds are 0.7x too, so undo that.
+			// Basic strokes play at 0.56x (16.8 fps), so seconds of the V6 table map back to the same clip frames.
+			// The ultimate keeps the original lance clip at 30 fps; its table seconds are 0.56x too, so undo that.
 			const fps = p.ultimate ? CLIP_FPS : V6_FPS;
-			const tableFps = V6_FPS; // the V6 table is 0.7x for basics and for the ultimate alike
+			const tableFps = V6_FPS; // the V6 table is 0.56x for basics and for the ultimate alike
 			const contact = stroke.startFrame + stroke.contacts[0] * tableFps;
 			let frame = p.frame + dt * fps * p.rate;
 			if (p.rate !== 1 && frame >= contact) {
@@ -426,7 +458,9 @@ export function createSpearClipPoseV6(model: Model): SpearClipPose {
 		const moving = new Vector3(velocity.X, 0, velocity.Z).Magnitude > RUN_SPEED;
 		gate += math.clamp((moving ? 0 : 1) - gate, -dt * GATE_RATE, dt * GATE_RATE);
 
-		const { turns, offset } = sample(p.frame, p.ultimate);
+		const sampled = sample(p.frame, p.ultimate);
+		// The ultimate keeps the original lance clip as authored.
+		const { turns, offset } = p.ultimate ? sampled : amplifyPose(sampled.turns, sampled.offset);
 		const tall = model.FindFirstChildOfClass("Humanoid")?.FindFirstChild("BodyHeightScale");
 		const scale = model.GetScale() * (tall?.IsA("NumberValue") ? tall.Value : 1);
 		// Walking, the legs and the hips stay with the run animation: the clip's turn of the pelvis goes into the waist instead.
