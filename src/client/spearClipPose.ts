@@ -2,6 +2,7 @@
 // clip without a seam; its pace is nudged so that the blade still lands on the server's contact.
 import { SPEAR_STROKES } from "shared/spearCombo";
 import { CLIP_FPS, CLIP_FRAMES, CLIP_GRIP, CLIP_JOINTS, CLIP_SUB } from "./spearClip";
+import { FLYING_DRAGON_V6_FRAMES } from "./flyingDragonV6Clip";
 import { CARRY_JOINTS, carryGrip, overlayWeapon, type WeaponOverlay } from "./weaponPose";
 import { spearLook, strikeColour, type SpearLook } from "./spearLook";
 import { DASH } from "./galeWind";
@@ -32,9 +33,9 @@ const TRAILS: { from: number; to: number; alpha: number; inner: number; last?: b
 	{ from: 4.8, to: 8.5, alpha: 0.05, inner: 0.5 },
 	{ from: 15.5, to: 19.5, alpha: 0.05, inner: 0.5 },
 	{ from: 27.0, to: 31.0, alpha: 0.05, inner: 0.5 },
-	{ from: 38.5, to: 42.5, alpha: 0.05, inner: 0.5 },
+	{ from: 35.8, to: 43.8, alpha: 0.05, inner: 0.42 },
 	// Stroke 5: one ribbon over the whole one-handed 360° horizontal sweep (47..61), fading in through the release.
-	{ from: 47.0, to: 61.0, alpha: 0, inner: 0.35, last: true },
+	{ from: 53.0, to: 61.0, alpha: 0, inner: 0.35, last: true },
 ];
 const TRAIL_LIFE = 0.13;
 /** Stroke 5's tip ribbon: a little longer than the ordinary strokes', so the big circle stays readable, still gone quickly. */
@@ -85,27 +86,30 @@ function quat(row: number[], at: number): CFrame {
 }
 
 /** Joint rotations of one row, then the spear's. */
-function rowAt(i: number): CFrame[] {
-	let made = rows.get(i);
+function rowAt(i: number, ultimate: boolean): CFrame[] {
+	const frames = ultimate ? CLIP_FRAMES : FLYING_DRAGON_V6_FRAMES;
+	const key = i + (ultimate ? 0 : CLIP_FRAMES.size());
+	let made = rows.get(key);
 	if (made === undefined) {
-		const row = CLIP_FRAMES[i];
+		const row = frames[i];
 		made = CLIP_JOINTS.map((_, j) => quat(row, 3 + j * 4));
 		made.push(quat(row, SPEAR_JOINT));
-		rows.set(i, made);
+		rows.set(key, made);
 	}
 	return made;
 }
 
 const GRIP_SHIFT = SPEAR_JOINT + 4;
 
-function sample(frame: number): { turns: CFrame[]; offset: Vector3; gripShift: number } {
-	const last = CLIP_FRAMES.size() - 1;
+function sample(frame: number, ultimate: boolean): { turns: CFrame[]; offset: Vector3; gripShift: number } {
+	const frames = ultimate ? CLIP_FRAMES : FLYING_DRAGON_V6_FRAMES;
+	const last = frames.size() - 1;
 	const f = math.clamp(frame * CLIP_SUB, 0, last);
 	const i = math.min(math.floor(f), last - 1);
 	const t = f - i;
-	const b = rowAt(i + 1);
-	const turns = rowAt(i).map((a, j) => a.Lerp(b[j], t));
-	const [p, q] = [CLIP_FRAMES[i], CLIP_FRAMES[i + 1]];
+	const b = rowAt(i + 1, ultimate);
+	const turns = rowAt(i, ultimate).map((a, j) => a.Lerp(b[j], t));
+	const [p, q] = [frames[i], frames[i + 1]];
 	const shift = (p[GRIP_SHIFT] ?? 0) + ((q[GRIP_SHIFT] ?? 0) - (p[GRIP_SHIFT] ?? 0)) * t;
 	return { turns, offset: new Vector3(p[0], p[1], p[2]).Lerp(new Vector3(q[0], q[1], q[2]), t), gripShift: shift };
 }
@@ -288,7 +292,8 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 	const startArc = (p: Playing, root: BasePart): void => {
 		const n = p.n;
 		if (p.ultimate || p.held !== undefined) return;
-		const arcs = n === SPEAR_STROKES.size() ? FINISH_ARCS : ARCS[n - 1] !== undefined ? [ARCS[n - 1]] : [];
+		// V6 sweeps 2/3 keep their crescents; the thrust, whirl and overhead slam follow the blade ribbon.
+		const arcs = n === 2 ? [{ ...ARCS[0], at: 15.8, done: 19.0 }] : n === 3 ? [{ ...ARCS[3], at: 27.2, done: 30.5 }] : [];
 		for (let i = 0; i < arcs.size(); i++) {
 			const arc = arcs[i];
 			const bit = 2 ** i;
@@ -329,7 +334,7 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 		if (p === undefined) return $tuple(d, n, 0);
 		const toHand = hand.Rotation.Inverse();
 		const carry = CFrame.fromMatrix(Vector3.zero, toHand.VectorToWorldSpace(d), toHand.VectorToWorldSpace(n));
-		const turn = sample(p.frame).turns[CLIP_JOINTS.size()];
+		const turn = sample(p.frame, p.ultimate).turns[CLIP_JOINTS.size()];
 		let clip = CFrame.fromMatrix(Vector3.zero, turn.VectorToWorldSpace(new Vector3(0, 0, -1)), turn.VectorToWorldSpace(Vector3.yAxis));
 		const b = entered(p);
 		if (b < 1) clip = (p.from?.spear ?? carry).Lerp(clip, b);
@@ -346,7 +351,7 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 		// Stroke 5 slides the whole weapon toward its tip, so the fist holds the rear section; it rides the same blend in,
 		// ease out and weight as the grip slide, so letting go, switching or interrupting puts the grip back.
 		const shiftFrom = p.from?.gripShift ?? 0;
-		shown.gripShift = (shiftFrom + (sample(p.frame).gripShift - shiftFrom) * b) * p.weight;
+		shown.gripShift = (shiftFrom + (sample(p.frame, p.ultimate).gripShift - shiftFrom) * b) * p.weight;
 		const world = hand.Rotation.mul(rel);
 		return $tuple(world.RightVector, world.UpVector, slideBy * shown.slide + shown.gripShift * spearLength);
 	};
@@ -408,7 +413,7 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 		const moving = new Vector3(velocity.X, 0, velocity.Z).Magnitude > RUN_SPEED;
 		gate += math.clamp((moving ? 0 : 1) - gate, -dt * GATE_RATE, dt * GATE_RATE);
 
-		const { turns, offset } = sample(p.frame);
+		const { turns, offset } = sample(p.frame, p.ultimate);
 		const tall = model.FindFirstChildOfClass("Humanoid")?.FindFirstChild("BodyHeightScale");
 		const scale = model.GetScale() * (tall?.IsA("NumberValue") ? tall.Value : 1);
 		// Walking, the legs and the hips stay with the run animation: the clip's turn of the pelvis goes into the waist instead.
@@ -442,7 +447,7 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 		const last = p.n === SPEAR_STROKES.size();
 		const window = TRAILS.findIndex((t) => p.frame >= t.from && p.frame <= t.to && (t.last !== true || last));
 		startArc(p, root);
-		drawRibbon(p.held === undefined && window >= 0 && (p.ultimate || TRAILS[window].last === true) ? window : undefined);
+		drawRibbon(p.held === undefined && window >= 0 && (p.ultimate || p.n === 1 || p.n === 4 || TRAILS[window].last === true) ? window : undefined);
 	});
 
 	return {
@@ -453,11 +458,11 @@ export function createSpearClipPose(model: Model): SpearClipPose {
 				p.clock = clock;
 				advance(p);
 			}
-			if (p !== undefined && p.held === undefined && n === p.n + 1) {
+			if (p !== undefined && !p.ultimate && ultimate !== true && p.held === undefined && n === p.n + 1) {
 				// The clip simply goes on; only its pace changes so that the contact comes on time.
 				const contact = stroke.startFrame + stroke.contacts[0] * CLIP_FPS;
 				p.n = n;
-				p.ultimate = ultimate === true;
+				p.ultimate = false;
 				p.rate = p.frame < contact ? math.clamp((contact - p.frame) / (contact - stroke.startFrame), RATE_MIN, RATE_MAX) : 1;
 				return;
 			}
