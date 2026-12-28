@@ -6,8 +6,9 @@ import { levelBurst } from "./levelBurst";
 import { assistAttack, assistBeam, clearAim, clearSoftAim } from "./fieldAim";
 import { holdUltimateFacing, mountUltimateAim } from "./ultimateAim";
 import { impact, predictImpact, shieldFlash } from "./fieldImpact";
-import { nextSpearStroke, nextBasicStroke, syncSpearCombo } from "./comboStrokes";
-import { SPEAR_STROKES } from "shared/spearCombo";
+import { nextSpearStroke, nextBasicStroke, syncSpearCombo, resetSpearChain } from "./comboStrokes";
+import { spearStrokesFor } from "shared/spearTestMode";
+import { localSpearTestMode, onSpearTestModeChanged } from "./spearTestClient";
 import { armById } from "shared/armory";
 import { mountBattleHud, styleSkill } from "./battleHud";
 import { OUTLINE, TOY } from "./hudArt";
@@ -145,7 +146,7 @@ remotes.Hit.OnClientEvent.Connect((target: Model | undefined, damage: number, po
 	if (kind === "spear" && count > 0 && source === undefined) {
 		// The cooldown follows the corrected stroke, or the server would refuse the next swing.
 		const began = syncSpearCombo(player.Character, count);
-		if (began !== undefined) attackReady = began + SPEAR_STROKES[count - 1].cooldown / haste();
+		if (began !== undefined) attackReady = began + spearStrokesFor(localSpearTestMode())[count - 1].cooldown / haste();
 	}
 	if (source !== undefined && source.Name.sub(1, 10) === "Companion_") {
 		companionHit(target, point, kill === true, source);
@@ -185,7 +186,7 @@ function doAttack(): void {
 	buffered = false;
 	const stroke = weapon === "spear" ? nextSpearStroke(player.Character as Model)
 		: nextBasicStroke(player.Character as Model, weapon);
-	attackReady = now + (weapon === "spear" && stroke !== undefined ? SPEAR_STROKES[stroke - 1].cooldown : ATTACKS[weapon].cooldown) / haste();
+	attackReady = now + (weapon === "spear" && stroke !== undefined ? spearStrokesFor(localSpearTestMode())[stroke - 1].cooldown : ATTACKS[weapon].cooldown) / haste();
 	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
 	const { dir: aim, target } = assistAttack(weapon, root, facing, enemies, stroke);
 	fieldFx.play(player.UserId, "attack", weapon, root.Position, aim, stroke);
@@ -197,7 +198,7 @@ function doAttack(): void {
 	const swingStroke = stroke;
 	const delay =
 		swingWeapon === "spear"
-			? SPEAR_STROKES[(swingStroke ?? 1) - 1].contacts[0] ?? SPEAR_CONTACT
+			? spearStrokesFor(localSpearTestMode())[(swingStroke ?? 1) - 1].contacts[0] ?? SPEAR_CONTACT
 			: SWORD_CONTACT;
 	task.delay(delay, () => {
 		if (player.GetAttribute("Capturing") || player.GetAttribute("FieldStunned")) return;
@@ -220,7 +221,7 @@ function doAttack(): void {
 		}
 		const hitIds =
 			swingWeapon === "spear"
-				? spearHits(SPEAR_STROKES[(swingStroke ?? 1) - 1], origin, aim, list)
+				? spearHits(spearStrokesFor(localSpearTestMode())[(swingStroke ?? 1) - 1], origin, aim, list)
 				: attackHits(swingWeapon, origin, aim, list);
 		for (const id of hitIds) {
 			const model = byId.get(id);
@@ -488,3 +489,9 @@ Workspace.GetAttributeChangedSignal("LookPreviewActive").Connect(syncContext);
 syncContext();
 
 mountBattleHud(gui, remotes);
+
+// [TEST ONLY] Switching the spear test mode drops the running chain and cooldown, so the next tap starts stroke 1 of the new set.
+onSpearTestModeChanged(() => {
+	resetSpearChain(player.Character);
+	attackReady = 0;
+});

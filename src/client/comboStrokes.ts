@@ -3,7 +3,9 @@
 // The sword combo is a clip of its own (swordClipPose.ts).
 import { comboStep, FAN_CONTACT, fanRelease } from "shared/fieldCombat";
 import type { LordWeapon } from "shared/net";
-import { comboLength, SPEAR_STROKES, spearStep } from "shared/spearCombo";
+import { comboLength } from "shared/spearCombo";
+import { spearStepFor, spearStrokesFor } from "shared/spearTestMode";
+import { spearModeOfModel } from "./spearTestClient";
 import type { BladeStroke } from "./bladePose";
 
 const v = (x: number, y: number, z = 0) => new Vector3(x, y, z);
@@ -109,7 +111,7 @@ const chains = new Map<Model, { n: number; at: number; weapon: LordWeapon }>();
 /** Spear stroke (1..5) that the following swing of `model` will be. */
 export function nextSpearStroke(model: Model): number {
 	const last = chains.get(model);
-	return last !== undefined && last.weapon === "spear" ? spearStep(last.n, os.clock() - last.at) : 1;
+	return last !== undefined && last.weapon === "spear" ? spearStepFor(spearModeOfModel(model), last.n, os.clock() - last.at) : 1;
 }
 
 /** Advance on swings only. Hit notifications can be late, repeated or absent. */
@@ -141,11 +143,16 @@ export function resetCombo(model: Model): void {
  */
 export function syncSpearCombo(model: Model | undefined, count: number): number | undefined {
 	const last = model !== undefined ? chains.get(model) : undefined;
-	const stroke = SPEAR_STROKES[count - 1];
+	const stroke = spearStrokesFor(spearModeOfModel(model))[count - 1];
 	if (last === undefined || last.weapon !== "spear" || stroke === undefined || last.n === count) return undefined;
 	const age = os.clock() - last.at;
 	const ping = game.GetService("Players").LocalPlayer.GetNetworkPing();
 	if (age < stroke.contacts[0] + ping - 0.02 || age > stroke.contacts[stroke.contacts.size() - 1] + stroke.linger + 1) return undefined;
 	last.n = count;
 	return last.at;
+}
+
+/** [TEST ONLY] A spear test mode switch starts the chain over. */
+export function resetSpearChain(model: Model | undefined): void {
+	if (model !== undefined) chains.delete(model);
 }

@@ -1,5 +1,6 @@
 import { ATTACKS, BODY_RADIUS, FAN_OFFSET, MELEE_HEIGHT, fanAim, fanRelease, flatDir, spearFacing } from "shared/fieldCombat";
-import { SPEAR_STROKES } from "shared/spearCombo";
+import { spearStrokesFor } from "shared/spearTestMode";
+import { localSpearTestMode } from "./spearTestClient";
 import { BEAM_LENGTH, BEAM_LOCK, BEAM_START } from "shared/chargedBeam";
 import { clearSight, ownerAllows } from "shared/fieldSight";
 import type { LordWeapon } from "shared/net";
@@ -753,7 +754,7 @@ function hold(lord: Humanoid, root: BasePart, enemies: Set<Model>, reach: number
 
 /** Called once per accepted local swing, never on idle camera movement. */
 export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3, enemies: Set<Model>, stroke?: number): { dir: Vector3; target?: Model } {
-	const spear = weapon === "spear" ? SPEAR_STROKES[(stroke ?? 1) - 1] : undefined;
+	const spear = weapon === "spear" ? spearStrokesFor(localSpearTestMode())[(stroke ?? 1) - 1] : undefined;
 	const cooldown = spear?.cooldown ?? ATTACKS[weapon].cooldown;
 	const previous = focus;
 	const lord = player.Character?.FindFirstChildOfClass("Humanoid");

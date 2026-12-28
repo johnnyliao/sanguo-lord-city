@@ -11,7 +11,7 @@ import { createBladePose } from "./bladePose";
 import { fanRelease } from "shared/fieldCombat";
 import { FAN_BEAM, FAN_COMBO } from "./comboStrokes";
 import { STORM_STROKES } from "./stormStrokes";
-import { createSpearClipPose } from "./spearClipPose";
+import { createSpearTestPose as createSpearClipPose } from "./spearTestPose";
 import { getTimeScale } from "./fx";
 import { arcTint, swingArc } from "./hitMarks";
 import { createSwordSmear } from "./swordSmear";

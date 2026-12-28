@@ -8,7 +8,8 @@ import { LANCE_AHEAD, LANCE_HITS, LANCE_PUSH, LANCE_RADIUS, lanceDamage, lanceTi
 import { BEAM_FINISH_PUSH, BEAM_HITS, BEAM_LOCK, beamDamage, beamTickAt } from "shared/chargedBeam";
 import { armById, armDamage, type Arm } from "shared/armory";
 import { getFieldRemotes } from "shared/fieldNet";
-import { comboLength, SPEAR_STROKES, isFinisher, spearStep } from "shared/spearCombo";
+import { comboLength, isFinisher } from "shared/spearCombo";
+import { isSpearTestMode, spearStepFor, spearStrokesFor, spearTestModeOf, SPEAR_TEST_ATTR } from "shared/spearTestMode";
 import type { LordWeapon } from "shared/net";
 import { attackFor, effectiveWeapon } from "shared/loadout";
 import { LORD_MAX_LEVEL, LORD_XP, addLordXp, lordAttackMult, lordLevelOf } from "shared/rank";
@@ -44,7 +45,7 @@ function advanceSpear(player: Player): number {
 	const prev = spearChains.get(player);
 	const character = player.Character;
 	if (!character) return 1;
-	const count = prev && prev.character === character ? spearStep(prev.count, now - prev.at) : 1;
+	const count = prev && prev.character === character ? spearStepFor(spearTestModeOf(player), prev.count, now - prev.at) : 1;
 	spearChains.set(player, { count, at: now, character });
 	return count;
 }
@@ -334,7 +335,7 @@ function spearAim(root: BasePart, dir: Vector3, t: ReturnType<typeof targets>, s
  */
 function spearSwing(player: Player, root: BasePart, dir: Vector3, baseDamage: number, spearFocus: unknown, armId?: string): number {
 	const count = advanceSpear(player);
-	const stroke = SPEAR_STROKES[count - 1];
+	const stroke = spearStrokesFor(spearTestModeOf(player))[count - 1];
 	const damage = math.max(1, math.round(baseDamage * stroke.share));
 	const stolen = new Set<number>();
 	for (const at of stroke.contacts) {
@@ -363,6 +364,19 @@ function spearSwing(player: Player, root: BasePart, dir: Vector3, baseDamage: nu
 	return count;
 }
 
+// [TEST ONLY] Spear test mode: the client asks, the server stores it on the player (replicated to every client) and starts the chain over.
+remotes.SetSpearTestMode.OnServerEvent.Connect((player, mode: unknown) => {
+	if (!isSpearTestMode(mode)) return;
+	player.SetAttribute(SPEAR_TEST_ATTR, mode);
+	spearChains.delete(player);
+	nextAttack.delete(player);
+});
+const defaultSpearTestMode = (p: Player) => {
+	if (p.GetAttribute(SPEAR_TEST_ATTR) === undefined) p.SetAttribute(SPEAR_TEST_ATTR, "main");
+};
+Players.PlayerAdded.Connect(defaultSpearTestMode);
+for (const p of Players.GetPlayers()) defaultSpearTestMode(p);
+
 remotes.Attack.OnServerEvent.Connect((player, aim, spearFocus: unknown) => {
 	const v = validate(player, aim, nextAttack);
 	if (v === undefined) return;
@@ -375,7 +389,7 @@ remotes.Attack.OnServerEvent.Connect((player, aim, spearFocus: unknown) => {
 	const origin = root.Position;
 	if (weapon === "spear") {
 		const stroke = spearSwing(player, root, dir, damage, spearFocus, item?.id);
-		nextAttack.set(player, os.clock() + SPEAR_STROKES[stroke - 1].cooldown / haste);
+		nextAttack.set(player, os.clock() + spearStrokesFor(spearTestModeOf(player))[stroke - 1].cooldown / haste);
 		broadcast(player, "attack", weapon, origin, dir, stroke);
 		return;
 	}

@@ -10,7 +10,8 @@ import { castLances } from "./fieldUltimate";
 import { lancePreload } from "./thunderLancesFx";
 import { STUDS_PER_PX, type LordWeapon, type SimEventLite, type SnapZone } from "shared/net";
 import { ATTACKS, FAN_CONTACT, fanRelease, FAN_OFFSET, SPEAR_CONTACT, flatDir } from "shared/fieldCombat";
-import { SPEAR_STROKES } from "shared/spearCombo";
+import { spearStrokesFor } from "shared/spearTestMode";
+import { spearModeOfModel } from "./spearTestClient";
 import type { FieldFxKind } from "shared/fieldNet";
 import * as fx from "./fx";
 import { armById } from "shared/armory";
@@ -288,7 +289,7 @@ export function createFieldFx(): FieldFx {
 			const cut = kind === "attack" ? advanceCombo(model, weapon, stroke) : 1;
 			// A spear stroke is heard as the blade arrives, not at the request.
 			if (kind === "attack" && weapon === "spear") {
-				task.delay(math.max(0, SPEAR_STROKES[(stroke ?? 1) - 1].contacts[0] - spearLead(cut)), () => armSwing(model, false, cut));
+				task.delay(math.max(0, spearStrokesFor(spearModeOfModel(model))[(stroke ?? 1) - 1].contacts[0] - spearLead(cut)), () => armSwing(model, false, cut));
 			} else armSwing(model, kind === "ultimate", cut);
 			if (kind === "ultimate" && weapon === "sword") {
 				const root = rootOf(model);
