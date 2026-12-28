@@ -22,6 +22,7 @@ import { getFieldRemotes } from "shared/fieldNet";
 import type { LordWeapon } from "shared/net";
 import { equipFieldWeapon } from "./fieldWeapon";
 import { getFieldFx } from "./fieldFx";
+import { heavyFinisherFeedback, lightHitHaptic } from "./combatHaptics";
 
 const Players = game.GetService("Players");
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
@@ -154,6 +155,12 @@ remotes.Hit.OnClientEvent.Connect((target: Model | undefined, damage: number, po
 	}
 	if (target !== undefined && target === player.Character && typeIs(knock, "Vector3") && kill !== true) {
 		applyEnemyKnock(target, knock);
+	}
+	// [TEST ONLY] Graded haptics for the local lord's own confirmed basic hits (the server sends them only to the attacker,
+	// without a source model): strokes 1..4 a light pulse, the stroke-5 finisher the heavy pulse and camera shake.
+	if (source === undefined && kind !== undefined && count >= 1 && count <= 5 && damage > 0 && target !== player.Character) {
+		if (count === 5) heavyFinisherFeedback();
+		else lightHitHaptic();
 	}
 	// count <= -10: a tick of the sword ultimate; <= -30: of the fan beam.
 	if (kind && (count >= 0 || count <= -10)) impact(target, point, id, kind, count, kill === true, source);
