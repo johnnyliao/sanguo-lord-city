@@ -1,7 +1,8 @@
 // [TEST ONLY test/spear-3way-compare] Flying Dragon V6 spear combo (origin/feat/flying-dragon-v6-preview 382f3ba), unchanged apart from the stroke table and export name.
 // Plays the field spear combo: slices of one keyframed two-handed clip (spearClip.ts) on the lord's own joints. A stroke asked for while the one before it still runs goes on in the
 // clip without a seam; its pace is nudged so that the blade still lands on the server's contact.
-import { CLASSIC_SPEAR_STROKES as SPEAR_STROKES } from "shared/spearTestMode";
+import { V6_FPS, V6_SPEAR_STROKES as SPEAR_STROKES } from "shared/spearTestMode";
+import { playSpearV6Slam } from "./spearV6SlamFx";
 import { CLIP_FPS, CLIP_FRAMES, CLIP_GRIP, CLIP_JOINTS, CLIP_SUB } from "./spearClip";
 import { FLYING_DRAGON_V6_FRAMES } from "./flyingDragonV6Clip";
 import { CARRY_JOINTS, carryGrip, overlayWeapon, type WeaponOverlay } from "./weaponPose";
@@ -145,6 +146,8 @@ interface Playing {
 	/** Seconds the clip has been held at its end (undefined: still running). */
 	held: number | undefined;
 	from: Shown | undefined;
+	/** Stroke 5: the ground slam has been played for this stroke. */
+	slammed?: boolean;
 	/** Crescents of stroke `arcedFor` already started, as bits (stroke 5 draws three). */
 	arced?: number;
 	arcedFor?: number;
@@ -367,15 +370,24 @@ export function createSpearClipPoseV6(model: Model): SpearClipPose {
 			p.held += dt;
 		} else {
 			const stroke = SPEAR_STROKES[p.n - 1];
-			const contact = stroke.startFrame + stroke.contacts[0] * CLIP_FPS;
-			let frame = p.frame + dt * CLIP_FPS * p.rate;
+			// Basic strokes play at 0.7x (21 fps), so seconds of the V6 table map back to the same clip frames.
+			// The ultimate keeps the original lance clip at 30 fps; its table seconds are 0.7x too, so undo that.
+			const fps = p.ultimate ? CLIP_FPS : V6_FPS;
+			const tableFps = V6_FPS; // the V6 table is 0.7x for basics and for the ultimate alike
+			const contact = stroke.startFrame + stroke.contacts[0] * tableFps;
+			let frame = p.frame + dt * fps * p.rate;
 			if (p.rate !== 1 && frame >= contact) {
 				frame = contact + (frame - contact) / p.rate;
 				p.rate = 1;
 			}
-			const stop = p.n === SPEAR_STROKES.size() ? LAST_FRAME : stroke.startFrame + stroke.cooldown * CLIP_FPS + TAIL;
-			if (frame >= stop) p.held = (frame - stop) / CLIP_FPS;
+			const stop = p.n === SPEAR_STROKES.size() ? LAST_FRAME : stroke.startFrame + stroke.cooldown * tableFps + TAIL;
+			if (frame >= stop) p.held = (frame - stop) / fps;
 			p.frame = math.min(frame, stop);
+			// Stroke 5 lands the spear head on the ground at its contact frame (57): slam burst, camera and phone shake.
+			if (!p.ultimate && p.n === SPEAR_STROKES.size() && !p.slammed && p.frame >= contact) {
+				p.slammed = true;
+				playSpearV6Slam(model);
+			}
 		}
 		const out = p.n === SPEAR_STROKES.size() ? FINISH_OUT : EASE_OUT;
 		p.weight = p.held === undefined ? 1 : 1 - smooth(p.held / out);
@@ -461,7 +473,7 @@ export function createSpearClipPoseV6(model: Model): SpearClipPose {
 			}
 			if (p !== undefined && !p.ultimate && ultimate !== true && p.held === undefined && n === p.n + 1) {
 				// The clip simply goes on; only its pace changes so that the contact comes on time.
-				const contact = stroke.startFrame + stroke.contacts[0] * CLIP_FPS;
+				const contact = stroke.startFrame + stroke.contacts[0] * V6_FPS;
 				p.n = n;
 				p.ultimate = false;
 				p.rate = p.frame < contact ? math.clamp((contact - p.frame) / (contact - stroke.startFrame), RATE_MIN, RATE_MAX) : 1;
