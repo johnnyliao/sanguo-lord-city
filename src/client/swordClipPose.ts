@@ -17,7 +17,23 @@ const EASE_OUT = 0.25;
 const BLEND_IN = 0.08;
 const BLEND_CHAIN = 0.05;
 const DRAW_ROW = 19;
-const lean = CFrame.Angles(math.rad(-9), math.rad(-17), math.rad(7));
+// Local joint transforms from SwordCharge_R15_edited.rbxmx. Lower the pelvis and level both feet for the planted stance.
+const CHARGE_DROP = 0.4759664;
+const chargePose = new Map<string, CFrame>([
+	["Waist", new CFrame(0, 0, 0, 0.814538176, -0.131294227, 0.565056975, -0.225242673, 0.826051304, 0.516628475, -0.534596388, -0.548088559, 0.64327726)],
+	["Neck", new CFrame(0, 0, 0, 0.788643051, -0.00088598, -0.614850676, -0.081014534, 0.991130508, -0.105342116, 0.609490594, 0.132889169, 0.78157641)],
+	["RightShoulder", new CFrame(0, 0, 0, 0.821131008, -0.570549851, -0.014721964, 0.274254937, 0.417064308, -0.866511161, 0.500527819, 0.707481612, 0.498940549)],
+	["RightElbow", new CFrame(0, 0, 0, 0.804921681, 0.432726858, 0.40601546, 0.222075709, 0.414828722, -0.88238286, -0.550257636, 0.800415266, 0.237806509)],
+	["RightWrist", new CFrame(0, 0, 0, 0.93532571, 0.159548599, 0.315768997, -0.0930511, 0.972054275, -0.215527214, -0.341331669, 0.172205492, 0.924033528)],
+	["LeftShoulder", new CFrame(0, 0, 0, 0.721951012, 0.504751279, 0.473299992, -0.521043231, 0.846652439, -0.108136941, -0.455302853, -0.168540183, 0.874238823)],
+	["LeftElbow", new CFrame(0, 0, 0, 0.873218582, -0.376881498, 0.308949259, 0.487152558, 0.692115724, -0.532595728, -0.013103164, 0.615577908, 0.787967097)],
+	["LeftWrist", new CFrame(0, 0, 0, 0.947689169, -0.19707345, 0.251092201, 0.268987556, 0.916584195, -0.295836287, -0.171845665, 0.347901523, 0.92164722)],
+	["RightHip", new CFrame(0, 0, 0, 0.733045518, -0.659825027, -0.165151432, 0.239960879, 0.478066444, -0.844908953, 0.636445522, 0.579726934, 0.508776784)],
+	["RightKnee", new CFrame(0, 0, 0, 0.986877471, 0.154417319, 0.047203277, -0.092499473, 0.301029465, 0.949118069, 0.13235069, -0.941029518, 0.311362718)],
+	["LeftHip", new CFrame(0, 0, 0, 0.686266289, 0.72495917, 0.058930316, -0.648688202, 0.646683116, -0.401253741, -0.329001819, 0.237139515, 0.914069283)],
+	["RightAnkle", new CFrame(0, 0, 0, 0.97374773, 0.127732053, 0.188415319, -0.0721390918, 0.958220363, -0.276783586, -0.215897262, 0.255925119, 0.942279577)],
+	["LeftAnkle", new CFrame(0, 0, 0, 0.719288647, -0.671235383, -0.179071888, 0.570287347, 0.717712283, -0.399576157, 0.396731764, 0.185288146, 0.899039567)],
+]);
 /** Rows before and after the contact in which the smear follows the blade. */
 const SMEAR_ROWS = 4;
 const RUN_SPEED = 2; // studs/s above which the legs belong to the run animation
@@ -222,12 +238,6 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 		const [i, k, t] = around(row);
 		const ahead = rowAt(k);
 		const turns = rowAt(i).map((a, j) => a.Lerp(ahead[j], t));
-		if (p.charging) {
-			// Fold the forearm, counter-rotate the wrist and keep the eyes on the target.
-			turns[4] = turns[4].mul(CFrame.Angles(math.rad(31), 0, 0));
-			turns[5] = CFrame.Angles(math.rad(-24), 0, 0).mul(turns[5]);
-			turns[2] = turns[2].mul(CFrame.Angles(math.rad(8), math.rad(13), 0));
-		}
 		const offset = vectorAt(row, 0);
 		const scale = scaleNow();
 		// Running, the legs and the hips stay with the run animation: the clip's turn of the pelvis goes into the waist instead.
@@ -241,13 +251,14 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 			const joint = joints.get(name);
 			if (joint === undefined) continue;
 			const live = joint.Transform;
-			let goal = turns[j];
+			let goal = p.charging ? (chargePose.get(name) ?? turns[j]) : turns[j];
 			let share = weight;
 			if (name === "Root") {
-				const shift = new Vector3(offset.X * keep, offset.Y * gate, offset.Z * keep).mul(scale);
+				const height = p.charging ? offset.Y - CHARGE_DROP : offset.Y;
+				const shift = new Vector3(offset.X * keep, height * gate, offset.Z * keep).mul(scale);
 				goal = new CFrame(shift).mul(hips).mul(new CFrame().Lerp(live, 1 - gate));
 			} else if (name === "Waist") {
-				goal = hips.Inverse().mul(excess).mul(p.charging ? lean.mul(pelvis) : pelvis).mul(goal);
+				goal = hips.Inverse().mul(excess).mul(pelvis).mul(goal);
 			} else if (j >= FIRST_LEG) {
 				share *= gate;
 			}
