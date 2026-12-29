@@ -1,3 +1,4 @@
+import { readSkillQuests, type SkillQuests } from "shared/generalSkills";
 // Persistent player profile (save data) shared shape and remotes. Server owns the data; clients read it via GetProfile.
 import type { LordClass } from "shared/combat/data";
 import type { LordWeapon } from "shared/net";
@@ -58,6 +59,7 @@ export interface Profile {
 	/** Collectible gear (裝備): owned item ids and the worn one. */
 	gear: GearSave;
 	/** Owned generals (城池): each one may be bound (本命, never stolen). */
+	skillQuests: SkillQuests;
 	generals: OwnedGeneral[];
 	/** Ever obtained, keyed by charId:mutationId. */
 	discovered: string[];
@@ -114,6 +116,7 @@ export function defaultProfile(): Profile {
 		cosmetics: { auto: true, picks: {} },
 		outfits: defaultOutfitsSave(),
 		gear: emptyGear(),
+		skillQuests: readSkillQuests(),
 		generals: [],
 		discovered: [],
 		capturePity: {},

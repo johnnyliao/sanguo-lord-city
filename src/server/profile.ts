@@ -1,3 +1,4 @@
+import { isGeneralSkill, readSkillQuests, advanceSkill, claimSkill } from "shared/generalSkills";
 import { settleOnJoin } from "./transferLedger";
 import { openStore, SIMULATED } from "./stores";
 // Server-side save data for player profiles. Studio runs the same code on the simulated store of stores.ts.
@@ -116,6 +117,7 @@ function copyProfile(p: Profile): Profile {
 		loadout: { ...p.loadout },
 		cosmetics: p.cosmetics === undefined ? undefined : { auto: p.cosmetics.auto, picks: { ...p.cosmetics.picks } },
 		gear: { owned: [...p.gear.owned], pieces: p.gear.pieces === undefined ? undefined : { ...p.gear.pieces } },
+		skillQuests: readSkillQuests(p.skillQuests),
 		generals: p.generals.map((g) => ({ ...g })),
 		city: { slots: p.city.slots.map((s) => ({ ...s })) },
 		tower: p.tower && { ...p.tower },
@@ -229,6 +231,7 @@ function sanitizeGenerals(raw: unknown, recruited: string[]): OwnedGeneral[] {
 		const source = e.acquiredSource;
 		out.push({
 			uid, instanceId: uid, charId, mutationId, bound, isStarter: bound, gotAt,
+			skill: isGeneralSkill(e.skill) ? e.skill : undefined,
 			acquiredAt: wholeNumber(e.acquiredAt) ?? gotAt,
 			acquiredSource: bound ? "starter" : source === "steal" || source === "capture" || source === "merge" ? source : "legacy",
 			previousOwnerId: wholeNumber(e.previousOwnerId),
@@ -323,11 +326,14 @@ function sanitizeProfile(raw: unknown): Profile {
 	const loadout = typeIs(r.loadout, "table") ? (r.loadout as { [key: string]: unknown }) : {};
 	const recruited = asStringArray(r.recruited);
 	const generals = sanitizeGenerals(r.generals, recruited);
+	const skillQuests = readSkillQuests(r.skillQuests);
+	for (const g of generals) if (g.skill && !skillQuests[g.skill].claimed) g.skill = undefined;
 	const shards = sanitizeCounts(r.shards);
 	const city = sanitizeCity(r.city, generals, slotCapacity);
 	const companion = generals.find((g) => g.instanceId === r.companionId);
 	const lordLevel = math.min(LORD_MAX_LEVEL, math.floor(asNumber(r.lordLevel, d.lordLevel, 1)));
 	const p: Profile = {
+		skillQuests,
 		version: PROFILE_VERSION,
 		discovered: asStringArray(r.discovered).map((key) => key.gsub(":holy$", ":thunder")[0])
 			.filter((key, i, all) => all.indexOf(key) === i),
@@ -1238,6 +1244,15 @@ export function selfTestMigrate(): string[] {
 	upgraded.tower = { hp: 73.5 };
 	upgraded.companionId = "other";
 	upgraded.nextLegendaryCaptureAt = 10000;
+	const quests = upgraded.skillQuests;
+	expect(!claimSkill(quests, "fan"), "skill: locked");
+	for (let i = 0; i < 6; i++) advanceSkill(quests, "fan");
+	expect(quests.fan.count === 5 && claimSkill(quests, "fan") && !claimSkill(quests, "fan"), "skill: cap and claim once");
+	upgraded.generals[0].skill = "fan";
+	const snapshot = copyProfile(upgraded);
+	snapshot.generals[1].skill = "flying";
+	advanceSkill(snapshot.skillQuests, "flying");
+	expect(quests.flying.count === 0 && !sanitizeProfile(snapshot).generals[1].skill, "skill: isolated copy and locked skill");
 	upgraded.generals[1] = { ...upgraded.generals[1], acquiredSource: "steal", previousOwnerId: 5,
 		stolenAt: 456, mergeUnlockAt: 1056, preTheftSalvageValue: 1250, salvageValue: 625, isLocked: true };
 	expect(same(upgraded, migrateProfile("test", copyProfile(upgraded), now)), "v6: snapshot roundtrip");

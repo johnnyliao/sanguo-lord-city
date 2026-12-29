@@ -1,3 +1,4 @@
+import { advanceSkill } from "shared/generalSkills";
 // 副本核心引擎（資料驅動）：依 shared/dungeons.ts 註冊表建立各副本入口、分副本組隊倒數、獨立場地池、
 // 波次推進、關主生成、結算評級發獎與傳回原位。獎勵次數只記在記憶體，不動存檔格式。
 import { BANTER_TAG } from "shared/banter";
@@ -563,6 +564,10 @@ function finishRun(run: Run, won: boolean, reason: EndReason = won ? "cleared" :
 		const deaths = run.deaths.get(player) ?? 0;
 		const grade = computeDungeonGrade(deaths, run.def);
 		const tier = getDungeonRewardForGrade(grade, run.def);
+		// 任務只看本人通關評價，當日獎勵領滿也能累計。
+		if (won && (grade === "A" || grade === "S") && getProfile(player)) {
+			updateProfile(player, p => advanceSkill(p.skillQuests, "fan"));
+		}
 		const got = won && reward(run, player, grade);
 		send(player, {
 			kind: "result", dungeonId: run.def.id, won, reason: won ? "cleared" : reason, gold: got ? tier.gold : 0, shards: got ? tier.shards : 0, xp: got ? tier.xp : 0, limited: won && !got,

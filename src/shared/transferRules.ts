@@ -1,3 +1,4 @@
+import { advanceSkill } from "shared/generalSkills";
 // Transfer ledger (武將交易紀錄): pure rules that move a general from one lord's save to another without duplicating or
 // losing it. Every save keeps a ledger keyed by the general's instanceId. The owner's ledger decides who may take the general
 // (claimOut / claimKept: one winner); the thief's ledger records what it received (addIn). Pure functions only: no Roblox
@@ -264,7 +265,7 @@ export function theftKey(charId: string, tier: string, now: number) {
 }
 
 // Save receipt acknowledgement together with the inventory. Consumed copies must never be granted again.
-export function accountTransfers(p: Profile, ledger: Ledger, now: number) {
+export function accountTransfers(p: Profile, ledger: Ledger, now: number, npc = false) {
 	const replay: Ledger = {};
 	const today = tostring(math.floor(now / 86400)) + ":";
 	for (const [key] of pairs(p.thefts)) if ((key as string).sub(1, today.size()) !== today) delete p.thefts[key as string];
@@ -278,6 +279,7 @@ export function accountTransfers(p: Profile, ledger: Ledger, now: number) {
 		if (e.dir === "in" && e.stage === "done") {
 			if (p.receipts[e.tid] !== undefined) continue;
 			p.receipts[e.tid] = e.at;
+			if (!npc && !e.reclaim) advanceSkill(p.skillQuests, "flying");
 			if (e.reclaim) p.revenge = p.revenge.filter(t => t.generalUid !== uid);
 			else if (math.floor(e.at / 86400) === math.floor(now / 86400)) {
 				const k = theftKey(e.charId, e.mutationId ?? "normal", e.at);

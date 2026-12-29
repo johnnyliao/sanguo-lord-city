@@ -1,3 +1,4 @@
+import { type GeneralSkill } from "shared/generalSkills";
 // City (主公城池): save shapes and pure rules for owned generals, the city slots that produce gold, revenge tokens and the
 // raid log. Pure functions only: nothing here reads the clock or Roblox services; callers pass `now` (unix seconds).
 // Functions never mutate their inputs; they return new values.
@@ -6,6 +7,7 @@ import { incomeUnitsPerSec } from "shared/mutationRules";
 
 /** A general the lord owns. bound = 本命: it can never be stolen. isStarter mirrors bound (save version 5). */
 export interface OwnedGeneral {
+	skill?: GeneralSkill;
 	uid: string;
 	/** The general's entity id: the same as uid for now. */
 	instanceId: string;

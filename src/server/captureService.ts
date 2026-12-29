@@ -1,3 +1,4 @@
+import { advanceSkill } from "shared/generalSkills";
 import { getCityRemotes } from "shared/cityNet";
 import { CAPTURE, caught, type CaptureOffer } from "shared/captureRules";
 import { STORM_SECONDS, MUTATIONS, mutationDef, rarityOf, rollMutation } from "shared/mutationRules";
@@ -55,6 +56,10 @@ export function offerCapture(players: Player[], charId: string, position: Vector
 		rewardDefeat(player, "general");
 		const p = getProfile(player);
 		if (!p || !canShop(player)) continue;
+		if (p.skillQuests.fierce.count < 5) {
+			updateProfile(player, profile => advanceSkill(profile.skillQuests, "fierce"));
+			pushRoster(player);
+		}
 		eligible.add(player);
 		remotes.Capture.FireClient(player, "offer", battle, p.capturePity[rarity] ?? 0, p.nextLegendaryCaptureAt);
 	}

@@ -459,7 +459,7 @@ function deliver(c: Carry, thief: Player, plot: number): boolean {
 		const now = os.time();
 		const info = { charId: c.charId, mutationId: c.mutationId, from: npc.id, to: thief.UserId };
 		updateProfile(thief, p => {
-			accountTransfers(p, { [c.uid]: { ...info, at: now, dir: "in", stage: "done", tid: c.tid } }, now);
+			accountTransfers(p, { [c.uid]: { ...info, at: now, dir: "in", stage: "done", tid: c.tid } }, now, true);
 			// No external ledger can replay a transient NPC receipt.
 			delete p.receipts[c.tid];
 		});
