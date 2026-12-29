@@ -2,6 +2,7 @@
 // nearest to the invader leave their stands and fight. When both are down the invader has CLEAR_SECONDS to take one general,
 // through the usual escort (stealService.ts). Rules and numbers: shared/defenseRules.ts.
 // Only the look changes: the generals stay in their slots, so income goes on and a crash or a leave loses nothing.
+import { trySwordFan } from "./swordFanCast";
 import { GUARD } from "shared/armory";
 import type { OwnedGeneral } from "shared/city";
 import { fieldIdleOf } from "shared/charAnims";
@@ -525,8 +526,17 @@ function moveGuard(b: Battle, g: Guard, foe: BasePart, now: number): void {
 		g.hum.Move(Vector3.zero);
 		g.anim.run?.Stop(0.1);
 		g.root.CFrame = CFrame.lookAt(pos, pos.add(facing));
+		const contact = BUDDY_SWING.contact / speed;
+		const invader = b.invader.Character;
+		if (invader && trySwordFan(g.general.instanceId, g.model, g.root.CFrame, contact,
+			() => !g.down && battles.get(b.ownerId) === b && b.state.kind === "fight" &&
+				b.invader.Character === invader && !b.invader.GetAttribute("Capturing"),
+			() => [invader],
+			(_, hum) => {
+				if (hum.RootPart) blowLord(g.model, b.invader, hum, hum.RootPart, GARRISON.damage, Vector3.zero);
+			})) return;
 		field.BuddySwing.FireAllClients(g.model);
-		task.delay(BUDDY_SWING.contact / speed, () => strike(b, g));
+		task.delay(contact, () => strike(b, g));
 		return;
 	}
 	// Stand just inside reach, on this general's own side of the invader and clear of the other general.

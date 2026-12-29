@@ -1,6 +1,6 @@
 import { fanStyle, fanElement, FanStyle } from "./swordFanElement";
 import { groundWake } from "./swordFanGround";
-import { fanMaterial } from "./swordFanTexture";
+import { fanMaterial, setFanTexture } from "./swordFanTexture";
 // 00GameDevs Energy Sword Wave 扇形參考，授權見 docs/THIRD-PARTY.md。
 import { BUDDY_SWING } from "shared/companionCombat";
 import { SWORD_FAN, fanDistance } from "shared/swordFan";
@@ -41,7 +41,7 @@ function wave(base: CFrame, style: FanStyle) {
 
 		t.Lifetime = y === -2.65 ? 0.42 : 0.32;
 		t.LightEmission = y === -2.65 ? 0 : 1;
-		t.Color = y === -2.65 ? new ColorSequence(style.light, style.thunder ? Color3.fromRGB(3, 18, 63) : Color3.fromRGB(26, 4, 41)) : new ColorSequence(Color3.fromRGB(255, 255, 255), style.light);
+		t.Color = y === -2.65 ? new ColorSequence(style.light, style.metal?.shadow ?? (style.thunder ? Color3.fromRGB(3, 18, 63) : Color3.fromRGB(26, 4, 41))) : new ColorSequence(Color3.fromRGB(255, 255, 255), style.light);
 		t.Transparency = new NumberSequence(0.07, 1);
 		t.Parent = part;
 	}
@@ -53,13 +53,13 @@ function wave(base: CFrame, style: FanStyle) {
 	return { part, base, light, beams, element, ...material };
 }
 
-export function showSwordFan(model: Model, origin: CFrame) {
+export function showSwordFan(model: Model, origin: CFrame, contact = BUDDY_SWING.contact) {
 	const dist = world.CurrentCamera!.CFrame.Position.sub(origin.Position).Magnitude;
 	if (dist > 120) return;
 	const style = fanStyle(model);
 	// 異變會拉高根部，從起手時的支撐腳對齊地面，不改伺服器命中線。
 	let visualOrigin = origin;
-	if (style.demon || style.thunder) {
+	if (style.demon || style.thunder || style.metal) {
 		const left = model.FindFirstChild("LeftFoot");
 		const right = model.FindFirstChild("RightFoot");
 		if (left?.IsA("BasePart") && right?.IsA("BasePart")) {
@@ -69,18 +69,18 @@ export function showSwordFan(model: Model, origin: CFrame) {
 	}
 	const glow = new Instance("Highlight");
 	glow.FillColor = style.light;
-	glow.OutlineColor = Color3.fromRGB(96, 230, 255);
+	glow.OutlineColor = style.metal?.edge ?? Color3.fromRGB(96, 230, 255);
 	glow.FillTransparency = 0.55;
 	glow.DepthMode = Enum.HighlightDepthMode.Occluded;
 	glow.Adornee = model;
 	glow.Parent = model;
 	playBossTransformCharge(dist);
-	task.delay(BUDDY_SWING.contact, () => {
+	task.delay(contact, () => {
 		glow.Destroy();
 		if (!model.Parent) return;
 		playHeavyImpactSound(dist, 1.2);
 		const waves = SWORD_FAN.lanes.map((deg) => wave(visualOrigin.mul(CFrame.Angles(0, math.rad(deg), 0)), style));
-		const wake = groundWake(visualOrigin, waves.map((w) => w.base), style.thunder);
+		const wake = groundWake(visualOrigin, waves.map((w) => w.base), style);
 		let age = 0;
 		let bladesGone = false;
 		let lastFrame = -1;
@@ -92,7 +92,7 @@ export function showSwordFan(model: Model, origin: CFrame) {
 			const fade = math.clamp((age - SWORD_FAN.flight) / 0.16, 0, 1);
 			const frame = math.floor(age * 24) % 4;
 			for (const w of waves) {
-				if (frame !== lastFrame) w.blade.Texture = "rbxassetid://" + w.blades[frame];
+				if (frame !== lastFrame) setFanTexture(w.blade, w.blades[frame]);
 				w.stars.forEach((star, i) => {
 					star.ImageTransparency = math.max(fade, i === 0 ? 0 : 0.36 + 0.35 * math.sin(i * 71 + age * 21));
 				});

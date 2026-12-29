@@ -1,14 +1,42 @@
 import { FIRE4, flameSize, flipbook } from "./infernoPreviewFx";
 
+const normal = {
+	scale: 1.25,
+	light: Color3.fromRGB(240, 240, 240),
+	edge: Color3.fromRGB(255, 255, 255),
+	inner: Color3.fromRGB(232, 232, 232),
+	outer: Color3.fromRGB(128, 128, 128),
+	shadow: Color3.fromRGB(45, 45, 45),
+};
+const gold = {
+	scale: 1.55,
+	light: Color3.fromRGB(255, 185, 40),
+	edge: Color3.fromRGB(255, 250, 196),
+	inner: Color3.fromRGB(255, 213, 65),
+	outer: Color3.fromRGB(217, 82, 4),
+	shadow: Color3.fromRGB(71, 26, 3),
+};
+const silver = {
+	scale: 1.4,
+	light: Color3.fromRGB(192, 213, 235),
+	edge: Color3.fromRGB(248, 253, 255),
+	inner: Color3.fromRGB(206, 226, 244),
+	outer: Color3.fromRGB(70, 94, 128),
+	shadow: Color3.fromRGB(20, 30, 49),
+};
+
 export function fanStyle(model: Model) {
 	const id = model.GetAttribute("MutationId");
+	const metal = id === "normal" || id === undefined ? normal
+		: id === "gold" ? gold : id === "silver" ? silver : undefined;
 	const thunder = id === "thunder";
 	return {
 		thunder,
+		metal,
 		demon: id === "demon",
-		// 雷霆與魔化的展示比例為 1.36 / 1.60。
-		scale: thunder ? 1.7 : 2,
-		light: thunder ? Color3.fromRGB(42, 166, 255) : Color3.fromRGB(160, 64, 255),
+		// 依 mutationVisual 的展示倍率 × 1.25，魔化為 2。
+		scale: metal?.scale ?? (thunder ? 1.7 : 2),
+		light: metal?.light ?? (thunder ? Color3.fromRGB(42, 166, 255) : Color3.fromRGB(160, 64, 255)),
 	};
 }
 

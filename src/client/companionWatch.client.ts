@@ -1,5 +1,6 @@
 // Wires the generals' swing (companions: Companion_<userId>, city garrisons: Garrison_<plot>_<n>) and the BuddySwing remote.
 import { getFieldRemotes } from "shared/fieldNet";
+import { showSwordFan } from "./swordFan";
 import { playCompanionSwing, watchCompanion } from "./companionSwing";
 
 const world = game.GetService("Workspace");
@@ -11,6 +12,8 @@ function added(child: Instance): void {
 world.ChildAdded.Connect(added);
 for (const child of world.GetChildren()) added(child);
 
-getFieldRemotes().BuddySwing.OnClientEvent.Connect((model: Model | undefined) => {
-	if (typeIs(model, "Instance")) playCompanionSwing(model);
+getFieldRemotes().BuddySwing.OnClientEvent.Connect((model: Model | undefined, origin?: CFrame, contact?: number) => {
+	if (!typeIs(model, "Instance")) return;
+	playCompanionSwing(model);
+	if (origin) showSwordFan(model, origin, contact);
 });

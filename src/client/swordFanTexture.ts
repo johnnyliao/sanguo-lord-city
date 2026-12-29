@@ -1,6 +1,26 @@
 import type { FanStyle } from "./swordFanElement";
 // 蒼刃連爆已上傳材質，取自 12/23 備份。曲線與尾流取自 00GameDevs Energy Sword Wave。
 const blades = ["99352231049142", "77086535443105", "83566193790659", "105364194758358"];
+const baseId = "125069881385939";
+const glowId = "112692632876424";
+const edgeId = "140720600060589";
+const content = game.GetService("ContentProvider");
+// 貼圖尚未載入時 Beam 會顯示整張白板。先預載，慢連線只顯示已就緒的層。
+task.spawn(() => {
+	const probes = [baseId, glowId, edgeId, ...blades].map(id => {
+		const probe = new Instance("Beam");
+		probe.Texture = "rbxassetid://" + id;
+		return probe;
+	});
+	pcall(() => content.PreloadAsync(probes));
+	for (const probe of probes) probe.Destroy();
+});
+
+export function setFanTexture(beam: Beam, id: string) {
+	beam.Texture = "rbxassetid://" + id;
+	beam.Enabled = content.GetAssetFetchStatus(beam.Texture) === Enum.AssetFetchStatus.Success;
+}
+
 const white = Color3.fromRGB(255, 239, 255);
 const purple = Color3.fromRGB(188, 45, 255);
 const pink = Color3.fromRGB(255, 205, 255);
@@ -22,7 +42,7 @@ function layer(part: Part, id: string, tint: Color3, strength: number, opacity: 
 	b.Attachment0 = endpoint(-3.95);
 	b.Attachment1 = endpoint(3.75);
 	b.Width0 = b.Width1 = 9.2 * scale;
-	b.Texture = "rbxassetid://" + id;
+	setFanTexture(b, id);
 	b.TextureMode = Enum.TextureMode.Stretch;
 	b.TextureLength = 1;
 	b.TextureSpeed = 0;
@@ -36,19 +56,19 @@ function layer(part: Part, id: string, tint: Color3, strength: number, opacity: 
 }
 
 export function fanMaterial(part: Part, base: CFrame, style: FanStyle) {
-	const { scale, thunder } = style;
-	const edge = thunder ? Color3.fromRGB(214, 251, 255) : white;
-	const glow = thunder ? Color3.fromRGB(26, 131, 255) : purple;
-	const outerTint = thunder ? Color3.fromRGB(16, 65, 255) : Color3.fromRGB(77, 28, 255);
-	const innerTint = thunder ? Color3.fromRGB(70, 224, 255) : Color3.fromRGB(247, 94, 255);
+	const { scale, thunder, metal } = style;
+	const edge = metal?.edge ?? (thunder ? Color3.fromRGB(214, 251, 255) : white);
+	const glow = metal?.light ?? (thunder ? Color3.fromRGB(26, 131, 255) : purple);
+	const outerTint = metal?.outer ?? (thunder ? Color3.fromRGB(16, 65, 255) : Color3.fromRGB(77, 28, 255));
+	const innerTint = metal?.inner ?? (thunder ? Color3.fromRGB(70, 224, 255) : Color3.fromRGB(247, 94, 255));
 	const rand = new Random(537 + math.floor(base.LookVector.X * 100));
 	const eye = base.PointToObjectSpace(game.GetService("Workspace").CurrentCamera!.CFrame.Position);
 	const tilt = 0.12 * math.clamp(1 - math.abs(eye.X) / math.max(1, math.abs(eye.Z)), 0, 1);
-	layer(part, "125069881385939", edge, 0, 0.98, tilt, scale);
-	layer(part, "112692632876424", glow, 1.4, 0.68, tilt, scale);
-	const blade = layer(part, blades[0], thunder ? Color3.fromRGB(18, 169, 255) : new Color3(1, 0.085, 0.53), 1.45, 0.86, tilt, scale);
+	layer(part, baseId, edge, 0, 0.98, tilt, scale);
+	layer(part, glowId, glow, 1.4, 0.68, tilt, scale);
+	const blade = layer(part, blades[0], metal?.light ?? (thunder ? Color3.fromRGB(18, 169, 255) : new Color3(1, 0.085, 0.53)), 1.45, 0.86, tilt, scale);
 	blade.LightEmission = 0.6;
-	layer(part, "140720600060589", edge, 2.6, 0.88, tilt, scale);
+	layer(part, edgeId, edge, 2.6, 0.88, tilt, scale);
 	const plane = CFrame.Angles(0, tilt, 0);
 	function node(x: number, y: number, z: number) {
 		const a = new Instance("Attachment");
@@ -100,7 +120,7 @@ export function fanMaterial(part: Part, base: CFrame, style: FanStyle) {
 		spark.BackgroundTransparency = 1;
 		spark.Size = UDim2.fromScale(1, 1);
 		spark.Image = "rbxassetid://104116837907912";
-		spark.ImageColor3 = thunder ? edge : pink;
+		spark.ImageColor3 = thunder || metal ? edge : pink;
 		spark.Rotation = foot ? 0 : rand.NextNumber(-25, 25);
 		spark.Parent = tag;
 		stars.push(spark);
@@ -122,7 +142,7 @@ export function fanMaterial(part: Part, base: CFrame, style: FanStyle) {
 		streak.FaceCamera = true;
 		streak.LightEmission = 0.78;
 		streak.Brightness = fine ? 1.28 : 0.78;
-		streak.Color = thunder ? new ColorSequence(fine ? edge : innerTint, outerTint) : new ColorSequence(fine ? Color3.fromRGB(255, 175, 255) : Color3.fromRGB(208, 33, 255), Color3.fromRGB(93, 9, 248));
+		streak.Color = thunder || metal ? new ColorSequence(fine ? edge : innerTint, outerTint) : new ColorSequence(fine ? Color3.fromRGB(255, 175, 255) : Color3.fromRGB(208, 33, 255), Color3.fromRGB(93, 9, 248));
 		streak.Transparency = new NumberSequence(fine ? 0.12 : 0.48, 1);
 		streak.Parent = part;
 	}

@@ -14,7 +14,7 @@ export interface FieldRemotes {
 	Ultimate: RemoteEvent; // client -> server: (aim). Server -> client: clear cooldown on city arrival or level up (new level).
 	Fx: UnreliableRemoteEvent; // server -> client: (userId: number, kind: FieldFxKind, weapon: LordWeapon, origin: Vector3, aimDir: Vector3, stroke?: number for a spear attack)
 	Weapon: RemoteEvent; // server -> client: (weapon: LordWeapon, id: string) the weapon the server will use for this player
-	BuddySwing: RemoteEvent; // server -> all clients: (model: Model) a companion general starts its swing (shared/companionCombat.ts)
+	BuddySwing: RemoteEvent; // server -> all clients: (model, origin?, contact?) 有起點時同步劍氣與揮砍
 }
 
 const NAMES = ["Hit", "Attack", "Ultimate", "Fx", "Weapon", "BuddySwing"] as const;

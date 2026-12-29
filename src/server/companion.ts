@@ -1,3 +1,5 @@
+import { trySwordFan } from "./swordFanCast";
+import { SWORD_FAN } from "shared/swordFan";
 import { healLord } from "./contribution";
 import { applyLordMaxHealth } from "./lordStats";
 import { fieldIdleOf } from "shared/charAnims";
@@ -291,9 +293,25 @@ function step(player: Player, now: number, dt: number) {
 				// Counted from when it was due (at most one 0.1 s step ago), so the step does not slow the fast tiers down.
 				b.ready = math.max(b.ready, now - 0.1) + BUDDY_SWING.cooldown / speed;
 				b.swingUntil = now + BUDDY_SWING.follow / speed;
-				field.BuddySwing.FireAllClients(b.model);
-				const power = b.power;
-				task.delay(BUDDY_SWING.contact / speed, () => buddyStrike(player, b, target, enemy, power));
+				const contact = BUDDY_SWING.contact / speed;
+				const aim = horizontal.Magnitude > 0.1 ? CFrame.lookAt(pos, pos.add(axis)) : b.root.CFrame;
+				const casting = trySwordFan(b.id, b.model, aim, contact,
+					() => party.get(player) === b && b.hum.Health > 0 && b.lord.Health > 0 && player.Parent === Players &&
+						!isStunned(player) && !isHolding(player.UserId) && !player.GetAttribute("Capturing"),
+					() => livingEnemies().filter(e => e.pos.sub(pos).Magnitude <= SWORD_FAN.range * 2 &&
+						visibleTo(e.model, player) && (e.model === target || (e.model.GetAttribute("EnemyKind") !== "general" &&
+						e.model.GetAttribute("TutorialOwner") === undefined && e.model.GetAttribute("RaidOwner") === undefined)))
+						.map(e => e.model),
+					(model, hum) => {
+						const before = hum.Health;
+						damageEnemy(model, SWORD_FAN.damage, player);
+						npcHit(player, b.model, hum, before);
+					});
+				if (!casting) {
+					field.BuddySwing.FireAllClients(b.model);
+					const power = b.power;
+					task.delay(contact, () => buddyStrike(player, b, target, enemy, power));
+				}
 			}
 		}
 	} else {

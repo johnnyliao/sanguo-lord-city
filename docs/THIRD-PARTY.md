@@ -57,3 +57,7 @@ src/client/swordBarrageFx.ts 與 tools/make-barrage-textures.mjs（及其產出�
 ## 00GameDevs Energy Tornado
 
 依使用者提供的 Energy Tornado V6（MIT，Copyright (c) 2026 00GameDevs (@00vchannel)，授權全文同上）移植風暴半徑曲線，重製東風電風扇的橫向綠白風暴。見 src/client/eastWindTornado.ts。未引入 Three.js。
+
+## 00GameDevs Energy Sword Wave
+
+劍氣縱橫（src/client/swordFan.ts、swordFanTexture.ts）沿用蒼刃連爆的材質，移植 [Energy Sword Wave](https://00gamedevs.com/zh-TW/effects/energy-sword-wave/) 的扇形角度、刃面曲線及尾流長度公式。來源為 00GameDevs-VFX-Library 2063c05 的 runtime/energySwordWave.js。MIT 授權全文見上方。
