@@ -148,9 +148,10 @@ let chargeSound: Sound | undefined;
 let chargeToken = 0;
 
 /** 進入必殺長按瞄準時播放蓄力起步音，readyAt 秒（預設 0.35）後補一聲蓄力就緒提示音。 */
-export function startUltimateCharge(readyAt = 0.35): void {
+export function startUltimateCharge(readyAt = 0.35, sword = false): void {
 	stopUltimateCharge();
 	const token = ++chargeToken;
+	if (sword) playLayer("ready", { volume: 0.42, speed: 0.88, timePos: 0.43, maxLen: 0.24 });
 	const tpl = soundTemplate("zhugeliang_charge");
 	if (tpl) {
 		const s = tpl.Clone();
@@ -170,7 +171,8 @@ export function startUltimateCharge(readyAt = 0.35): void {
 	}
 	task.delay(readyAt, () => {
 		if (token !== chargeToken) return;
-		playLayer("ready", { volume: 0.34, speed: 1.3, timePos: 0.43, maxLen: 0.32 });
+		playLayer("ready", { volume: sword ? 0.48 : 0.34, speed: 1.3, timePos: 0.43, maxLen: 0.32 });
+		if (sword) task.delay(0.12, () => playLayer("ready", { volume: 0.42, speed: 1.68, timePos: 0.43, maxLen: 0.35 }));
 	});
 }
 

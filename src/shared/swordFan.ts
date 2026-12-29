@@ -20,11 +20,11 @@ export function crossedByFan(origin: CFrame, point: Vector3, from: number, to: n
 }
 
 // Yaw sets the path, roll sets the blade plane. All three share the initial aim.
-const single = [{ cut: 1, yaw: 0, roll: 90, width: 5 }];
+const single = [{ cut: 2, yaw: 0, roll: 90, width: 5 }];
 const triple = [
-	{ ...single[0], yaw: 15 },
-	{ ...single[0], cut: 2, yaw: -15 },
-	{ cut: 5, yaw: 0, roll: -20, width: 2 },
+	{ ...single[0], yaw: -15 },
+	{ ...single[0], cut: 3, yaw: 15 },
+	{ cut: 4, yaw: 0, roll: 20, width: 2 },
 ];
 
 export function chargedCuts(full: boolean) {

@@ -283,7 +283,7 @@ function startCharge(): void {
 	const root = player.Character?.FindFirstChild("HumanoidRootPart");
 	if (!facing || !root?.IsA("BasePart")) return;
 	charge = os.clock();
-	setOwnCharge(true, CHARGE_FULL);
+	setOwnCharge(true, CHARGE_FULL, weapon === "sword");
 	fieldFx.play(player.UserId, "attack", weapon, root.Position, facing, CHARGE_POSE);
 	remotes.SpearCharge.FireServer("start");
 }

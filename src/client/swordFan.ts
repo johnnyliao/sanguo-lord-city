@@ -85,9 +85,18 @@ export function showSwordFan(model: Model, origin: CFrame, contact = BUDDY_SWING
 	});
 }
 
-export function showSwordWave(model: Model, base: CFrame) {
+export function showSwordWave(base: CFrame, full: boolean) {
 	if (world.CurrentCamera!.CFrame.Position.sub(base.Position).Magnitude > 120) return;
-	fly([wave(base, { ...fanStyle(model), scale: 1 })]);
+	const rgb = Color3.fromRGB;
+	const scale = full ? 1.28 : 1.16;
+	const light = full ? rgb(255, 189, 55) : rgb(65, 219, 255);
+	const metal = {
+		light, scale, edge: full ? rgb(255, 255, 204) : rgb(223, 255, 255),
+		inner: full ? rgb(255, 226, 85) : rgb(47, 247, 255),
+		outer: full ? rgb(255, 76, 15) : rgb(37, 73, 255),
+		shadow: full ? rgb(96, 16, 54) : rgb(20, 17, 113),
+	};
+	fly([wave(base, { metal, light, scale, demon: false, thunder: false })]);
 }
 
 function fly(waves: ReturnType<typeof wave>[], wake?: ReturnType<typeof groundWake>) {

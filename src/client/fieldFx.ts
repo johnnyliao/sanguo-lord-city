@@ -310,7 +310,7 @@ export function createFieldFx(): FieldFx {
 							const root = rootOf(model);
 							if (!root || !active()) return;
 							const dir = swordDirection(aim, yaw);
-							showSwordWave(model, CFrame.lookAlong(root.Position, dir).mul(CFrame.Angles(0, 0, math.rad(roll))));
+							showSwordWave(CFrame.lookAlong(root.Position, dir).mul(CFrame.Angles(0, 0, math.rad(roll))), full);
 						});
 					};
 					if (i === 0) swing();

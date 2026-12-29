@@ -7,10 +7,10 @@ const Players = game.GetService("Players");
 let charging = false;
 
 /** `ready`: seconds until the charge is full, when the sound says so. */
-export function setOwnCharge(on: boolean, ready = 1): void {
+export function setOwnCharge(on: boolean, ready = 1, sword = false): void {
 	if (on === charging) return;
 	charging = on;
-	if (on) startUltimateCharge(ready);
+	if (on) startUltimateCharge(ready, sword);
 	else stopUltimateCharge();
 }
 

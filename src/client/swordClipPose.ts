@@ -1,4 +1,5 @@
-import { CHARGE_POSE } from "shared/spearCombo";
+import { CHARGE_FULL, CHARGE_POSE } from "shared/spearCombo";
+import { chargeGlow } from "./swordChargeGlow";
 import { chargeHeld } from "./spearCharge";
 // Plays the five-cut sword combo: slices of one keyframed loop (swordClip.ts) on the lord's own joints, the sword rigid in the right
 // fist. Same write and restore scheme as spearClipPose.ts; the blade weld is turned to the clip's grip and put back when let go.
@@ -15,6 +16,8 @@ const EASE_OUT = 0.25;
 /** Blend into a first cut, and into a chained one that does not start where the shown pose is. */
 const BLEND_IN = 0.08;
 const BLEND_CHAIN = 0.05;
+const DRAW_ROW = 19;
+const lean = CFrame.Angles(math.rad(-9), math.rad(-17), math.rad(7));
 /** Rows before and after the contact in which the smear follows the blade. */
 const SMEAR_ROWS = 4;
 const RUN_SPEED = 2; // studs/s above which the legs belong to the run animation
@@ -161,7 +164,10 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 		saved = [];
 	};
 
+	let glow: ReturnType<typeof chargeGlow>;
 	const letGo = (): void => {
+		glow?.stop();
+		glow = undefined;
 		if (playing === undefined) return;
 		playing = undefined;
 		shown = { joints: [], weld: undefined };
@@ -203,6 +209,7 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 			letGo();
 			return;
 		}
+		if (p.charging) glow?.step(p.time, p.time >= CHARGE_FULL);
 		const held = p.charging ? 0 : p.time - timeOf(stroke, stroke.ready + TAIL);
 		const weight = held > 0 ? 1 - smooth(held / EASE_OUT) : 1;
 		if (weight <= 0) {
@@ -211,10 +218,16 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 		}
 		gate += math.clamp((running(root) ? 0 : 1) - gate, -dt * GATE_RATE, dt * GATE_RATE);
 
-		const row = p.charging ? stroke.start : rowOf(stroke, math.min(p.time, timeOf(stroke, stroke.ready + TAIL)));
+		const row = p.charging ? DRAW_ROW : rowOf(stroke, math.min(p.time, timeOf(stroke, stroke.ready + TAIL)));
 		const [i, k, t] = around(row);
 		const ahead = rowAt(k);
 		const turns = rowAt(i).map((a, j) => a.Lerp(ahead[j], t));
+		if (p.charging) {
+			// Fold the forearm, counter-rotate the wrist and keep the eyes on the target.
+			turns[4] = turns[4].mul(CFrame.Angles(math.rad(31), 0, 0));
+			turns[5] = CFrame.Angles(math.rad(-24), 0, 0).mul(turns[5]);
+			turns[2] = turns[2].mul(CFrame.Angles(math.rad(8), math.rad(13), 0));
+		}
 		const offset = vectorAt(row, 0);
 		const scale = scaleNow();
 		// Running, the legs and the hips stay with the run animation: the clip's turn of the pelvis goes into the waist instead.
@@ -234,7 +247,7 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 				const shift = new Vector3(offset.X * keep, offset.Y * gate, offset.Z * keep).mul(scale);
 				goal = new CFrame(shift).mul(hips).mul(new CFrame().Lerp(live, 1 - gate));
 			} else if (name === "Waist") {
-				goal = hips.Inverse().mul(excess).mul(pelvis).mul(goal);
+				goal = hips.Inverse().mul(excess).mul(p.charging ? lean.mul(pelvis) : pelvis).mul(goal);
 			} else if (j >= FIRST_LEG) {
 				share *= gate;
 			}
@@ -258,7 +271,7 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 	return {
 		play(n) {
 			const charging = n === CHARGE_POSE;
-			if (charging) n = 1;
+			if (charging) n = 2;
 			const stroke = SWORD_STROKES[n - 1];
 			const root = model.FindFirstChild("HumanoidRootPart");
 			if (stroke === undefined || !root?.IsA("BasePart") || (humanoid !== undefined && humanoid.Health <= 0)) return;
@@ -269,10 +282,10 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 				const last = SWORD_STROKES[p.n - 1];
 				const easing = !p.charging && p.time > timeOf(last, last.ready + TAIL);
 				const size = CLIP_FRAMES.size();
-				const row = p.charging ? last.start : rowOf(last, math.min(p.time, timeOf(last, last.ready + TAIL)));
+				const row = p.charging ? DRAW_ROW : rowOf(last, math.min(p.time, timeOf(last, last.ready + TAIL)));
 				const ahead = (((stroke.start - row) % size) + size) % size;
 				// The clip simply goes on when the new cut starts where the old one is.
-				if (easing || math.min(ahead, size - ahead) > 0.5) {
+				if (charging || p.charging || easing || math.min(ahead, size - ahead) > 0.5) {
 					blend = easing ? BLEND_IN : BLEND_CHAIN;
 					from = { joints: [...shown.joints], weld: shown.weld };
 				} else blend = 0;
@@ -281,6 +294,10 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 				gate = running(root) ? 0 : 1;
 				homeC0 = weld.C0;
 			}
+			glow?.stop();
+			glow = charging ? chargeGlow(blade, weld.C1.Position) : undefined;
+			if (charging) blend = 0.16;
+			else if (p?.charging) blend = 0.075;
 			playing = { charging, n, id: ++count, time: 0, last: clock?.time ?? 0, blend, from, drawn: false };
 			fish?.SetAttribute("Swinging", true);
 		},
