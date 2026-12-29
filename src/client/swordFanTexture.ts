@@ -1,3 +1,4 @@
+import type { FanStyle } from "./swordFanElement";
 // 蒼刃連爆已上傳材質，取自 12/23 備份。曲線與尾流取自 00GameDevs Energy Sword Wave。
 const blades = ["99352231049142", "77086535443105", "83566193790659", "105364194758358"];
 const white = Color3.fromRGB(255, 239, 255);
@@ -5,17 +6,16 @@ const purple = Color3.fromRGB(188, 45, 255);
 const pink = Color3.fromRGB(255, 205, 255);
 
 // 放大時固定白刃接地點，避免刀尖往地下延伸。
-const scale = 2;
-function scaled(x: number, y: number, z: number) {
+function scaled(scale: number, x: number, y: number, z: number) {
 	return new Vector3(x * scale, (y + 2.69) * scale - 2.69, z * scale);
 }
 
-function layer(part: Part, id: string, tint: Color3, strength: number, opacity: number, turn: number) {
+function layer(part: Part, id: string, tint: Color3, strength: number, opacity: number, turn: number, scale: number) {
 	const b = new Instance("Beam");
 	const plane = CFrame.Angles(0, turn, 0);
 	function endpoint(y: number) {
 		const p = new Instance("Attachment");
-		p.CFrame = plane.mul(CFrame.fromMatrix(scaled(0, y, 3.78), Vector3.yAxis, Vector3.zAxis.mul(-1)));
+		p.CFrame = plane.mul(CFrame.fromMatrix(scaled(scale, 0, y, 3.78), Vector3.yAxis, Vector3.zAxis.mul(-1)));
 		p.Parent = part;
 		return p;
 	}
@@ -35,29 +35,34 @@ function layer(part: Part, id: string, tint: Color3, strength: number, opacity: 
 	return b;
 }
 
-export function fanMaterial(part: Part, base: CFrame) {
+export function fanMaterial(part: Part, base: CFrame, style: FanStyle) {
+	const { scale, thunder } = style;
+	const edge = thunder ? Color3.fromRGB(214, 251, 255) : white;
+	const glow = thunder ? Color3.fromRGB(26, 131, 255) : purple;
+	const outerTint = thunder ? Color3.fromRGB(16, 65, 255) : Color3.fromRGB(77, 28, 255);
+	const innerTint = thunder ? Color3.fromRGB(70, 224, 255) : Color3.fromRGB(247, 94, 255);
 	const rand = new Random(537 + math.floor(base.LookVector.X * 100));
 	const eye = base.PointToObjectSpace(game.GetService("Workspace").CurrentCamera!.CFrame.Position);
 	const tilt = 0.12 * math.clamp(1 - math.abs(eye.X) / math.max(1, math.abs(eye.Z)), 0, 1);
-	layer(part, "125069881385939", white, 0, 0.98, tilt);
-	layer(part, "112692632876424", purple, 1.4, 0.68, tilt);
-	const blade = layer(part, blades[0], new Color3(1, 0.085, 0.53), 1.45, 0.86, tilt);
+	layer(part, "125069881385939", edge, 0, 0.98, tilt, scale);
+	layer(part, "112692632876424", glow, 1.4, 0.68, tilt, scale);
+	const blade = layer(part, blades[0], thunder ? Color3.fromRGB(18, 169, 255) : new Color3(1, 0.085, 0.53), 1.45, 0.86, tilt, scale);
 	blade.LightEmission = 0.6;
-	layer(part, "140720600060589", white, 2.6, 0.88, tilt);
+	layer(part, "140720600060589", edge, 2.6, 0.88, tilt, scale);
 	const plane = CFrame.Angles(0, tilt, 0);
 	function node(x: number, y: number, z: number) {
 		const a = new Instance("Attachment");
-		a.Position = plane.VectorToWorldSpace(scaled(x, y, z));
+		a.Position = plane.VectorToWorldSpace(scaled(scale, x, y, z));
 		a.Parent = part;
 		return a;
 	}
 	// 固定在命中線上的白刃，從背面看也保留輪廓。
 	const footEdge = new Instance("Attachment");
-	footEdge.Position = scaled(0, -2.69, 0.13);
+	footEdge.Position = scaled(scale, 0, -2.69, 0.13);
 	footEdge.Axis = new Vector3(0, 1, -0.16).Unit;
 	footEdge.Parent = part;
 	const tip = new Instance("Attachment");
-	tip.Position = scaled(0, 3.22, 3.34);
+	tip.Position = scaled(scale, 0, 3.22, 3.34);
 	tip.Axis = new Vector3(0, 0.07, 1).Unit;
 	tip.Parent = part;
 	const rim = new Instance("Beam");
@@ -77,7 +82,7 @@ export function fanMaterial(part: Part, base: CFrame) {
 		const halo = rim.Clone();
 		halo.Width0 = (outer ? 2.1 : 1.02) * scale;
 		halo.Width1 = (outer ? 0.38 : 0.15) * scale;
-		halo.Color = new ColorSequence(outer ? Color3.fromRGB(77, 28, 255) : Color3.fromRGB(247, 94, 255), purple);
+		halo.Color = new ColorSequence(outer ? outerTint : innerTint, glow);
 		halo.Brightness = outer ? 0.9 : 1.5;
 		halo.Transparency = new NumberSequence(outer ? 0.72 : 0.4, 1);
 		halo.Parent = part;
@@ -87,7 +92,7 @@ export function fanMaterial(part: Part, base: CFrame) {
 		const foot = i === 0;
 		const tag = new Instance("BillboardGui");
 		const r = foot ? 5.2 : rand.NextNumber(0.52, 1.64);
-		tag.Size = UDim2.fromScale(r, r);
+		tag.Size = UDim2.fromScale(r * scale / 2, r * scale / 2);
 		tag.LightInfluence = 0;
 		tag.Brightness = 6;
 		tag.Parent = foot ? node(0, -2.62, 0.2) : node(rand.NextNumber(-1.4, 1.4), rand.NextNumber(-2.6, 3.65), rand.NextNumber(0.5, 9.6));
@@ -95,7 +100,7 @@ export function fanMaterial(part: Part, base: CFrame) {
 		spark.BackgroundTransparency = 1;
 		spark.Size = UDim2.fromScale(1, 1);
 		spark.Image = "rbxassetid://104116837907912";
-		spark.ImageColor3 = pink;
+		spark.ImageColor3 = thunder ? edge : pink;
 		spark.Rotation = foot ? 0 : rand.NextNumber(-25, 25);
 		spark.Parent = tag;
 		stars.push(spark);
@@ -117,7 +122,7 @@ export function fanMaterial(part: Part, base: CFrame) {
 		streak.FaceCamera = true;
 		streak.LightEmission = 0.78;
 		streak.Brightness = fine ? 1.28 : 0.78;
-		streak.Color = new ColorSequence(fine ? Color3.fromRGB(255, 175, 255) : Color3.fromRGB(208, 33, 255), Color3.fromRGB(93, 9, 248));
+		streak.Color = thunder ? new ColorSequence(fine ? edge : innerTint, outerTint) : new ColorSequence(fine ? Color3.fromRGB(255, 175, 255) : Color3.fromRGB(208, 33, 255), Color3.fromRGB(93, 9, 248));
 		streak.Transparency = new NumberSequence(fine ? 0.12 : 0.48, 1);
 		streak.Parent = part;
 	}

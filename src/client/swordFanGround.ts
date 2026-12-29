@@ -2,8 +2,6 @@ import { SWORD_FAN } from "shared/swordFan";
 
 const world = game.GetService("Workspace");
 const ash = Color3.fromRGB(33, 23, 48);
-const hot = Color3.fromRGB(255, 211, 255);
-const ember = Color3.fromRGB(177, 104, 255);
 
 function fragment(size: Vector3, cf: CFrame, color: Color3, material: Enum.Material) {
 	const p = new Instance("Part");
@@ -16,7 +14,9 @@ function fragment(size: Vector3, cf: CFrame, color: Color3, material: Enum.Mater
 	return p;
 }
 
-export function groundWake(origin: CFrame, bases: CFrame[]) {
+export function groundWake(origin: CFrame, bases: CFrame[], thunder: boolean) {
+	const hot = thunder ? Color3.fromRGB(222, 253, 255) : Color3.fromRGB(255, 211, 255);
+	const ember = thunder ? Color3.fromRGB(42, 160, 255) : Color3.fromRGB(177, 104, 255);
 	const folder = new Instance("Folder");
 	folder.Name = "SwordFanWake";
 	folder.Parent = world;
