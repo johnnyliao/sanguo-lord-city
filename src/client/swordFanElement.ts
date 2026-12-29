@@ -26,7 +26,10 @@ const silver = {
 };
 
 export function fanStyle(model: Model) {
-	const id = model.GetAttribute("MutationId");
+	return fanStyleById(model.GetAttribute("MutationId"));
+}
+
+export function fanStyleById(id: unknown) {
 	const metal = id === "normal" || id === undefined ? normal
 		: id === "gold" ? gold : id === "silver" ? silver : undefined;
 	const thunder = id === "thunder";

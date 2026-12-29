@@ -1,3 +1,5 @@
+import { tryFlying } from "./flyingCast";
+import { FLIGHT } from "shared/flyingSlash";
 import { tryFierce } from "./fierceCast";
 import { FIERCE } from "shared/fierceSlash";
 import { trySwordFan } from "./swordFanCast";
@@ -316,6 +318,13 @@ function step(player: Player, now: number, dt: number) {
 					npcHit(player, b.model, hum, before);
 				})) {
 					b.ready = b.swingUntil = now + FIERCE.duration;
+				} else if (!casting && tryFlying(b.id, b.model, aim, valid, targets, (model, hum, last, dir) => {
+					const before = hum.Health;
+					damageEnemy(model, last ? 5 : 3, player);
+					if (last && hum.Health < before) knockEnemy(model, dir.mul(6), "nudge", undefined, player);
+					npcHit(player, b.model, hum, before);
+				})) {
+					b.ready = b.swingUntil = now + FLIGHT.duration;
 				} else if (!casting) {
 					field.BuddySwing.FireAllClients(b.model);
 					const power = b.power;

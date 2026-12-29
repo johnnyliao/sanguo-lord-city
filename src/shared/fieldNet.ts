@@ -14,10 +14,11 @@ export interface FieldRemotes {
 	Ultimate: RemoteEvent; // client -> server: (aim). Server -> client: clear cooldown on city arrival or level up (new level).
 	Fx: UnreliableRemoteEvent; // server -> client: (userId: number, kind: FieldFxKind, weapon: LordWeapon, origin: Vector3, aimDir: Vector3, stroke?: number for a spear attack)
 	Weapon: RemoteEvent; // server -> client: (weapon: LordWeapon, id: string) the weapon the server will use for this player
-	BuddySwing: RemoteEvent; // (model, origin?, contact?, fierce?) 蓄力三斬或劍氣與揮砍
+	BladeImpact: UnreliableRemoteEvent; // 命中位置、朝向、刃序、施放階級
+	BuddySwing: RemoteEvent; // (model, origin?, contact?, fierce? 或 "flying") 飛斬、蓄力三斬或劍氣與揮砍，"blade" 傳施放者、方向框、刃序
 }
 
-const NAMES = ["Hit", "Attack", "Ultimate", "Fx", "Weapon", "BuddySwing"] as const;
+const NAMES = ["Hit", "Attack", "Ultimate", "Fx", "Weapon", "BuddySwing", "BladeImpact"] as const;
 
 export function getFieldRemotes(): FieldRemotes {
 	if (RunService.IsServer()) {
@@ -29,7 +30,7 @@ export function getFieldRemotes(): FieldRemotes {
 		}
 		for (const name of NAMES) {
 			if (!folder.FindFirstChild(name)) {
-				const r = new Instance(name === "Fx" ? "UnreliableRemoteEvent" : "RemoteEvent");
+				const r = new Instance(name === "Fx" || name === "BladeImpact" ? "UnreliableRemoteEvent" : "RemoteEvent");
 				r.Name = name;
 				r.Parent = folder;
 			}
@@ -40,6 +41,7 @@ export function getFieldRemotes(): FieldRemotes {
 			Ultimate: folder.FindFirstChild("Ultimate") as RemoteEvent,
 			Fx: folder.FindFirstChild("Fx") as UnreliableRemoteEvent,
 			Weapon: folder.FindFirstChild("Weapon") as RemoteEvent,
+			BladeImpact: folder.FindFirstChild("BladeImpact") as UnreliableRemoteEvent,
 			BuddySwing: folder.FindFirstChild("BuddySwing") as RemoteEvent,
 		};
 	}
@@ -50,6 +52,7 @@ export function getFieldRemotes(): FieldRemotes {
 		Ultimate: folder.WaitForChild("Ultimate") as RemoteEvent,
 		Fx: folder.WaitForChild("Fx") as UnreliableRemoteEvent,
 		Weapon: folder.WaitForChild("Weapon") as RemoteEvent,
+		BladeImpact: folder.WaitForChild("BladeImpact") as UnreliableRemoteEvent,
 		BuddySwing: folder.WaitForChild("BuddySwing") as RemoteEvent,
 	};
 }

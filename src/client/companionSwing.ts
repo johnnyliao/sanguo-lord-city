@@ -1,3 +1,5 @@
+import { FLIGHT } from "shared/flyingSlash";
+import { flyingEffect, flyingPose } from "./flyingSlash";
 // The companion generals' basic attack: one full, heavy swing. Pose (bladePose), flowing arc, dust, 3D sound and hit feel.
 // The arc takes after 00GameDevs "weapon smear" and "azure sweep" (MIT, docs/THIRD-PARTY.md).
 import { FIERCE } from "shared/fierceSlash";
@@ -488,7 +490,7 @@ function dust(foot: BasePart): void {
 }
 
 interface State {
-	play(fierce?: boolean): void;
+	play(fierce?: boolean, flight?: CFrame): void;
 	hit(): void;
 	step(dt: number): void;
 	sample(): void;
@@ -576,11 +578,13 @@ function create(model: Model): State | undefined {
 	let sounded = false;
 	let landed = false;
 	let held = false;
+	let flying = false;
 	let combo = -1;
 	let effect: ReturnType<typeof fierceEffect> | undefined;
 
 	const cancel = () => {
 		combo = -1;
+		flying = false;
 		effect?.destroy();
 		effect = undefined;
 		time = -1;
@@ -631,9 +635,13 @@ function create(model: Model): State | undefined {
 
 	return {
 		style,
-		play(fierce) {
+		play(fierce, flight) {
 			begin();
-			if (fierce && time >= 0) {
+			if (flight && time >= 0) {
+				flying = true;
+				combo = 0;
+				if (near(root.Position)) effect = flyingEffect(flight, model);
+			} else if (fierce && time >= 0) {
 				combo = 0;
 				if (near(root.Position)) effect = fierceEffect(root, model);
 			}
@@ -648,12 +656,19 @@ function create(model: Model): State | undefined {
 			if (combo >= 0) {
 				const prev = combo;
 				combo += frame;
-				if (combo >= FIERCE.duration) return cancel();
-				const at = fiercePose(combo);
+				if (combo >= (flying ? FLIGHT.duration : FIERCE.duration)) return cancel();
+				const at = flying ? flyingPose(combo) : fiercePose(combo);
 				hold(at);
 				pose.update(at - time);
 				time = at;
 				effect?.step(combo);
+				if (flying) {
+					if (prev < FLIGHT.launch && combo >= FLIGHT.launch && near(root.Position)) {
+						for (const entry of style.swing) sound(root, entry);
+						dust(foot);
+					}
+					return;
+				}
 				for (const cut of FIERCE.cuts) {
 					if (!near(root.Position)) continue;
 					if (prev < cut.at - 0.09 && combo >= cut.at - 0.09)
@@ -756,8 +771,8 @@ export function watchCompanion(model: Model): void {
 	});
 }
 
-export function playCompanionSwing(model: Model, fierce = false): void {
-	ensure(model)?.play(fierce);
+export function playCompanionSwing(model: Model, fierce = false, flight?: CFrame): void {
+	ensure(model)?.play(fierce, flight);
 }
 
 /** A swing of `source` landed on `target`. */

@@ -1,3 +1,5 @@
+import { tryFlying } from "./flyingCast";
+import { FLIGHT } from "shared/flyingSlash";
 // Server: the garrison of a city (留守武將). Pressing 挑戰 on a general of a guarded city starts a siege: the two generals
 // nearest to the invader leave their stands and fight. When both are down the invader has CLEAR_SECONDS to take one general,
 // through the usual escort (stealService.ts). Rules and numbers: shared/defenseRules.ts.
@@ -542,6 +544,13 @@ function moveGuard(b: Battle, g: Guard, foe: BasePart, now: number): void {
 				if (hum.RootPart) blowLord(g.model, b.invader, hum, hum.RootPart, cut.guard, axis, cut.push);
 			})) {
 			g.ready = g.swingUntil = now + FIERCE.duration;
+			return;
+		}
+		if (invader && tryFlying(g.general.instanceId, g.model, g.root.CFrame, valid, () => [invader],
+			(_, hum, last, axis) => {
+				if (hum.RootPart) blowLord(g.model, b.invader, hum, hum.RootPart, 1, axis, last ? 6 : 0);
+			})) {
+			g.ready = g.swingUntil = now + FLIGHT.duration;
 			return;
 		}
 		field.BuddySwing.FireAllClients(g.model);
