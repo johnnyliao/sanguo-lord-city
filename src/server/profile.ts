@@ -1,4 +1,4 @@
-import { isGeneralSkill, readSkillQuests, advanceSkill, claimSkill } from "shared/generalSkills";
+import { isGeneralSkill, readSkillQuests, advanceSkill, claimSkill, SKILLS } from "shared/generalSkills";
 import { settleOnJoin } from "./transferLedger";
 import { openStore, SIMULATED } from "./stores";
 // Server-side save data for player profiles. Studio runs the same code on the simulated store of stores.ts.
@@ -666,6 +666,21 @@ const founders = new Set<number>([
 	12057104072, // tim0515vcd
 	12264132985, // Rblx_Sharp7568
 ]);
+// 技能名單獨立於 GM、創作者與武器外觀權限。
+const skillUsers = new Set<number>([9485349596, 12057104072, 12264132985, 12064414497]);
+function grantGeneralSkills(userId: number, p: Profile): boolean {
+	if (!skillUsers.has(userId)) return false;
+	let changed = false;
+	for (const def of SKILLS) {
+		const quest = p.skillQuests[def.id];
+		if (quest.claimed) continue;
+		quest.count = def.goal;
+		quest.claimed = true;
+		changed = true;
+	}
+	return changed;
+}
+
 const founderBundle = SKIN_OFFERS.find(o => o.id === "bundle1")!;
 function grantFounderSkins(userId: number, armory: Profile["armory"]) {
 	return founders.has(userId) && grantSkins(armory, founderBundle);
@@ -896,6 +911,7 @@ export function loadProfile(player: Player): Profile {
 	}
 	sessions.set(player, token);
 	loading.delete(player);
+	if (grantGeneralSkills(player.UserId, fetched.profile)) dirty.add(player);
 	applyDebugQuickStart(player, fetched.profile);
 	recordCollection(fetched.profile);
 	if (grantFounderSkins(player.UserId, fetched.profile.armory)) dirty.add(player);
@@ -1076,6 +1092,17 @@ export function selfTestMigrate(): string[] {
 		expect(grantFounderSkins(id, bag) && !grantFounderSkins(id, bag), "founder grant once " + id);
 		expect(bag.skins!.size() === 3 && bag.wearing?.fan === "eastWind" && !bag.wearing.sword, "founder choices " + id);
 	}
+	for (const id of [9485349596, 12057104072, 12264132985, 12064414497]) {
+		const save = defaultProfile();
+		advanceSkill(save.skillQuests, "fan");
+		expect(grantGeneralSkills(id, save) && !grantGeneralSkills(id, save), "skill grant once " + id);
+		const loaded = sanitizeProfile(save);
+		expect(SKILLS.every(d => loaded.skillQuests[d.id].claimed), "skill grant persists " + id);
+	}
+	const regular = defaultProfile();
+	advanceSkill(regular.skillQuests, "fan");
+	expect(!grantGeneralSkills(1, regular) && regular.skillQuests.fan.count === 1 &&
+		SKILLS.every(d => !regular.skillQuests[d.id].claimed), "ordinary skill progress unchanged");
 	const ordinary = sanitizeArmory({});
 	expect(!grantFounderSkins(1, ordinary) && ordinary.skins!.size() === 0, "no founder skins for other players");
 	const skins = sanitizeArmory({ wearing: { fan: "eastWind" }, skins: ["bad"] });
