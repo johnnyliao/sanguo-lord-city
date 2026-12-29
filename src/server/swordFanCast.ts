@@ -1,16 +1,13 @@
+import { beginGeneralSkill } from "./generalCooldown";
 import { SWORD_FAN, crossedByFan, fanDistance } from "shared/swordFan";
 import { getFieldRemotes } from "shared/fieldNet";
 
 const heartbeat = game.GetService("RunService").Heartbeat;
 const swing = getFieldRemotes().BuddySwing;
-// 用武將實例計時，換下再召回也不能重置冷卻。
-const cooling = new Set<string>();
 
 export function trySwordFan(id: string, caster: Model, origin: CFrame, contact: number,
 	valid: () => boolean, targets: () => Model[], hit: (model: Model, hum: Humanoid) => void) {
-	if (cooling.has(id)) return false;
-	cooling.add(id);
-	task.delay(SWORD_FAN.cooldown, () => { cooling.delete(id); });
+	if (!beginGeneralSkill(id, SWORD_FAN.cooldown)) return false;
 	swing.FireAllClients(caster, origin, contact);
 	task.delay(contact, () => {
 		if (!valid()) return;

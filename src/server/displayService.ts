@@ -1,3 +1,4 @@
+import { claimSkill, isGeneralSkill, SKILLS } from "shared/generalSkills";
 import { dressPrompt, embattled, offStand } from "./garrisonState";
 import { cities } from "./npcCities";
 // Server: the city display stands (主公城池 展示台). Each owned plot shows the generals standing in the player's city slots
@@ -62,7 +63,7 @@ function nameOf(charId: string): string {
 /** Income counts only the generals that are not being stolen (a carried general earns nothing). */
 function rosterOf(p: Profile): CityRoster {
 	const standing = p.city.slots.filter((s) => !isCarried(s.uid));
-	return { revenge: p.revenge, discovered: p.discovered, companionId: p.companionId, slotCapacity: p.slotCapacity, generals: p.generals, slots: p.city.slots.map((s) => s.uid), incomePerMin: incomePerMin({ slots: standing }, p.generals), gold: p.coins };
+	return { skillQuests: p.skillQuests, revenge: p.revenge, discovered: p.discovered, companionId: p.companionId, slotCapacity: p.slotCapacity, generals: p.generals, slots: p.city.slots.map((s) => s.uid), incomePerMin: incomePerMin({ slots: standing }, p.generals), gold: p.coins };
 }
 
 /** Sends the roster to one player (for changes made by other services, e.g. a delivered general). */
@@ -342,6 +343,28 @@ remotes.UnlockFourth.OnServerEvent.Connect((player) => {
 function cityForEdit(p: Profile, now: number) {
 	return { slots: p.city.slots.map((s) => isCarried(s.uid) ? { ...s, settledAt: math.max(s.settledAt, now) } : s) };
 }
+
+remotes.GeneralSkill.OnServerEvent.Connect((player, action, id, uid) => {
+	if (!isGeneralSkill(id) || !allowIntent(player) || !canShop(player)) return;
+	const p = getProfile(player);
+	if (!p) return;
+	const name = SKILLS.find(s => s.id === id)!.name;
+	if (action === "claim") {
+		let claimed = false;
+		updateProfile(player, profile => { claimed = claimSkill(profile.skillQuests, id); });
+		remotes.Roster.FireClient(player, rosterOf(p), claimed ? "已學會" + name : undefined);
+		return;
+	}
+	if ((action !== "equip" && action !== "remove") || !typeIs(uid, "string") || !p.skillQuests[id].claimed) return;
+	const general = p.generals.find(g => g.uid === uid);
+	if (!general || (action === "remove" && general.skill !== id) || besieged(player)) return;
+	if (isCarried(uid) || isHolding(player.UserId)) {
+		remotes.Roster.FireClient(player, rosterOf(p), "搬運中不能更換技能");
+		return;
+	}
+	updateProfile(player, () => { general.skill = action === "equip" ? id : undefined; });
+	remotes.Roster.FireClient(player, rosterOf(p), nameOf(general.charId) + (general.skill ? "已裝備" : "已卸下") + name);
+});
 
 remotes.Companion.OnServerEvent.Connect((player, uid) => {
 	if (!typeIs(uid, "string") || !allowIntent(player) || !canShop(player)) return;

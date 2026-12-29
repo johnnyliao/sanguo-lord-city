@@ -1,3 +1,4 @@
+import { type SkillQuests } from "shared/generalSkills";
 // Remotes of the lord city panel (武將庫). The client only sends intents (put a stock general into a slot, recall a slot
 // general, ask for the roster); the server checks every one and answers with the roster.
 import type { RevengeToken, OwnedGeneral } from "shared/city";
@@ -8,6 +9,7 @@ export const CITY_NET_FOLDER = "CityNet";
 
 /** Server -> client: the lord's generals, the slot order (uids, 0 = first slot), the total income per minute and the gold. */
 export interface CityRoster {
+	skillQuests: SkillQuests;
 	generals: OwnedGeneral[];
 	discovered: string[];
 	revenge: RevengeToken[];
@@ -20,6 +22,7 @@ export interface CityRoster {
 
 export interface CityRemotes {
 	UnlockFourth: RemoteEvent;
+	GeneralSkill: RemoteEvent;
 	Companion: RemoteEvent;
 	Assign: RemoteEvent; // client -> server: (uid: string, slotIndex: number) 0-based
 	Recall: RemoteEvent; // client -> server: (uid: string)
@@ -37,7 +40,7 @@ export interface CityRemotes {
 	RecruitShow: RemoteEvent; // server -> each qualified player: (charId: string, mutationId: string, detail: string) a wild general recruited; mutationId is the rolled version, detail the line shown under the name
 }
 
-const NAMES = ["Reclaim", "UnlockFourth", "Companion", "Assign", "Recall", "RequestRoster", "Roster", "OfflineIncome", "LockGate", "UnlockGate", "StealAlert", "StealHit", "TowerShot", "Capture", "CaptureProgress", "RecruitShow"] as const;
+const NAMES = ["GeneralSkill", "Reclaim", "UnlockFourth", "Companion", "Assign", "Recall", "RequestRoster", "Roster", "OfflineIncome", "LockGate", "UnlockGate", "StealAlert", "StealHit", "TowerShot", "Capture", "CaptureProgress", "RecruitShow"] as const;
 
 export function getCityRemotes(): CityRemotes {
 	const server = RunService.IsServer();
@@ -60,6 +63,7 @@ export function getCityRemotes(): CityRemotes {
 	}
 	const get = (n: string): RemoteEvent => (server ? folder!.FindFirstChild(n) : folder!.WaitForChild(n)) as RemoteEvent;
 	return {
+		GeneralSkill: get("GeneralSkill"),
 		UnlockFourth: get("UnlockFourth"),
 		Companion: get("Companion"),
 		Assign: get("Assign"),

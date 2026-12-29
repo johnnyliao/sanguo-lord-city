@@ -1,3 +1,4 @@
+import { SKILLS } from "shared/generalSkills";
 import { play as cue } from "./sfx";
 import { openMerge, closeMerge } from "./mergeUi";
 import { SUPPORT } from "shared/companionRules";
@@ -116,7 +117,8 @@ scale.Parent = panel;
 
 let open = false;
 let roster: CityRoster | undefined;
-type Page = "守城" | "隨行" | "異變";
+type Page = "守城" | "隨行" | "異變" | "技能";
+let skillUid: string | undefined;
 let page: Page = "守城";
 const AMBER = Color3.fromHex("ffca54");
 const TEAL = Color3.fromHex("56e3ca");
@@ -430,6 +432,74 @@ function renderBook(r: CityRoster, head: number) {
 	caption(panel, entry !== "" ? entry : `圖鑑 ${count}/${RAW_CHARACTERS.size()*5}  ·  有＝持有　曾＝曾取得　點格子看出沒地`, 12, head + 8, panelWidth - 24, 24, MINT).Name = "BookHint";
 }
 
+function renderSkills(r: CityRoster, top: number) {
+	const list = r.generals;
+	const index = math.max(0, list.findIndex(g => g.uid === (skillUid ?? r.companionId)));
+	const g = list[index];
+	skillUid = g?.uid;
+	const w = panelWidth - 32;
+	const h = short ? 54 : 76;
+	const chooser = frame(panel, offset(w, h), offset(16, top), INK, 0);
+	trim(chooser, EDGE);
+	if (g) {
+		const icon = short || compact ? 40 : 58;
+		portrait(chooser, g, 51, (h - icon) / 2, icon);
+		const x = 59 + icon;
+		const status = g.instanceId === r.companionId ? "隨行" : r.slots.includes(g.uid) ? "守城" : "待命";
+		const equipped = SKILLS.find(s => s.id === g.skill)?.name ?? "只用普攻";
+		caption(chooser, titleOf(g) + "  " + tostring(index + 1) + "/" + tostring(list.size()), x, h / 2 - 23, w - x - 52, 22, GOLD_TEXT, true);
+		caption(chooser, status + " · " + equipped, x, h / 2 + 2, w - x - 52, 19, MINT, true);
+		if (list.size() > 1) for (const delta of [-1, 1]) {
+			const btn = command(chooser, delta < 0 ? "◀" : "▶", delta < 0 ? 4 : w - 48, (h - 44) / 2, 44, 44, ROW);
+			btn.Activated.Connect(() => {
+				skillUid = list[(index + delta + list.size()) % list.size()].uid;
+				render();
+			});
+		}
+	} else caption(chooser, "先收服武將，就能裝備一招", 6, 0, w - 12, h, GOLD_TEXT);
+
+	const y = top + h + 8;
+	const height = panel.Size.Y.Offset - y - 12;
+	const row = math.clamp(math.floor(height / SKILLS.size()), 78, 112);
+	const scroll = new Instance("ScrollingFrame");
+	scroll.Name = "SkillQuests";
+	scroll.Position = offset(16, y);
+	scroll.Size = offset(w, height);
+	scroll.CanvasSize = offset(0, row * SKILLS.size());
+	scroll.BackgroundTransparency = 1;
+	scroll.BorderSizePixel = 0;
+	scroll.ScrollBarThickness = 5;
+	scroll.ScrollBarImageColor3 = BRASS;
+	scroll.Parent = panel;
+	scroll.CanvasPosition = new Vector2(0, scrollTop);
+	scroll.GetPropertyChangedSignal("CanvasPosition").Connect(() => { scrollTop = scroll.CanvasPosition.Y; });
+	for (let i = 0; i < SKILLS.size(); i++) {
+		const def = SKILLS[i];
+		const q = r.skillQuests[def.id];
+		const ready = q.count >= def.goal;
+		const active = g?.skill === def.id;
+		const color = i === 0 ? MINT : i === 1 ? LILAC : GOLD_TEXT;
+		const card = frame(scroll, offset(w - 12, row - 10), offset(2, row * i + 2), active ? JADE : CARD, 0);
+		trim(card, active ? MINT : EDGE);
+		const bw = compact ? 74 : 120;
+		const left = compact ? 10 : 20;
+		const width = w - bw - left * 2 - 22;
+		const mid = (row - 10) / 2;
+		caption(card, def.name, left, mid - 28, width, 23, color, true);
+		caption(card, def.task + "  " + tostring(q.count) + "/" + tostring(def.goal), left, mid - 2, width, 19, MUTED, true);
+		const bar = frame(card, offset(width, 5), offset(left, mid + 22), INK, 0);
+		if (q.count > 0) frame(bar, UDim2.fromScale(q.count / def.goal, 1), offset(0, 0), color, 0);
+		const x = w - 12 - left - bw;
+		if (!ready || (q.claimed && !g)) {
+			caption(card, ready ? "已學會" : "未完成", x, mid - 12, bw, 24, ready ? MINT : MUTED);
+			continue;
+		}
+		const btn = command(card, !q.claimed ? "領取" : active ? "卸下" : "裝備", x, mid - 22, bw, 44, !q.claimed ? AMBER : active ? ROW : TEAL);
+		if (!active) btn.TextColor3 = INK;
+		btn.Activated.Connect(() => remotes.GeneralSkill.FireServer(!q.claimed ? "claim" : active ? "remove" : "equip", def.id, g?.uid));
+	}
+}
+
 function render(): void {
 	for (const child of panel.GetChildren()) {
 		if (child !== scale) child.Destroy();
@@ -461,8 +531,8 @@ function render(): void {
 	const bankW = panelWidth - bankX - 132;
 	caption(panel, `金幣 ${r.gold}`, bankX, (head - 21) / 2, compact ? bankW : bankW / 2, 21, GOLD_TEXT);
 	if (!compact) caption(panel, `每分鐘 +${r.incomePerMin} 金`, bankX + bankW / 2, (head - 21) / 2, bankW / 2, 21, MINT);
-	const tabs: Page[] = ["守城", "隨行", "異變"];
-	const width = math.floor((panelWidth - 48) / 3);
+	const tabs: Page[] = ["守城", "隨行", "異變", "技能"];
+	const width = math.floor((panelWidth - 32 + 8) / tabs.size()) - 8;
 	for (let i = 0; i < tabs.size(); i++) {
 		const target = tabs[i];
 		const fill = i === 0 ? AMBER : i === 1 ? TEAL : LILAC;
@@ -477,6 +547,7 @@ function render(): void {
 			render();
 		});
 	}
+	if (page === "技能") return renderSkills(r, head + 54);
 	const earning = page === "守城";
 	if (r.slots.size() < r.slotCapacity) selected = undefined;
 	else choosing = false;

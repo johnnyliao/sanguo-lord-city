@@ -1,17 +1,15 @@
+import { beginGeneralSkill } from "./generalCooldown";
 import { FLIGHT, bladeDistance } from "shared/flyingSlash";
 import { MELEE_HEIGHT } from "shared/fieldCombat";
 import { getFieldRemotes } from "shared/fieldNet";
 
-const cooling = new Set<string>();
 const run = game.GetService("RunService");
 
 export function tryFlying(id: string, caster: Model, origin: CFrame, valid: () => boolean,
 	targets: () => Model[], hit: (model: Model, hum: Humanoid, last: boolean, axis: Vector3) => void) {
 	const tier = caster.GetAttribute("MutationId") ?? "normal";
-	if (cooling.has(id)) return false;
 	if (tier !== "normal" && tier !== "silver" && tier !== "gold" && tier !== "thunder" && tier !== "demon") return false;
-	cooling.add(id);
-	task.delay(FLIGHT.cooldown, () => { cooling.delete(id); });
+	if (!beginGeneralSkill(id, FLIGHT.cooldown)) return false;
 	const net = getFieldRemotes();
 	net.BuddySwing.FireAllClients(caster, origin, 0, "flying");
 	task.spawn(() => {

@@ -1,16 +1,14 @@
+import { beginGeneralSkill } from "./generalCooldown";
 import { FIERCE } from "shared/fierceSlash";
 import { MELEE_HEIGHT } from "shared/fieldCombat";
 import { getFieldRemotes } from "shared/fieldNet";
 
-const cooling = new Set<string>();
 
 export function tryFierce(id: string, caster: Model, origin: CFrame, valid: () => boolean,
 	targets: () => Model[], hit: (model: Model, hum: Humanoid, cut: typeof FIERCE.cuts[number], axis: Vector3) => void) {
 	const tier = caster.GetAttribute("MutationId") ?? "normal";
-	if (cooling.has(id)) return false;
 	if (tier !== "normal" && tier !== "silver" && tier !== "gold" && tier !== "thunder" && tier !== "demon") return false;
-	cooling.add(id);
-	task.delay(FIERCE.cooldown, () => { cooling.delete(id); });
+	if (!beginGeneralSkill(id, FIERCE.cooldown)) return false;
 	const start = os.clock();
 	getFieldRemotes().BuddySwing.FireAllClients(caster, origin, 0, true);
 	task.spawn(() => {

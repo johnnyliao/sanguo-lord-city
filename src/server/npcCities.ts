@@ -1,3 +1,4 @@
+import { SKILLS } from "shared/generalSkills";
 import { RAW_CHARACTERS } from "shared/combat/data";
 import type { OwnedGeneral } from "shared/city";
 import { PLOT_COUNT } from "shared/mapLayout";
@@ -15,7 +16,7 @@ const http = game.GetService("HttpService");
 export function troop(plot: number, slot: number, tier: number): OwnedGeneral {
 	const uid = http.GenerateGUID(false);
 	const charId = RAW_CHARACTERS[(plot + slot * 4) % RAW_CHARACTERS.size()].id;
-	return { uid, instanceId: uid, charId, mutationId: tier === 3 && slot === 0 ? "silver" : "normal",
+	return { uid, instanceId: uid, charId, skill: SKILLS[slot % SKILLS.size()].id, mutationId: tier === 3 && slot === 0 ? "silver" : "normal",
 		bound: false, isStarter: false, gotAt: os.time() };
 }
 

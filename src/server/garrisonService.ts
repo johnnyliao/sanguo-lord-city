@@ -534,19 +534,19 @@ function moveGuard(b: Battle, g: Guard, foe: BasePart, now: number): void {
 		const invader = b.invader.Character;
 		const valid = () => !g.down && battles.get(b.ownerId) === b && b.state.kind === "fight" &&
 			b.invader.Character === invader && !b.invader.GetAttribute("Capturing");
-		if (invader && trySwordFan(g.general.instanceId, g.model, g.root.CFrame, contact, valid,
+		if (invader && g.general.skill === "fan" && trySwordFan(g.general.instanceId, g.model, g.root.CFrame, contact, valid,
 			() => [invader],
 			(_, hum) => {
 				if (hum.RootPart) blowLord(g.model, b.invader, hum, hum.RootPart, GARRISON.damage, Vector3.zero);
 			})) return;
-		if (invader && tryFierce(g.general.instanceId, g.model, g.root.CFrame, valid, () => [invader],
+		if (invader && g.general.skill === "fierce" && tryFierce(g.general.instanceId, g.model, g.root.CFrame, valid, () => [invader],
 			(_, hum, cut, axis) => {
 				if (hum.RootPart) blowLord(g.model, b.invader, hum, hum.RootPart, cut.guard, axis, cut.push);
 			})) {
 			g.ready = g.swingUntil = now + FIERCE.duration;
 			return;
 		}
-		if (invader && tryFlying(g.general.instanceId, g.model, g.root.CFrame, valid, () => [invader],
+		if (invader && g.general.skill === "flying" && tryFlying(g.general.instanceId, g.model, g.root.CFrame, valid, () => [invader],
 			(_, hum, last, axis) => {
 				if (hum.RootPart) blowLord(g.model, b.invader, hum, hum.RootPart, 1, axis, last ? 6 : 0);
 			})) {

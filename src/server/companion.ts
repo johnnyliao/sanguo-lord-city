@@ -305,20 +305,21 @@ function step(player: Player, now: number, dt: number) {
 						visibleTo(e.model, player) && (e.model === target || (e.model.GetAttribute("EnemyKind") !== "general" &&
 						e.model.GetAttribute("TutorialOwner") === undefined && e.model.GetAttribute("RaidOwner") === undefined)))
 						.map(e => e.model);
-				const casting = trySwordFan(b.id, b.model, aim, contact, valid, targets,
+				const skill = p.generals.find(g => g.instanceId === b.id)?.skill;
+				const casting = skill === "fan" && trySwordFan(b.id, b.model, aim, contact, valid, targets,
 					(model, hum) => {
 						const before = hum.Health;
 						damageEnemy(model, SWORD_FAN.damage, player);
 						npcHit(player, b.model, hum, before);
 					});
-				if (!casting && tryFierce(b.id, b.model, aim, valid, targets, (model, hum, cut, dir) => {
+				if (skill === "fierce" && tryFierce(b.id, b.model, aim, valid, targets, (model, hum, cut, dir) => {
 					const before = hum.Health;
 					damageEnemy(model, cut.damage, player);
 					if (hum.Health < before) knockEnemy(model, dir.mul(cut.push), "nudge", undefined, player);
 					npcHit(player, b.model, hum, before);
 				})) {
 					b.ready = b.swingUntil = now + FIERCE.duration;
-				} else if (!casting && tryFlying(b.id, b.model, aim, valid, targets, (model, hum, last, dir) => {
+				} else if (skill === "flying" && tryFlying(b.id, b.model, aim, valid, targets, (model, hum, last, dir) => {
 					const before = hum.Health;
 					damageEnemy(model, last ? 5 : 3, player);
 					if (last && hum.Health < before) knockEnemy(model, dir.mul(6), "nudge", undefined, player);
