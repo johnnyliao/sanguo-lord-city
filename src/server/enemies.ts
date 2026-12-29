@@ -558,7 +558,7 @@ function cancelSwing(e: Enemy): void {
 }
 
 /** A blow of an NPC on a lord: the lord's guards and companion soften it, then feedback and a small push along `to`. */
-export function blowLord(model: Model, player: Player, hum: Humanoid, target: BasePart, amount: number, to: Vector3): void {
+export function blowLord(model: Model, player: Player, hum: Humanoid, target: BasePart, amount: number, to: Vector3, push = 14): void {
 	if (player.GetAttribute("Capturing")) return;
 	const id = player.GetAttribute("CompanionChar");
 	let absorbed = 0;
@@ -576,7 +576,7 @@ export function blowLord(model: Model, player: Player, hum: Humanoid, target: Ba
 	// The push is applied by the lord's own client, which owns the character.
 	const knock =
 		hum.Health > 0 && hum.Health < before && to.Magnitude > 0.01 && !target.Anchored && !hum.PlatformStand
-			? to.Unit.mul(14)
+			? to.Unit.mul(push)
 			: undefined;
 	npcHit(player, model, hum, before, absorbed, knock);
 }

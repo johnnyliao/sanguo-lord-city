@@ -1,5 +1,7 @@
 // The companion generals' basic attack: one full, heavy swing. Pose (bladePose), flowing arc, dust, 3D sound and hit feel.
 // The arc takes after 00GameDevs "weapon smear" and "azure sweep" (MIT, docs/THIRD-PARTY.md).
+import { FIERCE } from "shared/fierceSlash";
+import { fierceEffect, fiercePose } from "./fierceSlash";
 import { BUDDY_SWING, buddySpeed } from "shared/companionCombat";
 import { weaponTypeOf } from "shared/loadout";
 import type { WeaponType } from "shared/loadout";
@@ -486,7 +488,7 @@ function dust(foot: BasePart): void {
 }
 
 interface State {
-	play(): void;
+	play(fierce?: boolean): void;
 	hit(): void;
 	step(dt: number): void;
 	sample(): void;
@@ -574,8 +576,13 @@ function create(model: Model): State | undefined {
 	let sounded = false;
 	let landed = false;
 	let held = false;
+	let combo = -1;
+	let effect: ReturnType<typeof fierceEffect> | undefined;
 
 	const cancel = () => {
+		combo = -1;
+		effect?.destroy();
+		effect = undefined;
 		time = -1;
 		stopLeft = 0;
 		stopPending = false;
@@ -624,15 +631,37 @@ function create(model: Model): State | undefined {
 
 	return {
 		style,
-		play() {
+		play(fierce) {
 			begin();
+			if (fierce && time >= 0) {
+				combo = 0;
+				if (near(root.Position)) effect = fierceEffect(root, model);
+			}
 		},
 		hit() {
+			if (combo >= 0) return;
 			if (time < 0) return;
 			if (time < BUDDY_SWING.contact) stopPending = true;
 			else if (time < BUDDY_SWING.follow) stopLeft = HIT_STOP;
 		},
 		step(frame) {
+			if (combo >= 0) {
+				const prev = combo;
+				combo += frame;
+				if (combo >= FIERCE.duration) return cancel();
+				const at = fiercePose(combo);
+				hold(at);
+				pose.update(at - time);
+				time = at;
+				effect?.step(combo);
+				for (const cut of FIERCE.cuts) {
+					if (!near(root.Position)) continue;
+					if (prev < cut.at - 0.09 && combo >= cut.at - 0.09)
+						for (const entry of style.swing) sound(root, entry);
+					if (prev < cut.at && combo >= cut.at) dust(foot);
+				}
+				return;
+			}
 			// The whole swing, hit stop included, runs at the tier's attack speed.
 			const dt = frame * buddySpeed(model.GetAttribute("MutationId"));
 			// Studio QA only: attribute BuddyFreeze = seconds holds the swing at that time.
@@ -670,6 +699,7 @@ function create(model: Model): State | undefined {
 			advance(dt * speed);
 		},
 		sample() {
+			if (combo >= 0) return;
 			if (time < 0) return;
 			if (!near(root.Position)) {
 				arc.clear();
@@ -726,8 +756,8 @@ export function watchCompanion(model: Model): void {
 	});
 }
 
-export function playCompanionSwing(model: Model): void {
-	ensure(model)?.play();
+export function playCompanionSwing(model: Model, fierce = false): void {
+	ensure(model)?.play(fierce);
 }
 
 /** A swing of `source` landed on `target`. */

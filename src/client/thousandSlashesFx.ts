@@ -1074,8 +1074,12 @@ export function stormPreload(extra: string[] = []): void {
 	if (warmed) return;
 	warmed = true;
 	const part = hostPart(game.Workspace, "StormWarm");
-	const all = [...BODY[0], ...BODY[1], ...EDGE, ...INK, ...FLURRY, FLURRY_INK, NEEDLE, GOUGE, FISSURE, POOL, ...extra];
-	NEUTRAL.forEach((id) => all.push(id));
+	const all = [...BODY[0], ...BODY[1], ...EDGE, ...FLURRY, FLURRY_INK, NEEDLE, GOUGE, FISSURE, POOL, ...extra];
+	// Neutral blade arcs and ink are shared with Fierce Slash. Load them only when drawn.
+	for (const source of [...FLURRY, NEEDLE, GOUGE, FISSURE, POOL]) {
+		const neutral = NEUTRAL.get(source);
+		if (neutral !== undefined) all.push(neutral);
+	}
 	all.forEach((id, i) => {
 		const s = strip(part, id, 0, 1, 0, 1, true);
 		const x = (i / (all.size() - 1) - 0.5) * WARM_SPREAD;

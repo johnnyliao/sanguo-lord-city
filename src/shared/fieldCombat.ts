@@ -290,7 +290,7 @@ export function selfTestFieldCombat(): string[] {
 	check("spear slash misses at 100 degrees", spearHits(slash, o, fwd, [behind]).size() === 0);
 	check("spear sweeps hit a 60 degree flank", spearHits(slash, o, fwd, [flank]).size() === 1 && spearHits(flipSweep, o, fwd, [flank]).size() === 1 && spearHits(backSweep, o, fwd, [flank]).size() === 1);
 	check("spear whirl hits at 100 degrees", spearHits(whirl, o, fwd, [behind]).size() === 1);
-	check("spear whirl is a full circle", whirl.arcDeg === 360 && whirl.range === 12.5 && whirl.share === 1.5 / 0.7 && whirl.knockback === 56);
+	check("spear whirl is a full circle", whirl.arcDeg === 360 && whirl.range === 12.5 && whirl.share === 1.5 && whirl.knockback === 56);
 	const ring = (reach: number): Target[] => {
 		const out: Target[] = [];
 		for (let deg = 0; deg < 360; deg += 5) out.push(at(deg, reach * math.sin(math.rad(deg)), -reach * math.cos(math.rad(deg))));

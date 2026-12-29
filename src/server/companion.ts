@@ -1,3 +1,5 @@
+import { tryFierce } from "./fierceCast";
+import { FIERCE } from "shared/fierceSlash";
 import { trySwordFan } from "./swordFanCast";
 import { SWORD_FAN } from "shared/swordFan";
 import { healLord } from "./contribution";
@@ -295,19 +297,26 @@ function step(player: Player, now: number, dt: number) {
 				b.swingUntil = now + BUDDY_SWING.follow / speed;
 				const contact = BUDDY_SWING.contact / speed;
 				const aim = horizontal.Magnitude > 0.1 ? CFrame.lookAt(pos, pos.add(axis)) : b.root.CFrame;
-				const casting = trySwordFan(b.id, b.model, aim, contact,
-					() => party.get(player) === b && b.hum.Health > 0 && b.lord.Health > 0 && player.Parent === Players &&
-						!isStunned(player) && !isHolding(player.UserId) && !player.GetAttribute("Capturing"),
-					() => livingEnemies().filter(e => e.pos.sub(pos).Magnitude <= SWORD_FAN.range * 2 &&
+				const valid = () => party.get(player) === b && b.hum.Health > 0 && b.lord.Health > 0 && player.Parent === Players &&
+						!isStunned(player) && !isHolding(player.UserId) && !player.GetAttribute("Capturing");
+				const targets = () => livingEnemies().filter(e => e.pos.sub(pos).Magnitude <= SWORD_FAN.range * 2 &&
 						visibleTo(e.model, player) && (e.model === target || (e.model.GetAttribute("EnemyKind") !== "general" &&
 						e.model.GetAttribute("TutorialOwner") === undefined && e.model.GetAttribute("RaidOwner") === undefined)))
-						.map(e => e.model),
+						.map(e => e.model);
+				const casting = trySwordFan(b.id, b.model, aim, contact, valid, targets,
 					(model, hum) => {
 						const before = hum.Health;
 						damageEnemy(model, SWORD_FAN.damage, player);
 						npcHit(player, b.model, hum, before);
 					});
-				if (!casting) {
+				if (!casting && tryFierce(b.id, b.model, aim, valid, targets, (model, hum, cut, dir) => {
+					const before = hum.Health;
+					damageEnemy(model, cut.damage, player);
+					if (hum.Health < before) knockEnemy(model, dir.mul(cut.push), "nudge", undefined, player);
+					npcHit(player, b.model, hum, before);
+				})) {
+					b.ready = b.swingUntil = now + FIERCE.duration;
+				} else if (!casting) {
 					field.BuddySwing.FireAllClients(b.model);
 					const power = b.power;
 					task.delay(contact, () => buddyStrike(player, b, target, enemy, power));

@@ -2,6 +2,8 @@
 // nearest to the invader leave their stands and fight. When both are down the invader has CLEAR_SECONDS to take one general,
 // through the usual escort (stealService.ts). Rules and numbers: shared/defenseRules.ts.
 // Only the look changes: the generals stay in their slots, so income goes on and a crash or a leave loses nothing.
+import { tryFierce } from "./fierceCast";
+import { FIERCE } from "shared/fierceSlash";
 import { trySwordFan } from "./swordFanCast";
 import { GUARD } from "shared/armory";
 import type { OwnedGeneral } from "shared/city";
@@ -528,13 +530,20 @@ function moveGuard(b: Battle, g: Guard, foe: BasePart, now: number): void {
 		g.root.CFrame = CFrame.lookAt(pos, pos.add(facing));
 		const contact = BUDDY_SWING.contact / speed;
 		const invader = b.invader.Character;
-		if (invader && trySwordFan(g.general.instanceId, g.model, g.root.CFrame, contact,
-			() => !g.down && battles.get(b.ownerId) === b && b.state.kind === "fight" &&
-				b.invader.Character === invader && !b.invader.GetAttribute("Capturing"),
+		const valid = () => !g.down && battles.get(b.ownerId) === b && b.state.kind === "fight" &&
+			b.invader.Character === invader && !b.invader.GetAttribute("Capturing");
+		if (invader && trySwordFan(g.general.instanceId, g.model, g.root.CFrame, contact, valid,
 			() => [invader],
 			(_, hum) => {
 				if (hum.RootPart) blowLord(g.model, b.invader, hum, hum.RootPart, GARRISON.damage, Vector3.zero);
 			})) return;
+		if (invader && tryFierce(g.general.instanceId, g.model, g.root.CFrame, valid, () => [invader],
+			(_, hum, cut, axis) => {
+				if (hum.RootPart) blowLord(g.model, b.invader, hum, hum.RootPart, cut.guard, axis, cut.push);
+			})) {
+			g.ready = g.swingUntil = now + FIERCE.duration;
+			return;
+		}
 		field.BuddySwing.FireAllClients(g.model);
 		task.delay(contact, () => strike(b, g));
 		return;

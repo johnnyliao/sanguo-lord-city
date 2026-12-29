@@ -12,8 +12,9 @@ function added(child: Instance): void {
 world.ChildAdded.Connect(added);
 for (const child of world.GetChildren()) added(child);
 
-getFieldRemotes().BuddySwing.OnClientEvent.Connect((model: Model | undefined, origin?: CFrame, contact?: number) => {
+getFieldRemotes().BuddySwing.OnClientEvent.Connect((model: Model | undefined, origin?: CFrame, contact?: number, fierce?: boolean) => {
 	if (!typeIs(model, "Instance")) return;
+	if (fierce) return playCompanionSwing(model, true);
 	playCompanionSwing(model);
 	if (origin) showSwordFan(model, origin, contact);
 });

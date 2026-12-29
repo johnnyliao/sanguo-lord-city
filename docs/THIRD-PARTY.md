@@ -1,5 +1,9 @@
 # 第三方素材授權
 
+## 00GameDevs Fierce Slash
+
+https://00gamedevs.com/zh-TW/effects/fierce-slash/ 的三連參數與配色用於 shared 和 client 的 fierceSlash.ts。適用下方 00GameDevs MIT 授權。
+
 ## 00GameDevs VFX Library
 
 來源：https://github.com/00vchannel/00GameDevs-VFX-Library
