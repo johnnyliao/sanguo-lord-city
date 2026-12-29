@@ -1,4 +1,4 @@
-// The hips when the clip's pelvis is mixed with the run animation (spearPoseLongdan.ts `gate`): biggest jump between two rows.
+// The hips when the clip's pelvis is mixed with the run animation (spearClipPose.ts `gate`): biggest jump between two rows.
 import fs from 'node:fs'; import { parse, get, dot } from './fk.mjs';
 const { rows } = parse(fs.readFileSync(process.argv[2], 'utf8'));
 const mix = (q, t) => { let [x, y, z, w] = q; if (w < 0) [x, y, z, w] = [-x, -y, -z, -w]; const a = Math.acos(Math.min(1, w)), s = Math.sin(a) || 1; return [x / s * Math.sin(a * t), y / s * Math.sin(a * t), z / s * Math.sin(a * t), Math.cos(a * t)]; };
