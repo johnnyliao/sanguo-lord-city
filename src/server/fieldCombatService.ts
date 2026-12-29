@@ -1,3 +1,5 @@
+import { chargedCuts, fanDistance, SWORD_FAN, swordDirection, swordLock } from "shared/swordFan";
+import { SWORD_COOLDOWN } from "shared/swordCombo";
 // Server side of the field combat: validates Attack / Ultimate requests, computes hits from server positions, applies damage and knockback.
 // The client only sends an aim direction; it never claims a hit. Plain server validation (no Server Authority).
 import { rechargeTime } from "shared/companionRules";
@@ -52,6 +54,7 @@ function advanceSpear(player: Player): number {
 }
 
 interface Shot {
+	sword?: { age: number; width: number };
 	origin: Vector3;
 	seen: Set<number>;
 	count: number;
@@ -377,8 +380,8 @@ function spearSwing(player: Player, root: BasePart, dir: Vector3, baseDamage: nu
 	return count;
 }
 
-// Spear, held attack key. The server times the charge itself: the client only says when it begins and ends.
-const chargeSince = new Map<Player, { at: number; character: Instance }>();
+// Sword and spear, held attack key. The server times the charge itself: the client only says when it begins and ends.
+const chargeSince = new Map<Player, { weapon: LordWeapon; at: number; character: Instance }>();
 /** A release may arrive this much closer to its start than it was sent (network jitter). */
 const CHARGE_SLACK = 0.15;
 function endCharge(player: Player): void {
@@ -389,27 +392,46 @@ Players.PlayerRemoving.Connect((p) => chargeSince.delete(p));
 remotes.SpearCharge.OnServerEvent.Connect((player, phase: unknown, aim: unknown, spearFocus: unknown, full: unknown) => {
 	const since = chargeSince.get(player);
 	endCharge(player);
-	if (weaponOf(player) !== "spear") return;
+	const weapon = weaponOf(player);
+	if (weapon === "fan") return;
 	const character = player.Character;
 	if (phase === "start") {
+		if (weapon === "sword" && os.clock() < (nextAttack.get(player) ?? 0) - COOLDOWN_SLACK) return;
 		const root = aliveRoot(player);
 		if (root === undefined || character === undefined || isStunned(player) || player.GetAttribute("Capturing")) return;
-		chargeSince.set(player, { at: os.clock(), character });
+		chargeSince.set(player, { at: os.clock(), character, weapon });
 		player.SetAttribute(SPEAR_CHARGE_ATTR, true);
-		broadcast(player, "attack", "spear", root.Position, root.CFrame.LookVector, CHARGE_POSE);
+		broadcast(player, "attack", weapon, root.Position, root.CFrame.LookVector, CHARGE_POSE);
 		return;
 	}
-	if (phase !== "release" || since === undefined || since.character !== character) return;
+	if (phase !== "release" || since === undefined || since.weapon !== weapon || since.character !== character) return;
 	const held = os.clock() - since.at + CHARGE_SLACK;
 	if (held < CHARGE_MIN) return;
 	const v = validate(player, aim, nextAttack);
 	if (v === undefined) return;
 	const [root, dir] = v;
-	const item = activeArm(player, "spear");
-	const damage = math.max(1, math.round(armDamage(ATTACKS.spear.damage, item) * lordAttackMult(lordLevelOf(player))));
+	const item = activeArm(player, weapon);
+	const damage = math.max(1, math.round(armDamage(ATTACKS[weapon].damage, item) * lordAttackMult(lordLevelOf(player))));
 	const haste = player.GetAttribute("CompanionChar") === "zhangliao" ? 1.08 : 1;
 	const stroke = full === true && held >= CHARGE_FULL ? CHARGE_SEVEN : CHARGE_THREE;
 	spearChains.delete(player);
+	if (weapon === "sword") {
+		combos.delete(player);
+		const charged = stroke === CHARGE_SEVEN;
+		const lockEnd = os.clock() + swordLock(charged);
+		nextAttack.set(player, lockEnd);
+		broadcast(player, "attack", weapon, root.Position, dir, stroke);
+		chargedCuts(charged).forEach((cut, i) => {
+			task.delay(i * SWORD_COOLDOWN + SWORD_CONTACT, () => {
+				if (nextAttack.get(player) !== lockEnd || aliveRoot(player) !== root || weaponOf(player) !== weapon
+					|| isStunned(player) || player.GetAttribute("Capturing")) return;
+				const origin = root.Position;
+				shots.push({ owner: player, origin, pos: origin, dir: swordDirection(dir, cut.yaw), damage, armId: item?.id,
+					count: i + 1, travelled: 0, seen: new Set<number>(), sword: { age: 0, width: cut.width } });
+			});
+		});
+		return;
+	}
 	spearSwing(player, root, dir, damage, spearFocus, item?.id, stroke);
 	nextAttack.set(player, os.clock() + SPEAR_MOVES[stroke - 1].cooldown / haste);
 	broadcast(player, "attack", "spear", root.Position, dir, stroke);
@@ -489,28 +511,32 @@ remotes.Ultimate.OnServerEvent.Connect((player, aim) => {
 	broadcast(player, "ultimate", weapon, origin, dir);
 });
 
-// Fan projectiles fly on the server and sweep each frame segment against the live enemy positions.
+// Fan and sword projectiles fly on the server and sweep each frame segment against the live enemy positions.
 RunService.Heartbeat.Connect((dt) => {
 	for (let i = shots.size() - 1; i >= 0; i--) {
 		const s = shots[i];
-		const def = ATTACKS.fan;
-		const step = math.min(def.speed * dt, def.range - s.travelled);
-		// Sweep the muzzle gap too, then track the same 40 studs as the visible wave.
-		const to = s.pos.add(s.dir.mul(step + (s.travelled === 0 ? FAN_OFFSET : 0)));
+		const sword = s.sword;
+		const weapon = sword ? "sword" : "fan";
+		const def = ATTACKS[weapon];
+		if (sword) sword.age += dt;
+		const step = sword ? fanDistance(sword.age) - s.travelled : math.min(def.speed * dt, def.range - s.travelled);
+		// Only the fan starts ahead of the hand. fanDistance already includes the sword offset.
+		const to = s.pos.add(s.dir.mul(step + (!sword && s.travelled === 0 ? FAN_OFFSET : 0)));
 		const t = targets(s.owner);
 		for (const target of t.list) {
-			if (s.seen.has(target.id) || !segmentHits(s.pos, to, def.width, target)) continue;
+			if (sword && math.abs(target.pos.Y - s.origin.Y) > MELEE_HEIGHT) continue;
+			if (s.seen.has(target.id) || !segmentHits(s.pos, to, sword?.width ?? def.width, target)) continue;
 			if (target.pos.sub(s.origin).Dot(s.dir) < 0) continue;
 			s.seen.add(target.id);
 			const model = t.byId.get(target.id);
 			if (model) {
-				hit(s.owner, model, s.damage, def.knockback, s.pos, s.dir, "fan", s.count, s.armId);
+				hit(s.owner, model, s.damage, def.knockback, s.pos, s.dir, weapon, s.count, s.armId, sword ? CHARGE_BLOW + s.count : s.count);
 			}
-			stealHit(s.owner, t, target.id, s.pos, s.dir, s.damage, "fan", () => s.count, s.armId);
+			stealHit(s.owner, t, target.id, s.pos, s.dir, s.damage, weapon, () => sword ? CHARGE_BLOW + s.count : s.count, s.armId);
 		}
 		s.pos = to;
 		s.travelled += step;
-		if (s.travelled >= def.range) shots.remove(i);
+		if (sword ? sword.age >= SWORD_FAN.flight : s.travelled >= def.range) shots.remove(i);
 	}
 });
 

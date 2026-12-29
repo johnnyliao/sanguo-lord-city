@@ -576,7 +576,8 @@ let stormAt = 0;
 function contact(target: Model | undefined, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number, kill: boolean, source: Model | undefined, blows?: number) {
 	const now = os.clock();
 	const fanHit = weapon === "fan" && count > 0;
-	const predAt = !fanHit && target !== undefined && source === undefined && count > 0 ? predictedHits.get(target) : undefined;
+	const piercing = weapon === "sword" && blows !== undefined;
+	const predAt = !piercing && !fanHit && target !== undefined && source === undefined && count > 0 ? predictedHits.get(target) : undefined;
 	const wasPredicted = predAt !== undefined && now - predAt <= PREDICT_WINDOW;
 	if (wasPredicted && target !== undefined) predictedHits.delete(target);
 	const attacker = source ?? me.Character;
@@ -633,7 +634,7 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 		amplitude = heavy ? 0.029 : weapon === "spear" ? 0.018 : 0.012;
 		if (attacker !== me.Character && target !== me.Character) amplitude *= 0.48;
 		// Basic hits draw their own tier-4 accent with the mark (strike), without the flames.
-		if (!eastWind && !source && (count <= 0 || oldHitFx())) armImpact(id, point, attacker);
+		if (!piercing && !eastWind && !source && (count <= 0 || oldHitFx())) armImpact(id, point, attacker);
 		if (count !== 0 && target !== me.Character) {
 			if (source) play(heavy ? "heavy" : "punch");
 			else blowSound(weapon, id, count);
@@ -654,7 +655,7 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 		hushTrail(target);
 	}
 	// The beam draws its own bursts and rings.
-	if (beam !== undefined) return;
+	if (piercing || beam !== undefined) return;
 	const basic = count > 0;
 	const colour = eastWind ? windColors.main : red === SPEAR_HITS.thunder ? THUNDER_ICE : red?.tint ?? markColour(weapon, tier);
 	if (wave === undefined) { if (!wasPredicted || kill) sparks(point, basic && !oldHitFx() ? colour : tint, heavy, basic, fanHit); }

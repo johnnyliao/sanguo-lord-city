@@ -13,7 +13,7 @@ export interface FieldRemotes {
 	Attack: RemoteEvent; // client -> server: (aimDir: Vector3, spearFocus?: Model)
 	Ultimate: RemoteEvent; // client -> server: (aim). Server -> client: clear cooldown on city arrival or level up (new level).
 	Fx: UnreliableRemoteEvent; // server -> client: (userId: number, kind: FieldFxKind, weapon: LordWeapon, origin: Vector3, aimDir: Vector3, stroke?: number for a spear attack)
-	SpearCharge: RemoteEvent; // client -> server: ("start" | "cancel") or ("release", aimDir: Vector3, spearFocus?: Model, full: boolean), the held spear attack
+	SpearCharge: RemoteEvent; // client -> server: ("start" | "cancel") or ("release", aimDir: Vector3, spearFocus?: Model, full: boolean), held spear and sword attacks
 	Weapon: RemoteEvent; // server -> client: (weapon: LordWeapon, id: string) the weapon the server will use for this player
 	BladeImpact: UnreliableRemoteEvent; // 命中位置、朝向、刃序、施放階級
 	BuddySwing: RemoteEvent; // (model, origin?, contact?, fierce? 或 "flying") 飛斬、蓄力三斬或劍氣與揮砍，"blade" 傳施放者、方向框、刃序

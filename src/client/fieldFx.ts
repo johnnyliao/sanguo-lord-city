@@ -1,3 +1,6 @@
+import { chargedCuts, swordDirection, swordLock } from "shared/swordFan";
+import { SWORD_COOLDOWN, SWORD_CONTACT_TIME } from "shared/swordCombo";
+import { showSwordWave } from "./swordFan";
 import { sweep } from "shared/strikeTrail";
 import { thunderStrike } from "./spearLook";
 import { combatClock, holdFlow } from "./fieldImpact";
@@ -10,7 +13,7 @@ import { castLances } from "./fieldUltimate";
 import { lancePreload } from "./thunderLancesFx";
 import { STUDS_PER_PX, type LordWeapon, type SimEventLite, type SnapZone } from "shared/net";
 import { ATTACKS, FAN_CONTACT, fanRelease, FAN_OFFSET, SPEAR_CONTACT, flatDir } from "shared/fieldCombat";
-import { CHARGE_POSE, SPEAR_MOVES } from "shared/spearCombo";
+import { CHARGE_POSE, CHARGE_SEVEN, SPEAR_MOVES } from "shared/spearCombo";
 import type { FieldFxKind } from "shared/fieldNet";
 import * as fx from "./fx";
 import { armById } from "shared/armory";
@@ -143,7 +146,7 @@ export function createFieldFx(): FieldFx {
 	};
 
 	// Basic attack effects, one per character model and weapon.
-	const attackFx = new Map<Model, { kind: LordWeapon; held: Instance | undefined; play: (cut: number, lance?: boolean) => void; barrage?: (index: number) => void; channel?: () => () => void }>();
+	const attackFx = new Map<Model, { serial: number; kind: LordWeapon; held: Instance | undefined; play: (cut: number, lance?: boolean) => void; barrage?: (index: number) => void; channel?: () => () => void }>();
 	let preloaded = false;
 	const attackOf = (model: Model, weapon: LordWeapon) => {
 		const old = attackFx.get(model);
@@ -161,7 +164,7 @@ export function createFieldFx(): FieldFx {
 			barrageSoundPreload();
 		}
 		const entry = {
-			kind: weapon, held, barrage: swing.barrage, channel: swing.channel,
+			serial: 0, kind: weapon, held, barrage: swing.barrage, channel: swing.channel,
 			play: (cut: number, lance?: boolean) => {
 				// The sword draws the smear of its blade and nothing else (swordSmear.ts).
 				if (weapon === "sword") strokes.cancel();
@@ -284,6 +287,36 @@ export function createFieldFx(): FieldFx {
 			if (tip?.IsA("Trail") && kind === "ultimate" && weapon === "spear") {
 				if (model.GetAttribute("FieldWeapon") === "spear_4") thunderStrike(tip, 0.6);
 				sweep(tip, 0.58);
+			}
+			const serial = ++attack.serial;
+			if (weapon === "sword" && kind === "attack" && stroke !== undefined && stroke >= CHARGE_POSE) {
+				resetCombo(model);
+				if (stroke === CHARGE_POSE) {
+					attack.play(stroke);
+					return;
+				}
+				const full = stroke === CHARGE_SEVEN;
+				if (idx === 0) holdFlow(swordLock(full));
+				const owner = Players.GetPlayerFromCharacter(model);
+				const active = () => attack.serial === serial && model.FindFirstChild("Weapon") === attack.held
+					&& !owner?.GetAttribute("FieldStunned") && !owner?.GetAttribute("Capturing")
+					&& (model.FindFirstChildOfClass("Humanoid")?.Health ?? 0) > 0;
+				chargedCuts(full).forEach(({ cut, yaw, roll }, i) => {
+					const swing = () => {
+						if (!active()) return;
+						attack.play(cut);
+						armSwing(model, false, cut);
+						task.delay(SWORD_CONTACT_TIME, () => {
+							const root = rootOf(model);
+							if (!root || !active()) return;
+							const dir = swordDirection(aim, yaw);
+							showSwordWave(model, CFrame.lookAlong(root.Position, dir).mul(CFrame.Angles(0, 0, math.rad(roll))));
+						});
+					};
+					if (i === 0) swing();
+					else task.delay(i * SWORD_COOLDOWN, swing);
+				});
+				return;
 			}
 			const cut = kind === "attack" ? advanceCombo(model, weapon, stroke) : 1;
 			// A spear stroke is heard as the blade arrives, not at the request.

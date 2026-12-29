@@ -1,3 +1,4 @@
+import { swordLock } from "shared/swordFan";
 import { companionHit } from "./companionSwing";
 import { placeControls } from "./mobileControls";
 import { play as cue } from "./sfx";
@@ -43,7 +44,7 @@ let ultReady = 0;
 let ultTotal = ULTIMATES.sword.cooldown;
 let attackHeld = false;
 let buffered = false;
-// Spear: a held attack key charges instead of repeating the chain.
+// Sword and spear: a held attack key charges instead of repeating the chain.
 /** When the key went down; undefined once that press has been used up (released, interrupted, ultimate). */
 let pressedAt: number | undefined;
 /** When the charge began. */
@@ -51,7 +52,7 @@ let charge: number | undefined;
 /** Earliest time the last swing may be left for a charge, and until when the held attack slows the lord. */
 let swingDone = 0;
 let slowUntil = 0;
-const charges = (): boolean => weapon === "spear";
+const charges = (): boolean => weapon === "spear" || weapon === "sword";
 
 // Slide beside live enemies. Keep the exit direction free and leave jumps and knockback to physics.
 const enemies = new Set<Model>();
@@ -160,6 +161,10 @@ remotes.Hit.OnClientEvent.Connect((target: Model | undefined, damage: number, po
 	}
 	// A blow of the held attack: thrusts look like the double thrust, the closing sweep like a finisher; the number shown is the blow's.
 	let blows: number | undefined;
+	if (kind === "sword" && count > CHARGE_BLOW && source === undefined) {
+		blows = count - CHARGE_BLOW;
+		count = blows;
+	}
 	if (kind === "spear" && count > CHARGE_BLOW && source === undefined) {
 		const last = count > CHARGE_FINALE;
 		blows = count - (last ? CHARGE_FINALE : CHARGE_BLOW);
@@ -214,9 +219,12 @@ function doAttack(release?: number): void {
 	const facing = aimDir();
 	if (!facing) return;
 	buffered = false;
-	const stroke = weapon === "spear" ? release ?? nextSpearStroke(player.Character as Model)
-		: nextBasicStroke(player.Character as Model, weapon);
-	attackReady = now + (weapon === "spear" && stroke !== undefined ? SPEAR_MOVES[stroke - 1].cooldown : ATTACKS[weapon].cooldown) / haste();
+	const stroke = release ?? (weapon === "spear" ? nextSpearStroke(player.Character as Model)
+		: nextBasicStroke(player.Character as Model, weapon));
+	const swordWave = weapon === "sword" && release !== undefined;
+	const cooldown = weapon === "spear" && stroke !== undefined ? SPEAR_MOVES[stroke - 1].cooldown : ATTACKS[weapon].cooldown;
+	attackReady = now + (swordWave ? swordLock(release === CHARGE_SEVEN) : cooldown / haste());
+	if (weapon === "sword") swingDone = attackReady;
 	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
 	const { dir: aim, target } = assistAttack(weapon, root, facing, enemies, stroke);
 	fieldFx.play(player.UserId, "attack", weapon, root.Position, aim, stroke);
@@ -229,7 +237,7 @@ function doAttack(release?: number): void {
 		remotes.SpearCharge.FireServer("release", aim, target, release === CHARGE_SEVEN);
 	} else remotes.Attack.FireServer(aim, target);
 	// A projectile can still miss after launch. Play feedback when the server reports contact.
-	if (weapon === "fan") return;
+	if (weapon === "fan" || swordWave) return;
 	const swingWeapon = weapon;
 	const swingArm = currentArmId;
 	const swingStroke = stroke;
@@ -268,7 +276,7 @@ function doAttack(release?: number): void {
 	});
 }
 
-// ---------- Spear: hold the attack key to charge, let go for three or seven thrusts ----------
+// ---------- Hold the attack key to charge a sword or spear ----------
 
 function startCharge(): void {
 	const facing = aimDir();
@@ -276,7 +284,7 @@ function startCharge(): void {
 	if (!facing || !root?.IsA("BasePart")) return;
 	charge = os.clock();
 	setOwnCharge(true, CHARGE_FULL);
-	fieldFx.play(player.UserId, "attack", "spear", root.Position, facing, CHARGE_POSE);
+	fieldFx.play(player.UserId, "attack", weapon, root.Position, facing, CHARGE_POSE);
 	remotes.SpearCharge.FireServer("start");
 }
 
@@ -297,7 +305,7 @@ function stepCharge(): void {
 	const free = charges() && context.Enabled && hum !== undefined && hum.Health > 0 && !player.GetAttribute("Capturing") && !player.GetAttribute("FieldStunned")
 		&& hum.RootPart?.FindFirstChild("DodgeDash") === undefined;
 	if (charge === undefined) {
-		if (free && attackHeld && !buffered && pressedAt !== undefined && now - pressedAt >= CHARGE_AFTER && now >= swingDone) startCharge();
+		if (free && attackHeld && !buffered && pressedAt !== undefined && now - pressedAt >= CHARGE_AFTER && now >= swingDone && (weapon !== "sword" || now >= attackReady)) startCharge();
 		return;
 	}
 	if (!free) {
@@ -448,7 +456,7 @@ function ringHalf(parent: GuiObject, right: boolean): UIGradient {
 	grad.Parent = stroke;
 	return grad;
 }
-styleSkill(attackButton, "sword", "攻擊", TOY.red);
+const attackHud = styleSkill(attackButton, "sword", "攻擊", TOY.red);
 const ult = styleSkill(ultButton, "flame", "必殺", TOY.violet);
 ult.label.TextSize = 17;
 const readyTrim = ult.edge;
@@ -467,9 +475,15 @@ const cdLimit = new Instance("UITextSizeConstraint");
 cdLimit.MaxTextSize = 23;
 cdLimit.Parent = cdText;
 let wasReady = false;
+let shownStage = 0;
 
 RunService.RenderStepped.Connect(() => {
 	const now = os.clock();
+	const stage = weapon === "sword" && charge !== undefined ? (now - charge >= CHARGE_FULL ? 2 : 1) : 0;
+	if (stage !== shownStage) {
+		shownStage = stage;
+		attackHud.label.Text = stage === 2 ? "二段" : stage === 1 ? "一段" : "攻擊";
+	}
 	const left = math.max(0, ultReady - now);
 	const p = left <= 0 ? 1 : 1 - left / ultTotal;
 	const deg = p * 360;
@@ -495,7 +509,7 @@ RunService.RenderStepped.Connect(() => {
 		}
 	}
 	// Hold the attack key: swing again as soon as the cooldown ends.
-	// The spear charges on a held key instead: only a tap made a little early still counts there.
+	// Melee charges on a held key instead: only a tap made a little early still counts there.
 	if ((attackHeld && !charges()) || buffered) doAttack();
 	stepCharge();
 });
@@ -529,7 +543,7 @@ const ultAction = makeAction("Ultimate", [Enum.KeyCode.L, Enum.KeyCode.ButtonY],
 attackAction.Pressed.Connect(() => {
 	attackHeld = true;
 	pressedAt = os.clock();
-	// The five strokes of the spear are tapped one by one: a wider window for the next tap.
+	// The five strokes of melee weapons are tapped one by one: a wider window for the next tap.
 	buffered = attackReady > os.clock() && attackReady - os.clock() <= (charges() ? 0.35 : 0.16);
 	doAttack();
 });

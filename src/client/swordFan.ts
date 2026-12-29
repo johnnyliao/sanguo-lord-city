@@ -81,36 +81,46 @@ export function showSwordFan(model: Model, origin: CFrame, contact = BUDDY_SWING
 		playHeavyImpactSound(dist, 1.2);
 		const waves = SWORD_FAN.lanes.map((deg) => wave(visualOrigin.mul(CFrame.Angles(0, math.rad(deg), 0)), style));
 		const wake = groundWake(visualOrigin, waves.map((w) => w.base), style);
-		let age = 0;
-		let bladesGone = false;
-		let lastFrame = -1;
-		const conn = run.RenderStepped.Connect((dt) => {
-			age += dt;
-			const distance = fanDistance(age);
-			if (wake(age, distance)) conn.Disconnect();
-			if (bladesGone) return;
-			const fade = math.clamp((age - SWORD_FAN.flight) / 0.16, 0, 1);
-			const frame = math.floor(age * 24) % 4;
-			for (const w of waves) {
-				if (frame !== lastFrame) setFanTexture(w.blade, w.blades[frame]);
-				w.stars.forEach((star, i) => {
-					star.ImageTransparency = math.max(fade, i === 0 ? 0 : 0.36 + 0.35 * math.sin(i * 71 + age * 21));
-				});
-				w.part.CFrame = w.base.mul(new CFrame(0, 0, -distance));
-				w.element?.(age, fade > 0);
-				if (fade > 0) {
-					w.light.Brightness = 3 * (1 - fade);
-					for (const { beam, brightness, alpha, tail } of w.beams) {
-						beam.Brightness = brightness * (1 - fade);
-						beam.Transparency = new NumberSequence(alpha + (1 - alpha) * fade, tail + (1 - tail) * fade);
-					}
+		fly(waves, wake);
+	});
+}
+
+export function showSwordWave(model: Model, base: CFrame) {
+	if (world.CurrentCamera!.CFrame.Position.sub(base.Position).Magnitude > 120) return;
+	fly([wave(base, { ...fanStyle(model), scale: 1 })]);
+}
+
+function fly(waves: ReturnType<typeof wave>[], wake?: ReturnType<typeof groundWake>) {
+	let age = 0;
+	let bladesGone = false;
+	let lastFrame = -1;
+	const conn = run.RenderStepped.Connect((dt) => {
+		age += dt;
+		const distance = fanDistance(age);
+		if (wake?.(age, distance)) conn.Disconnect();
+		if (bladesGone) return;
+		const fade = math.clamp((age - SWORD_FAN.flight) / 0.16, 0, 1);
+		const frame = math.floor(age * 24) % 4;
+		for (const w of waves) {
+			if (frame !== lastFrame) setFanTexture(w.blade, w.blades[frame]);
+			w.stars.forEach((star, i) => {
+				star.ImageTransparency = math.max(fade, i === 0 ? 0 : 0.36 + 0.35 * math.sin(i * 71 + age * 21));
+			});
+			w.part.CFrame = w.base.mul(new CFrame(0, 0, -distance));
+			w.element?.(age, fade > 0);
+			if (fade > 0) {
+				w.light.Brightness = 3 * (1 - fade);
+				for (const { beam, brightness, alpha, tail } of w.beams) {
+					beam.Brightness = brightness * (1 - fade);
+					beam.Transparency = new NumberSequence(alpha + (1 - alpha) * fade, tail + (1 - tail) * fade);
 				}
 			}
-			lastFrame = frame;
-			if (fade >= 1) {
-				bladesGone = true;
-				for (const w of waves) w.part.Destroy();
-			}
-		});
+		}
+		lastFrame = frame;
+		if (fade >= 1) {
+			if (!wake) conn.Disconnect();
+			bladesGone = true;
+			for (const w of waves) w.part.Destroy();
+		}
 	});
 }
