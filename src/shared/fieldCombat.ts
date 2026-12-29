@@ -1,7 +1,7 @@
 // Field combat tuning and pure hit rules (studs, seconds). No Instances here: positions and look vectors in, hit target ids out.
 // The server calls these with server-side positions; the client only uses the numbers for its cooldown ring.
 import type { LordWeapon } from "shared/net";
-import { comboLength, isFinisher, SPEAR_CHAIN_GRACE, SPEAR_STROKES, spearStep, type SpearStroke } from "shared/spearCombo";
+import { comboLength, isFinisher, CHARGE_SEVEN, CHARGE_THREE, SPEAR_CHAIN_GRACE, SPEAR_MOVES, SPEAR_STROKES, spearStep, type SpearStroke } from "shared/spearCombo";
 import { SWORD_CONTACT_TIME, SWORD_COOLDOWN, SWORD_FINISHER, SWORD_STROKES } from "shared/swordCombo";
 import { STORM_FIRST, STORM_HITS, STORM_KNOCKBACK, STORM_RADIUS, STORM_TIME, stormTickAt } from "shared/thousandSlashes";
 import { LANCE_FINISH_PUSH, LANCE_HITS, LANCE_RADIUS, LANCE_SUSTAIN_END, LANCE_TICK, lanceDamage, lanceTickAt } from "shared/thunderLances";
@@ -286,11 +286,15 @@ export function selfTestFieldCombat(): string[] {
 	// 60 degrees (flank) and 100 degrees off the facing, 7 studs out.
 	const flank = at(1, 7 * math.sin(math.rad(60)), -7 * math.cos(math.rad(60)));
 	const behind = at(2, 7 * math.sin(math.rad(100)), -7 * math.cos(math.rad(100)));
-	const [slash, flipSweep, , backSweep, whirl] = SPEAR_STROKES;
-	check("spear slash misses at 100 degrees", spearHits(slash, o, fwd, [behind]).size() === 0);
-	check("spear sweeps hit a 60 degree flank", spearHits(slash, o, fwd, [flank]).size() === 1 && spearHits(flipSweep, o, fwd, [flank]).size() === 1 && spearHits(backSweep, o, fwd, [flank]).size() === 1);
-	check("spear whirl hits at 100 degrees", spearHits(whirl, o, fwd, [behind]).size() === 1);
-	check("spear whirl is a full circle", whirl.arcDeg === 360 && whirl.range === 12.5 && whirl.share === 1.5 && whirl.knockback === 56);
+	const [lunge, twinThrust, turnSweep, rise, leapSmash] = SPEAR_STROKES;
+	check("spear thrusts miss a flank", spearHits(lunge, o, fwd, [flank]).size() === 0 && spearHits(twinThrust, o, fwd, [flank]).size() === 0);
+	check("spear smash hits a 60 degree flank", spearHits(leapSmash, o, fwd, [flank]).size() === 1 && spearHits(leapSmash, o, fwd, [behind]).size() === 0);
+	check("only the flick throws up", SPEAR_STROKES.every((s) => (s.launch === true) === (s === rise)));
+	check("spear turn is a full circle", turnSweep.arcDeg === 360 && spearHits(turnSweep, o, fwd, [behind]).size() === 1);
+	const [three, seven] = [SPEAR_MOVES[CHARGE_THREE - 1], SPEAR_MOVES[CHARGE_SEVEN - 1]];
+	check("the held attack has three and seven thrusts", three.contacts.size() === 3 && seven.contacts.size() === 8 && seven.finale?.arcDeg === 360);
+	check("no spear chain after the held attack", spearStep(CHARGE_THREE, 0.5) === 1 && spearStep(CHARGE_SEVEN, 0.5) === 1);
+	const whirl: SpearStroke = { ...turnSweep, range: 12.5 };
 	const ring = (reach: number): Target[] => {
 		const out: Target[] = [];
 		for (let deg = 0; deg < 360; deg += 5) out.push(at(deg, reach * math.sin(math.rad(deg)), -reach * math.cos(math.rad(deg))));
@@ -308,7 +312,7 @@ export function selfTestFieldCombat(): string[] {
 	const outside220 = at(5, 8 * math.sin(math.rad(135)), -8 * math.cos(math.rad(135)));
 	check("220 degree arc misses straight behind", spearHits(arc220, o, fwd, [straightBack]).size() === 0 && !inArc(o, fwd, straightBack, 12.5, 220));
 	check("220 degree arc keeps its edge", spearHits(arc220, o, fwd, [edge220]).size() === 1 && spearHits(arc220, o, fwd, [outside220]).size() === 0);
-	check("earlier spear strokes miss straight behind", [slash, flipSweep, backSweep].every((s) => spearHits(s, o, fwd, [straightBack]).size() === 0));
+	check("the other spear strokes miss straight behind", [lunge, twinThrust, rise, leapSmash].every((s) => spearHits(s, o, fwd, [straightBack]).size() === 0));
 	for (const s of SPEAR_STROKES) {
 		check("spear " + s.id + " reaches nothing past its range", spearHits(s, o, fwd, [at(1, 0, -(s.range + BODY_RADIUS + 0.1))]).size() === 0);
 	}

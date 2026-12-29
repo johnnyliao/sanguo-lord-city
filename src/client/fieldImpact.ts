@@ -564,16 +564,16 @@ export function predictImpact(target: Model, point: Vector3, id: string | undefi
 }
 
 /** `count`: 0 ultimate, 1..5 combo, -10..-29 tick -count-10 of the sword ultimate, -30..-49 tick -count-30 of the fan beam, <= -50 tick -count-50 of the spear array (each gives its own full hit). */
-export function impact(target: Model | undefined, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number, kill: boolean, source?: Model) {
+export function impact(target: Model | undefined, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number, kill: boolean, source?: Model, blows?: number) {
 	const root = count <= -10 && source === undefined ? target?.FindFirstChild("HumanoidRootPart") : undefined;
-	contact(target, root?.IsA("BasePart") ? chestOf(root) : point, id, weapon, count, kill, source);
+	contact(target, root?.IsA("BasePart") ? chestOf(root) : point, id, weapon, count, kill, source, blows);
 }
 
 // The camera, the hit-stop of the camera and the sound answer once per tick of the storm, however many it strikes.
 let stormTick = -1;
 let stormAt = 0;
 
-function contact(target: Model | undefined, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number, kill: boolean, source: Model | undefined) {
+function contact(target: Model | undefined, point: Vector3, id: string | undefined, weapon: LordWeapon, count: number, kill: boolean, source: Model | undefined, blows?: number) {
 	const now = os.clock();
 	const fanHit = weapon === "fan" && count > 0;
 	const predAt = !fanHit && target !== undefined && source === undefined && count > 0 ? predictedHits.get(target) : undefined;
@@ -672,7 +672,7 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 	// A small glint at the centre of the fan mark. Keep the combo label at its usual size.
 	const glint = fanHit && !oldHitFx();
 	const rays = basic && !glint && !oldHitFx() ? 0 : 3;
-	if (rays === 0 && count <= 1) return;
+	if (rays === 0 && (blows ?? count) <= 1) return;
 	const star = takeStar();
 	const reach = wave === undefined ? (heavy ? 8 : 5) : finisher ? 11 : (heavy ? 7 : 4.2) + wave * 0.2;
 	star.gui.Size = UDim2.fromScale(reach, reach);
@@ -701,7 +701,7 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 		frame.Visible = true;
 		(glint || (wave !== undefined && !finisher) ? quick : slow).Play();
 	}
-	if (count > 1) {
+	if ((blows ?? count) > 1) {
 		if (attacker) {
 			const before = comboShown.get(attacker);
 			// A star taken again since then has hidden its text already.
@@ -713,7 +713,7 @@ function contact(target: Model | undefined, point: Vector3, id: string | undefin
 		}
 		const label = star.label;
 		const last = isFinisher(weapon, count);
-		label.Text = last ? (count === 5 ? "五連擊！" : "四連擊！") : tostring(count) + " 連擊";
+		label.Text = last && blows === undefined ? (count === 5 ? "五連擊！" : "四連擊！") : tostring(blows ?? count) + " 連擊";
 		label.TextSize = last ? 28 : 20;
 		label.Position = LABEL_AT;
 		label.TextTransparency = 0;

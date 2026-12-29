@@ -10,7 +10,7 @@ import { castLances } from "./fieldUltimate";
 import { lancePreload } from "./thunderLancesFx";
 import { STUDS_PER_PX, type LordWeapon, type SimEventLite, type SnapZone } from "shared/net";
 import { ATTACKS, FAN_CONTACT, fanRelease, FAN_OFFSET, SPEAR_CONTACT, flatDir } from "shared/fieldCombat";
-import { SPEAR_STROKES } from "shared/spearCombo";
+import { CHARGE_POSE, SPEAR_MOVES } from "shared/spearCombo";
 import type { FieldFxKind } from "shared/fieldNet";
 import * as fx from "./fx";
 import { armById } from "shared/armory";
@@ -287,8 +287,23 @@ export function createFieldFx(): FieldFx {
 			}
 			const cut = kind === "attack" ? advanceCombo(model, weapon, stroke) : 1;
 			// A spear stroke is heard as the blade arrives, not at the request.
-			if (kind === "attack" && weapon === "spear") {
-				task.delay(math.max(0, SPEAR_STROKES[(stroke ?? 1) - 1].contacts[0] - spearLead(cut)), () => armSwing(model, false, cut));
+			if (kind === "attack" && weapon === "spear" && cut === CHARGE_POSE) {
+				// Drawing the spear back makes no swing; its sound belongs to spearCharge.ts.
+			} else if (kind === "attack" && weapon === "spear") {
+				// A stroke with several contacts (the double thrust) is heard once for each.
+				for (const contact of SPEAR_MOVES[(stroke ?? 1) - 1].contacts) {
+					task.delay(math.max(0, contact - spearLead(cut)), () => {
+						// Thrusts of the held attack that were cut short stay silent.
+						const owner = Players.GetPlayerFromCharacter(model);
+						if (cut > CHARGE_POSE && (owner?.GetAttribute("FieldStunned") || owner?.GetAttribute("Capturing") || (model.FindFirstChildOfClass("Humanoid")?.Health ?? 0) <= 0)) return;
+						armSwing(model, false, cut);
+					});
+				}
+				// Quick thrusts do not stop the hand, or it would fall behind the hits; the last blow does.
+				if (cut > CHARGE_POSE && idx === 0) {
+					const { contacts } = SPEAR_MOVES[cut - 1];
+					holdFlow(contacts[contacts.size() - 2] + 0.05);
+				}
 			} else armSwing(model, kind === "ultimate", cut);
 			if (kind === "ultimate" && weapon === "sword") {
 				const root = rootOf(model);

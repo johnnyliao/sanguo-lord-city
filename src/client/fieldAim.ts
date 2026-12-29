@@ -1,5 +1,5 @@
 import { ATTACKS, BODY_RADIUS, FAN_OFFSET, MELEE_HEIGHT, fanAim, fanRelease, flatDir, spearFacing } from "shared/fieldCombat";
-import { SPEAR_STROKES } from "shared/spearCombo";
+import { SPEAR_MOVES } from "shared/spearCombo";
 import { BEAM_LENGTH, BEAM_LOCK, BEAM_START } from "shared/chargedBeam";
 import { clearSight, ownerAllows } from "shared/fieldSight";
 import type { LordWeapon } from "shared/net";
@@ -751,9 +751,25 @@ function hold(lord: Humanoid, root: BasePart, enemies: Set<Model>, reach: number
 	});
 }
 
+/**
+ * A stroke whose clip turns the body right round, with nobody to aim at: walking does not turn the lord until the
+ * turn is over, or the two turns add up and he comes out facing elsewhere.
+ */
+function holdFacing(lord: Humanoid, root: BasePart, seconds: number) {
+	if (hard || !canTurn(lord, root)) return;
+	endTurn();
+	steer(lord);
+	const began = os.clock();
+	turn = run.PreSimulation.Connect(() => {
+		if (os.clock() - began < seconds && lordFree(lord, root)) return;
+		endTurn();
+		releaseSoft();
+	});
+}
+
 /** Called once per accepted local swing, never on idle camera movement. */
 export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3, enemies: Set<Model>, stroke?: number): { dir: Vector3; target?: Model } {
-	const spear = weapon === "spear" ? SPEAR_STROKES[(stroke ?? 1) - 1] : undefined;
+	const spear = weapon === "spear" ? SPEAR_MOVES[(stroke ?? 1) - 1] : undefined;
 	const cooldown = spear?.cooldown ?? ATTACKS[weapon].cooldown;
 	const previous = focus;
 	const lord = player.Character?.FindFirstChildOfClass("Humanoid");
@@ -780,7 +796,10 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 		// 硬鎖中原本那隻還在就繼續盯著；軟鎖沒有目標就放開面向、收起標記。
 		if (hard) {
 			if (!lock || !holds(lord, root, enemies)) clearAim();
-		} else releaseSoft();
+		} else {
+			releaseSoft();
+			if (spear?.fullTurn !== undefined) holdFacing(lord, root, spear.fullTurn);
+		}
 		return { dir: facing };
 	}
 	const delta = target.part.Position.sub(root.Position);
@@ -799,6 +818,8 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 	const release = cooldown + LINGER;
 	turn = run.PreSimulation.Connect((dt) => {
 		const age = os.clock() - now;
+		// The full-turn sweep hits all around: the body keeps its facing until it is round, even when the target dies in it.
+		if (spear?.fullTurn !== undefined && (spear.arcDeg >= 360 || spear.turnFrom !== undefined) && age >= (spear.turnFrom ?? 0) && age < spear.fullTurn && lordFree(lord, root)) return;
 		// Same validity as the held lock (holds): target gone, dead, or the lord can no longer turn.
 		if (focus !== target || !holds(lord, root, enemies)) {
 			if (hard) clearAim();

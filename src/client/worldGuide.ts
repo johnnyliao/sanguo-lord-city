@@ -239,7 +239,7 @@ export function createWorldGuide(parent: ScreenGui, events: RemoteEvent) {
 		} else if (step === "camp") {
 			heading = `2/3  ${zone.name}山賊營地`;
 			goal = camp;
-			message = touch ? "按住攻擊打倒山賊。敵人多就點「必殺」！" : "按 J 或左鍵打倒山賊。敵人多就按 L 放必殺！";
+			message = touch ? "連點攻擊打倒山賊。敵人多就點「必殺」！" : "按 J 或左鍵打倒山賊。敵人多就按 L 放必殺！";
 			tip = `普通賊給 ${BANDIT_GOLD} 金，精英給 ${ELITE_GOLD} 金。打贏還有經驗！`;
 		} else if (step === "hunt" || step === "wild") {
 			heading = earned > 0 ? `入帳 +${earned} 金  ·  加碼挑戰` : "加碼挑戰";

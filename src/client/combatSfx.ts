@@ -147,8 +147,8 @@ export function playPerfectDodge(): void {
 let chargeSound: Sound | undefined;
 let chargeToken = 0;
 
-/** 進入必殺長按瞄準時播放蓄力起步音，持續 0.35s 後補一聲蓄力就緒提示音。 */
-export function startUltimateCharge(): void {
+/** 進入必殺長按瞄準時播放蓄力起步音，readyAt 秒（預設 0.35）後補一聲蓄力就緒提示音。 */
+export function startUltimateCharge(readyAt = 0.35): void {
 	stopUltimateCharge();
 	const token = ++chargeToken;
 	const tpl = soundTemplate("zhugeliang_charge");
@@ -168,7 +168,7 @@ export function startUltimateCharge(): void {
 		chargeSound = s;
 		Debris.AddItem(s, 5);
 	}
-	task.delay(0.35, () => {
+	task.delay(readyAt, () => {
 		if (token !== chargeToken) return;
 		playLayer("ready", { volume: 0.34, speed: 1.3, timePos: 0.43, maxLen: 0.32 });
 	});

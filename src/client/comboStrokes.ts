@@ -143,9 +143,16 @@ export function syncSpearCombo(model: Model | undefined, count: number): number 
 	const last = model !== undefined ? chains.get(model) : undefined;
 	const stroke = SPEAR_STROKES[count - 1];
 	if (last === undefined || last.weapon !== "spear" || stroke === undefined || last.n === count) return undefined;
+	// The held attack is no part of the chain: a late hit of the thrust before it changes nothing.
+	if (last.n > SPEAR_STROKES.size()) return undefined;
 	const age = os.clock() - last.at;
 	const ping = game.GetService("Players").LocalPlayer.GetNetworkPing();
 	if (age < stroke.contacts[0] + ping - 0.02 || age > stroke.contacts[stroke.contacts.size() - 1] + stroke.linger + 1) return undefined;
 	last.n = count;
 	return last.at;
+}
+
+/** A charge let go without a blow starts the chain over. */
+export function resetSpearChain(model: Model | undefined): void {
+	if (model !== undefined) chains.delete(model);
 }

@@ -8,7 +8,9 @@ import { LANCE_AHEAD, LANCE_HITS, LANCE_PUSH, LANCE_RADIUS, lanceDamage, lanceTi
 import { BEAM_FINISH_PUSH, BEAM_HITS, BEAM_LOCK, beamDamage, beamTickAt } from "shared/chargedBeam";
 import { armById, armDamage, type Arm } from "shared/armory";
 import { getFieldRemotes } from "shared/fieldNet";
-import { comboLength, SPEAR_STROKES, isFinisher, spearStep } from "shared/spearCombo";
+import {
+	CHARGE_BLOW, CHARGE_FINALE, CHARGE_FULL, CHARGE_MIN, CHARGE_POSE, CHARGE_SEVEN, CHARGE_THREE, comboLength, isFinisher, SPEAR_CHARGE_ATTR, SPEAR_MOVES, spearStep,
+} from "shared/spearCombo";
 import type { LordWeapon } from "shared/net";
 import { attackFor, effectiveWeapon } from "shared/loadout";
 import { LORD_MAX_LEVEL, LORD_XP, addLordXp, lordAttackMult, lordLevelOf } from "shared/rank";
@@ -332,40 +334,91 @@ function spearAim(root: BasePart, dir: Vector3, t: ReturnType<typeof targets>, s
  * One swing of the spear combo. The spear is attached to the moving character, so each contact of the stroke is sampled when it
  * lands and again after its linger. A contact hits a target once; the steal rules answer once per swing.
  */
-function spearSwing(player: Player, root: BasePart, dir: Vector3, baseDamage: number, spearFocus: unknown, armId?: string): number {
-	const count = advanceSpear(player);
-	const stroke = SPEAR_STROKES[count - 1];
-	const damage = math.max(1, math.round(baseDamage * stroke.share));
+function spearSwing(player: Player, root: BasePart, dir: Vector3, baseDamage: number, spearFocus: unknown, armId?: string, release?: number): number {
+	const count = release ?? advanceSpear(player);
+	const stroke = SPEAR_MOVES[count - 1];
 	const stolen = new Set<number>();
-	for (const at of stroke.contacts) {
+	stroke.contacts.forEach((at, blow) => {
 		const seen = new Set<number>();
+		const last = blow === stroke.contacts.size() - 1;
+		const form = last && stroke.finale !== undefined ? { ...stroke, ...stroke.finale } : stroke;
+		const { share, knockback } = form;
+		const damage = math.max(1, math.round(baseDamage * share));
+		// The held attack: only the sweep that closes the full one is a finisher.
+		const kind = release === undefined ? count : last && release === CHARGE_SEVEN ? 5 : 2;
+		const shown = release === undefined ? count : (kind === 5 ? CHARGE_FINALE : CHARGE_BLOW) + blow + 1;
 		const sample = () => {
 			if (player.Parent !== Players || aliveRoot(player) !== root || isStunned(player) || player.GetAttribute("Capturing")
 				|| weaponOf(player) !== "spear") return;
 			const point = root.Position;
 			const t = targets(player);
 			const facing = spearAim(root, dir, t, spearFocus);
-			for (const id of spearHits(stroke, point, facing, t.list)) {
+			for (const id of spearHits(form, point, facing, t.list)) {
 				const model = t.byId.get(id);
 				if (model && !seen.has(id)) {
 					seen.add(id);
-					hit(player, model, damage, stroke.knockback, point, facing, "spear", count, armId);
+					const before = model.FindFirstChildOfClass("Humanoid")?.Health ?? 0;
+					hit(player, model, damage, stroke.launch ? 0 : knockback, point, facing, "spear", kind, armId, shown);
+					// Stroke 4: the heavy knock carries the lift; `knockback` is only the small drift away.
+					const body = model.FindFirstChild("HumanoidRootPart");
+					if (stroke.launch && body?.IsA("BasePart") && (model.FindFirstChildOfClass("Humanoid")?.Health ?? 0) < before) {
+						knockEnemy(model, knockbackVelocity(point, body.Position, facing, stroke.knockback), "heavy", undefined, player);
+					}
 				}
 				if (t.steal.has(id) && !stolen.has(id)) {
 					stolen.add(id);
-					stealHit(player, t, id, point, facing, damage, "spear", () => count, armId);
+					stealHit(player, t, id, point, facing, damage, "spear", () => shown, armId);
 				}
 			}
 		};
 		task.delay(at, sample);
 		task.delay(at + stroke.linger, sample);
-	}
+	});
 	return count;
 }
+
+// Spear, held attack key. The server times the charge itself: the client only says when it begins and ends.
+const chargeSince = new Map<Player, { at: number; character: Instance }>();
+/** A release may arrive this much closer to its start than it was sent (network jitter). */
+const CHARGE_SLACK = 0.15;
+function endCharge(player: Player): void {
+	chargeSince.delete(player);
+	if (player.GetAttribute(SPEAR_CHARGE_ATTR) !== undefined) player.SetAttribute(SPEAR_CHARGE_ATTR, undefined);
+}
+Players.PlayerRemoving.Connect((p) => chargeSince.delete(p));
+remotes.SpearCharge.OnServerEvent.Connect((player, phase: unknown, aim: unknown, spearFocus: unknown, full: unknown) => {
+	const since = chargeSince.get(player);
+	endCharge(player);
+	if (weaponOf(player) !== "spear") return;
+	const character = player.Character;
+	if (phase === "start") {
+		const root = aliveRoot(player);
+		if (root === undefined || character === undefined || isStunned(player) || player.GetAttribute("Capturing")) return;
+		chargeSince.set(player, { at: os.clock(), character });
+		player.SetAttribute(SPEAR_CHARGE_ATTR, true);
+		broadcast(player, "attack", "spear", root.Position, root.CFrame.LookVector, CHARGE_POSE);
+		return;
+	}
+	if (phase !== "release" || since === undefined || since.character !== character) return;
+	const held = os.clock() - since.at + CHARGE_SLACK;
+	if (held < CHARGE_MIN) return;
+	const v = validate(player, aim, nextAttack);
+	if (v === undefined) return;
+	const [root, dir] = v;
+	const item = activeArm(player, "spear");
+	const damage = math.max(1, math.round(armDamage(ATTACKS.spear.damage, item) * lordAttackMult(lordLevelOf(player))));
+	const haste = player.GetAttribute("CompanionChar") === "zhangliao" ? 1.08 : 1;
+	const stroke = full === true && held >= CHARGE_FULL ? CHARGE_SEVEN : CHARGE_THREE;
+	spearChains.delete(player);
+	spearSwing(player, root, dir, damage, spearFocus, item?.id, stroke);
+	nextAttack.set(player, os.clock() + SPEAR_MOVES[stroke - 1].cooldown / haste);
+	broadcast(player, "attack", "spear", root.Position, dir, stroke);
+});
 
 remotes.Attack.OnServerEvent.Connect((player, aim, spearFocus: unknown) => {
 	const v = validate(player, aim, nextAttack);
 	if (v === undefined) return;
+	endCharge(player);
 	const [root, dir] = v;
 	const weapon = weaponOf(player);
 	const def = ATTACKS[weapon];
@@ -375,7 +428,7 @@ remotes.Attack.OnServerEvent.Connect((player, aim, spearFocus: unknown) => {
 	const origin = root.Position;
 	if (weapon === "spear") {
 		const stroke = spearSwing(player, root, dir, damage, spearFocus, item?.id);
-		nextAttack.set(player, os.clock() + SPEAR_STROKES[stroke - 1].cooldown / haste);
+		nextAttack.set(player, os.clock() + SPEAR_MOVES[stroke - 1].cooldown / haste);
 		broadcast(player, "attack", weapon, origin, dir, stroke);
 		return;
 	}
@@ -411,6 +464,7 @@ remotes.Ultimate.OnServerEvent.Connect((player, aim) => {
 	if (v === undefined) return;
 	// A thief carrying a general cannot use an ultimate (stealService.ts).
 	if (isHolding(player.UserId)) return;
+	endCharge(player);
 	const [root, dir] = v;
 	const weapon = weaponOf(player);
 	const def = ULTIMATES[weapon];

@@ -313,7 +313,7 @@ function showTrial(state: TutorialState): void {
 			keyHint.Text = current.attack ? "" : `先用${word}打敵人`;
 		} else if (!current.attack) {
 			instruction.Text = `用${word}打中敵人！`;
-			keyHint.Text = touch ? "按住攻擊鍵" : pad ? "按 RT 鍵" : "普攻：按 J 或滑鼠左鍵";
+			keyHint.Text = touch ? "連點攻擊鍵" : pad ? "按 RT 鍵" : "普攻：按 J 或滑鼠左鍵";
 		} else {
 			instruction.Text = "用必殺打中敵人！";
 			keyHint.Text = touch ? "按紫色必殺鍵" : pad ? "按 Y 鍵放必殺" : "按 L 鍵放必殺";

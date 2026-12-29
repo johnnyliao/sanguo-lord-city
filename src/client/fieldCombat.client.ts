@@ -6,8 +6,11 @@ import { levelBurst } from "./levelBurst";
 import { assistAttack, assistBeam, clearAim, clearSoftAim } from "./fieldAim";
 import { holdUltimateFacing, mountUltimateAim } from "./ultimateAim";
 import { impact, predictImpact, shieldFlash } from "./fieldImpact";
-import { nextSpearStroke, nextBasicStroke, syncSpearCombo } from "./comboStrokes";
-import { SPEAR_STROKES } from "shared/spearCombo";
+import { nextSpearStroke, nextBasicStroke, syncSpearCombo, resetSpearChain } from "./comboStrokes";
+import {
+	CHARGE_AFTER, CHARGE_BLOW, CHARGE_FINALE, CHARGE_FULL, CHARGE_MIN, CHARGE_POSE, CHARGE_SEVEN, CHARGE_THREE, CHARGE_WALK, SPEAR_MOVES,
+} from "shared/spearCombo";
+import { setOwnCharge } from "./spearCharge";
 import { armById } from "shared/armory";
 import { mountBattleHud, styleSkill } from "./battleHud";
 import { OUTLINE, TOY } from "./hudArt";
@@ -21,6 +24,7 @@ import { getFieldRemotes } from "shared/fieldNet";
 import type { LordWeapon } from "shared/net";
 import { equipFieldWeapon } from "./fieldWeapon";
 import { getFieldFx } from "./fieldFx";
+import { heavyFinisherFeedback, lightHitHaptic } from "./combatHaptics";
 
 const Players = game.GetService("Players");
 const ReplicatedStorage = game.GetService("ReplicatedStorage");
@@ -39,6 +43,15 @@ let ultReady = 0;
 let ultTotal = ULTIMATES.sword.cooldown;
 let attackHeld = false;
 let buffered = false;
+// Spear: a held attack key charges instead of repeating the chain.
+/** When the key went down; undefined once that press has been used up (released, interrupted, ultimate). */
+let pressedAt: number | undefined;
+/** When the charge began. */
+let charge: number | undefined;
+/** Earliest time the last swing may be left for a charge, and until when the held attack slows the lord. */
+let swingDone = 0;
+let slowUntil = 0;
+const charges = (): boolean => weapon === "spear";
 
 // Slide beside live enemies. Keep the exit direction free and leave jumps and knockback to physics.
 const enemies = new Set<Model>();
@@ -54,7 +67,7 @@ RunService.BindToRenderStep("FieldSpacing", Enum.RenderPriority.Input.Value + 5,
 	const root = hum?.RootPart;
 	if (!hum || !root || hum.Health <= 0 || hum.PlatformStand || hum.Sit || hum.MoveDirection.Magnitude < 0.01) return;
 	const initial = hum.MoveDirection;
-	let move = initial;
+	let move = charge !== undefined || os.clock() < slowUntil ? initial.mul(CHARGE_WALK) : initial;
 	let correction = Vector3.zero;
 	const velocity = root.AssemblyLinearVelocity;
 	const brake = math.max(0.6, hum.WalkSpeed * (dt + 0.065));
@@ -131,7 +144,10 @@ function applyEnemyKnock(char: Model, velocity: Vector3): void {
 }
 
 remotes.Weapon.OnClientEvent.Connect((w: LordWeapon, id: string) => {
-	if (weapon !== w) clearAim();
+	if (weapon !== w) {
+		cancelCharge();
+		clearAim();
+	}
 	weapon = w;
 	currentArmId = id;
 	if (player.Character) equipFieldWeapon(player.Character, w, id);
@@ -142,10 +158,17 @@ remotes.Hit.OnClientEvent.Connect((target: Model | undefined, damage: number, po
 		// Nothing got through: no hit reaction at all.
 		if (damage <= 0) return;
 	}
-	if (kind === "spear" && count > 0 && source === undefined) {
+	// A blow of the held attack: thrusts look like the double thrust, the closing sweep like a finisher; the number shown is the blow's.
+	let blows: number | undefined;
+	if (kind === "spear" && count > CHARGE_BLOW && source === undefined) {
+		const last = count > CHARGE_FINALE;
+		blows = count - (last ? CHARGE_FINALE : CHARGE_BLOW);
+		count = last ? 5 : 2;
+	}
+	if (kind === "spear" && count > 0 && source === undefined && blows === undefined) {
 		// The cooldown follows the corrected stroke, or the server would refuse the next swing.
 		const began = syncSpearCombo(player.Character, count);
-		if (began !== undefined) attackReady = began + SPEAR_STROKES[count - 1].cooldown / haste();
+		if (began !== undefined) attackReady = began + SPEAR_MOVES[count - 1].cooldown / haste();
 	}
 	if (source !== undefined && source.Name.sub(1, 10) === "Companion_") {
 		companionHit(target, point, kill === true, source);
@@ -154,8 +177,14 @@ remotes.Hit.OnClientEvent.Connect((target: Model | undefined, damage: number, po
 	if (target !== undefined && target === player.Character && typeIs(knock, "Vector3") && kill !== true) {
 		applyEnemyKnock(target, knock);
 	}
+	// Graded haptics for the local lord's own confirmed basic hits (the server sends them only to the attacker,
+	// without a source model): strokes 1..4 a light pulse, the stroke-5 finisher the heavy pulse and camera shake.
+	if (source === undefined && kind !== undefined && count >= 1 && count <= 5 && damage > 0 && target !== player.Character) {
+		if (count === 5) heavyFinisherFeedback();
+		else lightHitHaptic();
+	}
 	// count <= -10: a tick of the sword ultimate; <= -30: of the fan beam.
-	if (kind && (count >= 0 || count <= -10)) impact(target, point, id, kind, count, kill === true, source);
+	if (kind && (count >= 0 || count <= -10)) impact(target, point, id, kind, count, kill === true, source, blows);
 });
 remotes.Fx.OnClientEvent.Connect((userId: number, kind: "attack" | "ultimate", w: LordWeapon, origin: Vector3, aim: Vector3, stroke?: number) => {
 	fieldFx.play(userId, kind, w, origin, aim, stroke);
@@ -174,7 +203,9 @@ function haste(): number {
 	return player.GetAttribute("CompanionChar") === "zhangliao" ? 1.08 : 1;
 }
 
-function doAttack(): void {
+/** `release`: the stroke of the held attack being let go, instead of the next one of the chain. */
+function doAttack(release?: number): void {
+	if (charge !== undefined) return;
 	if (player.GetAttribute("Capturing")) return;
 	// The server refuses a stunned lord: a melee swing drawn anyway would move the chain out of step.
 	if (weapon !== "fan" && player.GetAttribute("FieldStunned")) return;
@@ -183,13 +214,20 @@ function doAttack(): void {
 	const facing = aimDir();
 	if (!facing) return;
 	buffered = false;
-	const stroke = weapon === "spear" ? nextSpearStroke(player.Character as Model)
+	const stroke = weapon === "spear" ? release ?? nextSpearStroke(player.Character as Model)
 		: nextBasicStroke(player.Character as Model, weapon);
-	attackReady = now + (weapon === "spear" && stroke !== undefined ? SPEAR_STROKES[stroke - 1].cooldown : ATTACKS[weapon].cooldown) / haste();
+	attackReady = now + (weapon === "spear" && stroke !== undefined ? SPEAR_MOVES[stroke - 1].cooldown : ATTACKS[weapon].cooldown) / haste();
 	const root = (player.Character as Model).FindFirstChild("HumanoidRootPart") as BasePart;
 	const { dir: aim, target } = assistAttack(weapon, root, facing, enemies, stroke);
 	fieldFx.play(player.UserId, "attack", weapon, root.Position, aim, stroke);
-	remotes.Attack.FireServer(aim, target);
+	if (weapon === "spear" && stroke !== undefined) {
+		const swing = SPEAR_MOVES[stroke - 1];
+		swingDone = now + math.max(swing.contacts[swing.contacts.size() - 1] + 0.07, swing.fullTurn ?? 0);
+	}
+	if (release !== undefined) {
+		slowUntil = attackReady;
+		remotes.SpearCharge.FireServer("release", aim, target, release === CHARGE_SEVEN);
+	} else remotes.Attack.FireServer(aim, target);
 	// A projectile can still miss after launch. Play feedback when the server reports contact.
 	if (weapon === "fan") return;
 	const swingWeapon = weapon;
@@ -197,7 +235,7 @@ function doAttack(): void {
 	const swingStroke = stroke;
 	const delay =
 		swingWeapon === "spear"
-			? SPEAR_STROKES[(swingStroke ?? 1) - 1].contacts[0] ?? SPEAR_CONTACT
+			? SPEAR_MOVES[(swingStroke ?? 1) - 1].contacts[0] ?? SPEAR_CONTACT
 			: SWORD_CONTACT;
 	task.delay(delay, () => {
 		if (player.GetAttribute("Capturing") || player.GetAttribute("FieldStunned")) return;
@@ -220,14 +258,58 @@ function doAttack(): void {
 		}
 		const hitIds =
 			swingWeapon === "spear"
-				? spearHits(SPEAR_STROKES[(swingStroke ?? 1) - 1], origin, aim, list)
+				? spearHits(SPEAR_MOVES[(swingStroke ?? 1) - 1], origin, aim, list)
 				: attackHits(swingWeapon, origin, aim, list);
 		for (const id of hitIds) {
 			const model = byId.get(id);
 			const part = model?.PrimaryPart;
-			if (model && part) predictImpact(model, part.Position, swingArm, swingWeapon, swingStroke ?? 1);
+			if (model && part) predictImpact(model, part.Position, swingArm, swingWeapon, release !== undefined ? 2 : swingStroke ?? 1);
 		}
 	});
+}
+
+// ---------- Spear: hold the attack key to charge, let go for three or seven thrusts ----------
+
+function startCharge(): void {
+	const facing = aimDir();
+	const root = player.Character?.FindFirstChild("HumanoidRootPart");
+	if (!facing || !root?.IsA("BasePart")) return;
+	charge = os.clock();
+	setOwnCharge(true, CHARGE_FULL);
+	fieldFx.play(player.UserId, "attack", "spear", root.Position, facing, CHARGE_POSE);
+	remotes.SpearCharge.FireServer("start");
+}
+
+/** Lets go of the charge without a blow. The key has to be pressed again for another. */
+function cancelCharge(): void {
+	pressedAt = undefined;
+	if (charge === undefined) return;
+	charge = undefined;
+	setOwnCharge(false);
+	resetSpearChain(player.Character);
+	remotes.SpearCharge.FireServer("cancel");
+}
+
+function stepCharge(): void {
+	const now = os.clock();
+	const character = player.Character;
+	const hum = character?.FindFirstChildOfClass("Humanoid");
+	const free = charges() && context.Enabled && hum !== undefined && hum.Health > 0 && !player.GetAttribute("Capturing") && !player.GetAttribute("FieldStunned")
+		&& hum.RootPart?.FindFirstChild("DodgeDash") === undefined;
+	if (charge === undefined) {
+		if (free && attackHeld && !buffered && pressedAt !== undefined && now - pressedAt >= CHARGE_AFTER && now >= swingDone) startCharge();
+		return;
+	}
+	if (!free) {
+		cancelCharge();
+		return;
+	}
+	if (attackHeld || now - charge < CHARGE_MIN || now < attackReady) return;
+	const full = now - charge >= CHARGE_FULL;
+	charge = undefined;
+	pressedAt = undefined;
+	setOwnCharge(false);
+	doAttack(full ? CHARGE_SEVEN : CHARGE_THREE);
 }
 
 // City arrival, level gains, and perfect-dodge cooldown reductions share the server's cooldown sync.
@@ -246,6 +328,7 @@ function doUltimate(aimed?: Vector3): void {
 	const now = os.clock();
 	const aim = aimed ?? aimDir();
 	if (aim === undefined || now < ultReady) return;
+	cancelCharge();
 	if (weapon !== "fan" || aimed !== undefined) clearSoftAim();
 	ultTotal = rechargeTime(player, ULTIMATES[weapon].cooldown);
 	ultReady = now + ultTotal;
@@ -412,7 +495,9 @@ RunService.RenderStepped.Connect(() => {
 		}
 	}
 	// Hold the attack key: swing again as soon as the cooldown ends.
-	if (attackHeld || buffered) doAttack();
+	// The spear charges on a held key instead: only a tap made a little early still counts there.
+	if ((attackHeld && !charges()) || buffered) doAttack();
+	stepCharge();
 });
 
 // ---------- Input Action System ----------
@@ -443,7 +528,9 @@ const ultAction = makeAction("Ultimate", [Enum.KeyCode.L, Enum.KeyCode.ButtonY],
 
 attackAction.Pressed.Connect(() => {
 	attackHeld = true;
-	buffered = attackReady > os.clock() && attackReady - os.clock() <= 0.16;
+	pressedAt = os.clock();
+	// The five strokes of the spear are tapped one by one: a wider window for the next tap.
+	buffered = attackReady > os.clock() && attackReady - os.clock() <= (charges() ? 0.35 : 0.16);
 	doAttack();
 });
 attackAction.Released.Connect(() => {

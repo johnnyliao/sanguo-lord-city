@@ -490,6 +490,11 @@ function line(from: Vector3, to: Vector3, spec: Spec) {
 	ribbon(from, from.Lerp(to, 1 / 3), from.Lerp(to, 2 / 3), to, spec);
 }
 
+/** The thin trace a quick thrust leaves in the air where the shaft was. */
+export function thrustGhost(from: Vector3, to: Vector3, colour: Color3) {
+	line(from, to, { colour, edge: 0.22, core: 0.07, life: 0.3, glow: false });
+}
+
 /** A crescent across `centre`, travelling along `dir` and bowed toward `bow`. */
 function crescent(centre: Vector3, dir: Vector3, bow: Vector3, length: number, bulge: number, spec: Spec) {
 	const lift = bow.mul(length * bulge * 0.3);
