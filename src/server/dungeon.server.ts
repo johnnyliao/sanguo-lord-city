@@ -17,7 +17,7 @@ import { finishFight } from "./contribution";
 import { pushRoster } from "./displayService";
 import { dressArena } from "./dungeonArenaArt";
 import { EnemyDefeated, spawnBandit, spawnWildGeneral, withdrawGuard, type EnemyKind, type EnemyRole } from "./enemies";
-import { registerBossPhase2Hook } from "./enemySkills";
+import { registerBossPhase2Hook, setBossSkillKit } from "./enemySkills";
 import { getEnemySkillRemotes } from "shared/enemySkillNet";
 import { addItem } from "shared/armory";
 import { getProfile, isHolding, updateProfile } from "./profile";
@@ -632,6 +632,8 @@ function spawnBoss(run: Run, plan: WavePlan): Model {
 		if (bossDef.phase2Scale !== undefined) boss.SetAttribute("BossPhase2Scale", bossDef.phase2Scale);
 		if (bossDef.phase2MutationId !== undefined) boss.SetAttribute("BossPhase2MutationId", bossDef.phase2MutationId);
 	}
+	if (bossDef.phase2Label !== undefined) boss.SetAttribute("BossPhase2Label", bossDef.phase2Label);
+	if (bossDef.skillKit !== undefined) setBossSkillKit(boss, bossDef.skillKit);
 	finishFight(boss);
 	boss.SetAttribute("BattleId", undefined);
 	boss.RemoveTag(BANTER_TAG);

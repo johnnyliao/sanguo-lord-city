@@ -15,9 +15,16 @@ import {
 	playArrowRelease,
 	playBossEnrage,
 	playBossTransformCharge,
+	playGulps,
+	playHealCue,
 	playHeavyImpactSound,
 	playSlamImpact,
+	playSmokeEscape,
+	playTalismanCharge,
+	playTalismanHit,
+	playTalismanRelease,
 	playTelegraphAlert,
+	playThunderCrack,
 } from "./combatSfx";
 import {
 	cancelEnemySkillPose,
@@ -27,6 +34,10 @@ import {
 	startEnemySkillPose,
 } from "./enemySkillPose";
 import { cleanupPerfectDodgeFx, playPerfectDodgeFx } from "./perfectDodgeFx";
+import {
+	buildSealPaper, burstTalisman, clearZhangjiaoFx, endHealBar, isDrinking, playTalisman, playThunderStrike, playYellowSmoke, startHealBar,
+} from "./zhangjiaoFx";
+import { isMageModel, onMageImpact, onMageTelegraph } from "./zhangjiaoPose";
 
 const Debris = game.GetService("Debris");
 const GuiService = game.GetService("GuiService");
@@ -164,6 +175,7 @@ function clearAllTelegraphs(): void {
 	clearAllEnemySkillPoses();
 	clearBossTransformFx();
 	cleanupPerfectDodgeFx();
+	clearZhangjiaoFx();
 	player.FindFirstChildOfClass("PlayerGui")?.FindFirstChild("BossEnrageBanner")?.Destroy();
 }
 
@@ -350,6 +362,15 @@ remotes.Telegraph.OnClientEvent.Connect((payload: EnemyTelegraphPayload) => {
 	else if (payload.kind === "lane") updater = buildLaneTelegraph(payload, holder);
 	else if (payload.kind === "sector") updater = buildSectorTelegraph(payload, holder);
 	else updater = buildAimLineTelegraph(payload, holder);
+	if (payload.style === "seal") {
+		const circle = updater;
+		const o = payload.origin;
+		const paper = buildSealPaper(holder, new Vector3(o.X, floorYAt(o, payload.enemyModel) + LIFT, o.Z));
+		updater = (alpha, elapsed) => {
+			circle(alpha, elapsed);
+			paper(alpha, elapsed);
+		};
+	}
 
 	const lag = math.clamp(Workspace.GetServerTimeNow() - payload.serverTime, 0, payload.duration * 0.5);
 	activeTelegraphs.set(payload.id, {
@@ -360,8 +381,11 @@ remotes.Telegraph.OnClientEvent.Connect((payload: EnemyTelegraphPayload) => {
 		duration: math.max(0.05, payload.duration),
 		update: updater,
 	});
-	startEnemySkillPose(payload, lag);
+	// 法術一次會放很多個預警，長柄武器的蓄力姿勢不適用。
+	if (payload.style === undefined) startEnemySkillPose(payload, lag);
+	else onMageTelegraph(payload.enemyModel, payload.style, payload.duration - lag);
 	playTelegraphAlert(payload.kind, distToLocal(payload.origin));
+	if (payload.style === "talisman") playTalismanCharge(distToLocal(payload.origin));
 });
 
 remotes.Cancel.OnClientEvent.Connect((telegraphId: number) => {
@@ -570,14 +594,56 @@ remotes.Impact.OnClientEvent.Connect((p: EnemyImpactPayload) => {
 	if (!p) return;
 	const dist = distToLocal(p.origin);
 	onEnemySkillImpactPose(p.kind, p.enemyModel);
+	if (p.enemyModel) onMageImpact(p.enemyModel, p.kind, p.duration);
+	if (p.kind === "projectile" && p.endPos && p.projectileStyle === "talisman") {
+		const endPos = p.endPos;
+		playTalismanRelease(dist);
+		playTalisman(fxFolder, p.origin, endPos, p.speed ?? 48, p.projectileId, () => playTalismanHit(distToLocal(endPos)));
+		return;
+	}
 	if (p.kind === "projectile" && p.endPos) {
 		playArrowRelease(dist);
 		playProjectile(p.origin, p.endPos, p.speed ?? 70, p.projectileId);
 		return;
 	}
 	if (p.kind === "projectileHit") {
+		if (p.projectileId !== undefined && burstTalisman(fxFolder, p.projectileId, p.origin)) {
+			playTalismanHit(dist);
+			return;
+		}
 		if (p.projectileId !== undefined) removeArrow(p.projectileId);
 		playArrowHit(dist);
+		return;
+	}
+	if (p.kind === "thunder" || p.kind === "sealBlast") {
+		const r = p.radius ?? 6;
+		const ground = new Vector3(p.origin.X, floorYAt(p.origin, p.enemyModel), p.origin.Z);
+		const thunder = p.kind === "thunder";
+		if (thunder) {
+			playThunderStrike(fxFolder, ground);
+			playThunderCrack(dist);
+		} else playSlamImpact("slam", dist);
+		playSlamBurst(p.origin, r, thunder ? Color3.fromRGB(206, 160, 255) : GOLD_ENRAGE, p.enemyModel);
+		// 落雷很密，厚塵牆只留給爆符，手機才撐得住。
+		if (!thunder) playDustShockwave(ground, r, 0.7);
+		bossImpactShake(dist, thunder ? 0.22 : 0.35, 0.2, 60);
+		return;
+	}
+	if (p.kind === "smoke") {
+		playSmokeEscape(dist);
+		playYellowSmoke(fxFolder, p.origin);
+		if (p.endPos) playYellowSmoke(fxFolder, p.endPos);
+		return;
+	}
+	if (p.kind === "healStart" || p.kind === "healBreak" || p.kind === "healDone") {
+		const boss = p.enemyModel;
+		if (p.kind !== "healStart") playHealCue(p.kind === "healBreak" ? "break" : "done", dist);
+		if (!boss) return;
+		if (p.kind === "healStart") {
+			const seconds = p.duration ?? 3;
+			startHealBar(boss, seconds);
+			playGulps(seconds, () => isDrinking(boss), () => distToLocal(boss.GetPivot().Position));
+		} else endHealBar(boss, p.kind === "healBreak");
 		return;
 	}
 	if (p.kind === "slam") {
@@ -610,7 +676,7 @@ remotes.Impact.OnClientEvent.Connect((p: EnemyImpactPayload) => {
 	if (p.kind === "transform" && p.enemyModel) {
 		const dur = p.duration ?? 2.2;
 		playBossTransformCharge(dist);
-		startBossTransformPose(p.enemyModel, dur);
+		if (!isMageModel(p.enemyModel)) startBossTransformPose(p.enemyModel, dur);
 		playBossTransformFx(fxFolder, p.enemyModel, p.origin, floorYAt(p.origin, p.enemyModel), dur);
 		return;
 	}

@@ -2,6 +2,8 @@
 // 依 dungeonId 讀取對應 DungeonDef。未來新增其他副本（如虎牢關、赤壁）只需在此新增一筆定義，並視需要於
 // server/dungeonArenaArt.ts 註冊新的 arenaTheme 工廠即可，無需複製配對／波次／復活／結算狀態機。
 
+import { ZHANGJIAO_KIT } from "./zhangjiaoConfig";
+
 export type DungeonGrade = "S" | "A" | "B" | "C";
 export type DungeonId = string;
 export type ArenaThemeId = string;
@@ -58,6 +60,10 @@ export interface DungeonBossDef {
 	transformable?: boolean;
 	phase2Scale?: number;
 	phase2MutationId?: string;
+	/** 二階段橫幅文字；沒填就用「○○ 魔化狂暴！」。 */
+	phase2Label?: string;
+	/** 專屬招式組（shared/zhangjiaoConfig.ts）；沒填就用關主三招。 */
+	skillKit?: string;
 }
 
 export interface DungeonAtmosphereDef {
@@ -129,6 +135,34 @@ export interface DungeonDef {
 
 export const DEFAULT_DUNGEON_ID: DungeonId = "yellow_turban";
 
+/** 張遼關主設定：黃巾試煉原本的關主（已由張角接手）。目前沒有副本使用，原封不動留給張遼的新副本，不要刪。 */
+export const ZHANGLIAO_BOSS: DungeonBossDef = {
+	charId: "zhangliao",
+	title: "關主",
+	chipText: "試煉",
+	hpMult: 4,
+	scale: 1.5,
+	transformable: true,
+	phase2Scale: 1.7,
+	phase2MutationId: "demon",
+	phase2Reinforcements: ["melee", "ranged"],
+};
+
+/** 張角關主設定：黃巾試煉的關主。 */
+export const ZHANGJIAO_BOSS: DungeonBossDef = {
+	charId: "zhangjiao",
+	title: "天公將軍",
+	chipText: "黃天",
+	hpMult: 4,
+	scale: 1.5,
+	transformable: true,
+	phase2Scale: 1.7,
+	phase2MutationId: "demon",
+	phase2Label: "蒼天已死，黃天當立！",
+	phase2Reinforcements: ["melee", "melee"],
+	skillKit: ZHANGJIAO_KIT,
+};
+
 const YELLOW_TURBAN: DungeonDef = {
 	id: "yellow_turban",
 	name: "黃巾試煉",
@@ -160,17 +194,7 @@ const YELLOW_TURBAN: DungeonDef = {
 		{ normal: 5, elite: 1, ranged: true, rangedMod: 3, rangedRemainder: 1 },
 		{ normal: 6, elite: 2, ranged: true, rangedMod: 3, rangedRemainder: 1 },
 	],
-	boss: {
-		charId: "zhangliao",
-		title: "關主",
-		chipText: "試煉",
-		hpMult: 4,
-		scale: 1.5,
-		transformable: true,
-		phase2Scale: 1.7,
-		phase2MutationId: "demon",
-		phase2Reinforcements: ["melee", "ranged"],
-	},
+	boss: ZHANGJIAO_BOSS,
 	timeLimit: 360,
 	wavePause: 3,
 	respawnSeconds: 3,

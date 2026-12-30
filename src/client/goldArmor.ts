@@ -1,6 +1,7 @@
 import { armorColors } from "./armorColors";
 import type { Build } from "./mutationLooks";
 import { goldMaps } from "./goldMaps";
+import { zhangjiaoDemonBody } from "./zhangjiaoDemon";
 
 const shared = game.GetService("ReplicatedStorage").WaitForChild("TS");
 
@@ -11,11 +12,12 @@ export type Finish = "silver" | "gold" | "thunder" | "demon";
 export function armorPlate(build: Build, mesh: MeshPart, finish: Finish): boolean {
 	if (mesh.Parent !== build.rig.model) return false;
 	const sample = finish === "gold" ? goldMaps.get(mesh.MeshId) : undefined;
-	const color = sample ?? armorColors.get(mesh.MeshId)?.[finish];
+	const silk = finish === "demon" ? zhangjiaoDemonBody.get(mesh.MeshId) : undefined;
+	const color = sample ?? silk ?? armorColors.get(mesh.MeshId)?.[finish];
 	if (!color) return false;
 	const id = mesh.MeshId.sub(14);
 	const template = sample ? shared.FindFirstChild("GoldArmor")?.FindFirstChild(mesh.Name)
-		: shared.FindFirstChild("MutationArmor")?.FindFirstChild(finish + "_" + id);
+		: shared.FindFirstChild(silk !== undefined ? "ZhangjiaoDemonArmor" : "MutationArmor")?.FindFirstChild(finish + "_" + id);
 
 	const original = mesh.FindFirstChildOfClass("SurfaceAppearance");
 	const texture = mesh.TextureContent;
@@ -23,7 +25,7 @@ export function armorPlate(build: Build, mesh: MeshPart, finish: Finish): boolea
 	const material = mesh.Material;
 	if (original) original.Parent = undefined;
 	mesh.Color = new Color3(1, 1, 1);
-	mesh.Material = Enum.Material.Metal;
+	mesh.Material = silk !== undefined ? Enum.Material.SmoothPlastic : Enum.Material.Metal;
 	mesh.TextureID = color;
 	const applied = template?.IsA("SurfaceAppearance") ? template.Clone() : undefined;
 	if (applied) applied.Parent = mesh;

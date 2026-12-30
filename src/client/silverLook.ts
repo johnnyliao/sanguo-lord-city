@@ -4,6 +4,7 @@ import { rimSpread } from "shared/mutationVisual";
 import { GLOW_DOT } from "./lightningPreviewFx";
 import type { Build } from "./mutationLooks";
 import { headMaps } from "./headMaps";
+import { zhangjiaoDemonDetail } from "./zhangjiaoDemon";
 import { silverAtlas } from "./silverAtlas";
 
 const assets = game.GetService("AssetService");
@@ -261,7 +262,7 @@ export function coat(build: Build, part: BasePart, robes: boolean, finish: Finis
 	});
 	// Faces, helmets and the outer mask/pelt have baked colour and eye pixels.
 	// Resolve these before any editable-image access or device quality checks.
-	const baked = mesh && headMaps.get(mesh.MeshId)?.[finish];
+	const baked = mesh && (headMaps.get(mesh.MeshId)?.[finish] ?? (finish === "demon" ? zhangjiaoDemonDetail.get(mesh.MeshId) : undefined));
 	if (mesh && baked) {
 		if (surface) surface.Parent = undefined;
 		mesh.TextureID = baked;

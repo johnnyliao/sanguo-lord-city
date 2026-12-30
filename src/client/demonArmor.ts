@@ -87,7 +87,7 @@ function horns(b: Build, r: Rig): void {
 	}
 }
 // Keep the embroidered sleeves and skirt visible on the robe models.
-const robes = new Set(["zhugeliang", "simayi", "daqiao", "xiaoqiao", "zhenji", "zhouyu"]);
+const robes = new Set(["zhugeliang", "simayi", "daqiao", "xiaoqiao", "zhenji", "zhouyu", "zhangjiao"]);
 
 export function wearsDemonRobes(r: Rig): boolean {
 	const id = r.model.GetAttribute("CharId");
@@ -214,7 +214,7 @@ export function equipDemonArmor(b: Build, r: Rig): void {
 	if (wearsDemonRobes(r)) {
 		// TextureID ignores the part tint. Use the same mesh and UVs with a vertex tint.
 		for (const limb of r.model.GetChildren()) {
-			if (!limb.IsA("MeshPart") || plated.has(limb) || limb.Name === "Head" || limb.Name === "HumanoidRootPart") continue;
+			if (!limb.IsA("MeshPart") || plated.has(limb) || limb.Name === "Head" || limb.Name === "HumanoidRootPart" || limb.Name === "BuckTeeth" || limb.Name === "Gourd") continue;
 			// These two hand meshes also contain the ends of the sleeves.
 			const hand = limb.Name === "LeftHand" || limb.Name === "RightHand";
 			if (hand && id !== "zhouyu" && id !== "daqiao") continue;
@@ -239,7 +239,8 @@ export function equipDemonArmor(b: Build, r: Rig): void {
 			} else line(limb);
 		}
 		// Robe bounds include hair and trailing fabric. Probe only the front of the bodice.
-		const probe = mid.sub(Vector3.yAxis.mul(height * 0.31));
+		// 張角的鬍子垂到胸口，魔眼往下放才不會蓋住嘴。
+		const probe = mid.sub(Vector3.yAxis.mul(height * (id === "zhangjiao" ? 0.72 : 0.31)));
 		const only = new RaycastParams();
 		only.FilterType = Enum.RaycastFilterType.Include;
 		only.FilterDescendantsInstances = [r.upper];

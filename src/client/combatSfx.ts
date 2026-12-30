@@ -31,11 +31,11 @@ function distanceAtten(dist: number | undefined, maxDist: number): number {
 	return math.clamp(1 - (dist / maxDist) * 0.78, 0.16, 1);
 }
 
-function playLayer(cueKey: string, opts: LayerOpts): void {
+function playLayer(cueKey: string, opts: LayerOpts): Sound | undefined {
 	const atten = distanceAtten(opts.dist, opts.maxDist ?? 130);
-	if (atten <= 0) return;
+	if (atten <= 0) return undefined;
 	const tpl = soundTemplate(cueKey);
-	if (!tpl) return;
+	if (!tpl) return undefined;
 	const s = tpl.Clone();
 	s.Parent = tpl.Parent;
 	s.Volume = opts.volume * atten;
@@ -52,6 +52,7 @@ function playLayer(cueKey: string, opts: LayerOpts): void {
 	} else {
 		Debris.AddItem(s, 6);
 	}
+	return s;
 }
 
 /** 紅區預警起手警示音（多敵人同時預警時節流防爆音）。 */
@@ -117,6 +118,71 @@ export function playHeavyImpactSound(dist: number, power = 1): void {
 	task.delay(0.12, () => {
 		playLayer("pow_rumble", { volume: 0.34 * k, speed: 0.58, maxLen: 1.5, dist, maxDist: 180 });
 	});
+}
+
+/** 張角落雷。連續落雷間隔約 0.42 秒，每一下都要聽得到。 */
+export function playThunderCrack(dist: number): void {
+	if (!allowGap("zj_thunder", 0.12)) return;
+	playLayer("pow_thunder", { volume: 0.42, speed: 1.05 + (math.random() - 0.5) * 0.14, maxLen: 0.9, dist, maxDist: 150 });
+	playLayer("pow_boom", { volume: 0.24, speed: 1.1, maxLen: 0.5, dist, maxDist: 140 });
+}
+
+// 飛符三段音。timePos 用來跳過音檔開頭的空白（實測音量），換音檔時要重量，不然會整段沒聲音。
+/** 飛符聚氣：手上的符開始發光（一輪一次）。 */
+export function playTalismanCharge(dist: number): void {
+	if (!allowGap("zj_paper_charge", 0.3)) return;
+	playLayer("zhugeliang_charge", { volume: 0.4, speed: 1.5, timePos: 0.12, maxLen: 0.55, dist, maxDist: 125 });
+}
+
+/** 飛符出手：紙張抖開＋法術爆鳴（五張同時飛，一輪只播一次）。 */
+export function playTalismanRelease(dist: number): void {
+	if (!allowGap("zj_paper", 0.25)) return;
+	const pitch = 1 + (math.random() - 0.5) * 0.1;
+	playLayer("simayi_leap", { volume: 0.6, speed: 1.45 * pitch, dist, maxDist: 125 });
+	playLayer("edge1", { volume: 0.42, speed: 1.2 * pitch, dist, maxDist: 125 });
+	playLayer("pow_crackle", { volume: 0.55, speed: 1.3 * pitch, timePos: 0.22, maxLen: 0.55, dist, maxDist: 125 });
+}
+
+/** 飛符命中或飛到底炸開。 */
+export function playTalismanHit(dist: number): void {
+	if (!allowGap("zj_paper_hit", 0.1)) return;
+	const pitch = 1 + (math.random() - 0.5) * 0.16;
+	playLayer("pow_zap1", { volume: 0.4, speed: 1.35 * pitch, timePos: 0.08, maxLen: 0.3, dist, maxDist: 120 });
+	playLayer("hit_fan", { volume: 0.5, speed: 1.3 * pitch, dist, maxDist: 120 });
+}
+
+/** 妖風遁。 */
+export function playSmokeEscape(dist: number): void {
+	if (!allowGap("zj_smoke", 0.3)) return;
+	playLayer("xiaoqiao_gust", { volume: 0.46, speed: 1.1, maxLen: 0.9, dist, maxDist: 130 });
+}
+
+/** 喝符水的咕嚕聲：一口接一口到喝完。drinking 變 false（被打斷、死亡、離場）就立刻收掉。 */
+export function playGulps(duration: number, drinking: () => boolean, distNow: () => number): void {
+	// 一個音檔有兩口（約 0.1、0.4 秒），隔 0.7 秒接下一個，聽起來節奏平均。
+	const every = 0.7;
+	task.spawn(() => {
+		const startedAt = os.clock();
+		let count = 0;
+		let gulp: Sound | undefined;
+		while (os.clock() - startedAt < duration && drinking()) {
+			const t = os.clock() - startedAt;
+			if (t >= count * every && t < duration - 0.4) {
+				const speed = 1.05 + (count % 2 === 0 ? 0 : 0.07) - math.random() * 0.04;
+				gulp = playLayer("xuchu_swallow", { volume: 0.55, speed, maxLen: 0.75, dist: distNow(), maxDist: 130 });
+				count += 1;
+			}
+			task.wait(0.05);
+		}
+		if (gulp?.Parent) TweenService.Create(gulp, new TweenInfo(0.06), { Volume: 0 }).Play();
+	});
+}
+
+/** 符水：被打斷、喝完回血。 */
+export function playHealCue(kind: "break" | "done", dist: number): void {
+	if (!allowGap("zj_heal_" + kind, 0.3)) return;
+	if (kind === "break") playLayer("pow_clang", { volume: 0.42, speed: 1.15, maxLen: 0.6, dist, maxDist: 130 });
+	else playLayer("heal", { volume: 0.5, dist, maxDist: 130 });
 }
 
 /** 張遼半血魔化變身起手蓄力聚氣音（僅沿用 sfx.ts 既有已驗證音檔）。 */

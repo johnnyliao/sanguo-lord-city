@@ -47,6 +47,7 @@ import {
 	evalHeavyEliteAmbient,
 	evalPolearmBossAmbient,
 } from "./heavyBossPose";
+import { dropMageAnim, isMageModel, mageJoints, stepMageAnim } from "./zhangjiaoPose";
 import { cleanupAllPolearmGripVisuals, cleanupPolearmGripVisual, updatePolearmGripVisual } from "./polearmGripVisual";
 
 const CollectionService = game.GetService("CollectionService");
@@ -279,6 +280,7 @@ function triggerFlinch(entry: TrackedEnemy, now: number, bypassCooldown = false)
 
 function untrackEnemy(model: Model, resetIdentity: boolean): void {
 	const entry = tracked.get(model);
+	dropMageAnim(model);
 	dropEnemySkillPose(model);
 	cleanupArcherBowVisual(model);
 	cleanupSpearGripVisual(model);
@@ -730,13 +732,24 @@ setSkillPoseHooks({
 	},
 });
 
+/** 模型剛複製到客戶端時，身體部件可能還沒到齊；登記失敗就在幾秒內重試，否則整場都沒有動作。 */
+function trackWhenReady(inst: Instance, tag: string): void {
+	if (trackEnemy(inst) || !inst.IsA("Model")) return;
+	task.spawn(() => {
+		for (let i = 0; i < 20; i++) {
+			task.wait(0.25);
+			if (!inst.Parent || !CollectionService.HasTag(inst, tag) || trackEnemy(inst)) return;
+		}
+	});
+}
+
 // 初始掃描與後續敵人（含 Studio 動作預覽模型）增刪追蹤
 for (const tag of [FIELD_ENEMY_TAG, ANIM_PREVIEW_TAG]) {
 	for (const inst of CollectionService.GetTagged(tag)) {
-		trackEnemy(inst);
+		trackWhenReady(inst, tag);
 	}
 	CollectionService.GetInstanceAddedSignal(tag).Connect((inst) => {
-		trackEnemy(inst);
+		trackWhenReady(inst, tag);
 	});
 	CollectionService.GetInstanceRemovedSignal(tag).Connect((inst) => {
 		if (inst.IsA("Model")) untrackEnemy(inst, true);
@@ -806,6 +819,15 @@ RunService.PreSimulation.Connect(() => {
 
 		const basis = entry.root.CFrame.Rotation;
 		const inv = basis.Inverse();
+
+		// 張角是法師，待機、走路與施法都走自己的姿勢。
+		if (isMageModel(model)) {
+			for (const j of mageJoints(model)) if (!entry.joints.all.includes(j)) entry.joints.all.push(j);
+			const flinch = now < entry.flinchUntil ? 1 - (now - entry.flinchStartedAt) / entry.profile.hitFlinch.duration : 0;
+			const rate = stepMageAnim(model, entry.root, now, dt, flinch, (j, transform) => frameTargets.set(j, transform));
+			commitSmoothedJoints(entry, dt, rate);
+			continue;
+		}
 
 		if (hasActiveSkillPose(model)) {
 			if (entry.profile.id === "spear_infantry") cleanupSpearGripVisual(model);

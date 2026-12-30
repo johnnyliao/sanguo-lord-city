@@ -5,7 +5,11 @@ const RunService = game.GetService("RunService");
 export const ENEMY_SKILL_NET_FOLDER = "EnemySkillNet";
 
 export type EnemyTelegraphKind = "circle" | "sector" | "lane" | "aimLine";
-export type EnemyImpactKind = "slam" | "shockwave" | "chargeEnd" | "projectile" | "projectileHit" | "enrage" | "transform" | "bossLand";
+/** 張角法術的預警外觀；有 style 的預警不觸發長柄武器的蓄力姿勢。 */
+export type EnemyTelegraphStyle = "thunder" | "talisman" | "seal";
+/** 張角：thunder 落雷、sealBlast 爆符、smoke 妖風遁（origin -> endPos）、healStart／healBreak／healDone 符水。 */
+export type MageImpactKind = "thunder" | "sealBlast" | "smoke" | "healStart" | "healBreak" | "healDone";
+export type EnemyImpactKind = "slam" | "shockwave" | "chargeEnd" | "projectile" | "projectileHit" | "enrage" | "transform" | "bossLand" | MageImpactKind;
 
 export interface EnemyTelegraphPayload {
 	id: number;
@@ -19,6 +23,7 @@ export interface EnemyTelegraphPayload {
 	angleDeg?: number;
 	duration: number;
 	lockAt?: number;
+	style?: EnemyTelegraphStyle;
 	serverTime: number;
 }
 
@@ -33,6 +38,8 @@ export interface EnemyImpactPayload {
 	enemyModel?: Model;
 	/** 箭矢編號：projectile 與 projectileHit 用同一個值對應。 */
 	projectileId?: number;
+	/** 投射物外觀；沒有就是弓箭。 */
+	projectileStyle?: "talisman";
 	label?: string;
 	/** 變身演出時長（秒）。 */
 	duration?: number;

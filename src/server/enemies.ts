@@ -8,6 +8,7 @@ import { ENEMY_GROUP } from "./collisionGroups";
 // goes through damageEnemy so the killer is remembered.
 import { COUNTRY_INFO, RAW_CHARACTERS } from "shared/combat/data";
 import { ANIM_PROFILE_ATTR, BOSS_COMBO_SEQ_ATTR, BOW_BASH_SEQ_ATTR, ENEMY_ALERT_ATTR, HEAVY_CLEAVE_SEQ_ATTR, SPEAR_THRUST_SEQ_ATTR, getEnemyAnimProfile, hasCustomAnimId, resolveEnemyAnimProfileId } from "shared/enemyAnimProfiles";
+import { findBossOnly } from "shared/bossOnly";
 import { factionColor } from "shared/factionColor";
 import { applyBlow, recordHit, startFight } from "./contribution";
 import { lordCombatStats, lordLevelOf } from "shared/rank";
@@ -940,8 +941,12 @@ export function spawnWildGeneral(
 	opts?: { hpMult?: number; title?: string; scale?: number; mutationId?: string },
 ): Model {
 	const def = RAW_CHARACTERS.find((d) => d.id === charId);
-	if (def === undefined) error(`unknown general ${charId}`);
-	const cloth = Color3.fromHex(string.format("%06x", COUNTRY_INFO[def.country].color));
+	// 只當 BOSS 的角色（張角）不在 RAW_CHARACTERS 裡。
+	const bossOnly = def === undefined ? findBossOnly(charId) : undefined;
+	if (def === undefined && bossOnly === undefined) error(`unknown general ${charId}`);
+	const baseName = def?.name ?? bossOnly!.name;
+	const faction = def !== undefined ? factionColor(def.country) : bossOnly!.color;
+	const cloth = def !== undefined ? Color3.fromHex(string.format("%06x", COUNTRY_INFO[def.country].color)) : bossOnly!.color;
 	const model = generalModel(charId, cloth);
 	prepareNpc(model);
 	model.SetAttribute("CharId", charId);
@@ -964,9 +969,9 @@ export function spawnWildGeneral(
 	}
 	attachEnemyWeapon(model, charId);
 	const attackId = GENERAL_ATTACK_IDS[charId] ?? BANDIT_ATTACK_ID;
-	const name = opts?.title !== undefined ? `${opts.title} ${def.name}` : def.name;
-	setBanter(model, charId, "wild");
-	return spawnEnemy(model, name, "general", position, home, undefined, attackId, factionColor(def.country), opts?.hpMult ?? 1);
+	const name = opts?.title !== undefined ? `${opts.title} ${baseName}` : baseName;
+	if (def !== undefined) setBanter(model, charId, "wild");
+	return spawnEnemy(model, name, "general", position, home, undefined, attackId, faction, opts?.hpMult ?? 1);
 }
 
 export interface EnemyView {

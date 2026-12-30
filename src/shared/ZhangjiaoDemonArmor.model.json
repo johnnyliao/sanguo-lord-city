@@ -1,0 +1,103 @@
+{
+  "className": "Folder",
+  "children": [
+    {
+      "name": "demon_115785406337256",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://133748841091034"
+      }
+    },
+    {
+      "name": "demon_87217177839123",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://111346009051440"
+      }
+    },
+    {
+      "name": "demon_73326619179234",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://83241973400742"
+      }
+    },
+    {
+      "name": "demon_130305216710247",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://106887572696086"
+      }
+    },
+    {
+      "name": "demon_84256779714695",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://138568145337439"
+      }
+    },
+    {
+      "name": "demon_119168861085797",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://99030005765258"
+      }
+    },
+    {
+      "name": "demon_126063715531945",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://133587934760042"
+      }
+    },
+    {
+      "name": "demon_96702005425826",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://110020143902769"
+      }
+    },
+    {
+      "name": "demon_93142819516819",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://131994939704804"
+      }
+    },
+    {
+      "name": "demon_77585368110228",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://113549789360617"
+      }
+    },
+    {
+      "name": "demon_99721138962248",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://119400517826168"
+      }
+    },
+    {
+      "name": "demon_82427923593163",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://127596488482432"
+      }
+    },
+    {
+      "name": "demon_74749715516689",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://111295004020488"
+      }
+    },
+    {
+      "name": "demon_100888464527267",
+      "className": "SurfaceAppearance",
+      "properties": {
+        "ColorMap": "rbxassetid://98934138858150"
+      }
+    }
+  ]
+}

@@ -4,14 +4,18 @@ import { GUARD } from "shared/armory";
 import { isDodgeInvulnerable } from "shared/dodgeNet";
 import {
 	getEnemySkillRemotes,
+	type EnemyImpactKind,
 	type EnemyImpactPayload,
 	type EnemyTelegraphKind,
 	type EnemyTelegraphPayload,
+	type EnemyTelegraphStyle,
 } from "shared/enemySkillNet";
+import { BOSS_KIT_ATTR, ZHANGJIAO, ZHANGJIAO_KIT } from "shared/zhangjiaoConfig";
 import { applyBlow } from "./contribution";
 import { lordCombatStats, lordLevelOf } from "shared/rank";
 import { updateEnemyPlateScale } from "./enemyPlate";
 import { attachEnemyWeapon, npcHit, npcSweep } from "./enemyWeapon";
+import { cancelMage, initMage, mageBusy, stepMage, type MageApi } from "./zhangjiaoSkills";
 
 const Players = game.GetService("Players");
 const Workspace = game.GetService("Workspace");
@@ -158,6 +162,9 @@ interface Projectile {
 	damage: number;
 	knock: number;
 	hit: boolean;
+	hitRadius: number;
+	/** 同一輪飛符共用：已中過的玩家不再吃第二張。 */
+	volleyHit?: Set<Player>;
 	dodgedPlayers: Set<Player>;
 }
 
@@ -609,6 +616,15 @@ export function initEnemySkills(e: SkillHost): void {
 	});
 }
 
+/** 改用專屬招式組（副本生成關主後呼叫）。目前只有張角的法術組，其他值維持關主三招。 */
+export function setBossSkillKit(model: Model, kit: string): void {
+	model.SetAttribute(BOSS_KIT_ATTR, kit);
+}
+
+function usesMageKit(e: SkillHost): boolean {
+	return e.model.GetAttribute(BOSS_KIT_ATTR) === ZHANGJIAO_KIT;
+}
+
 export function registerBossPhase2Hook(model: Model, cb: () => void): void {
 	phase2Hooks.set(model, cb);
 }
@@ -627,6 +643,7 @@ export function cancelEnemySkill(e: SkillHost, fullCleanup = true): void {
 		}
 		s.extraRings = [];
 	}
+	cancelMage(e, mageApi, fullCleanup);
 	if (fullCleanup) {
 		if (s?.transform) {
 			s.transform = undefined;
@@ -702,7 +719,8 @@ function applyBossTransformMutation(e: SkillHost): void {
 
 function broadcastTransformBurst(e: SkillHost): void {
 	const origin = e.root.Position;
-	const label = `${e.model.Name} 魔化狂暴！`;
+	const customLabel = e.model.GetAttribute("BossPhase2Label");
+	const label = typeIs(customLabel, "string") ? customLabel : `${e.model.Name} 魔化狂暴！`;
 	for (const p of Players.GetPlayers()) {
 		if (!visibleTo(e.model, p)) continue;
 		const ch = p.Character;
@@ -803,7 +821,7 @@ function startTelegraph(
 	dir: Vector3,
 	radius: number,
 	duration: number,
-	extra?: { width?: number; angleDeg?: number; lockAt?: number },
+	extra?: { width?: number; angleDeg?: number; lockAt?: number; style?: EnemyTelegraphStyle },
 ): number {
 	const id = nextTelegraphId++;
 	broadcastTelegraph(e.model, origin, {
@@ -818,14 +836,15 @@ function startTelegraph(
 		angleDeg: extra?.angleDeg,
 		duration,
 		lockAt: extra?.lockAt,
+		style: extra?.style,
 		serverTime: Workspace.GetServerTimeNow(),
 	});
 	return id;
 }
 
-function resolveCircle(e: SkillHost, origin: Vector3, radius: number, damage: number, knock: number): void {
+function resolveCircle(e: SkillHost, origin: Vector3, radius: number, damage: number, knock: number, kind: EnemyImpactKind = "slam"): void {
 	if (e.dead || e.humanoid.Health <= 0) return;
-	broadcastImpact(e.model, origin, { kind: "slam", origin, radius, enemyModel: e.model });
+	broadcastImpact(e.model, origin, { kind, origin, radius, enemyModel: e.model });
 	const dodged = new Set<Player>();
 	forEligiblePlayers(e.model, (p, hum, root) => {
 		const delta = root.Position.sub(origin);
@@ -886,10 +905,45 @@ function fireProjectile(e: SkillHost, dir: Vector3): void {
 		speed: CFG.rangedBoltSpeed,
 		damage: CFG.rangedDamage,
 		knock: CFG.rangedKnock,
+		hitRadius: CFG.rangedBoltRadius,
 		hit: false,
 		dodgedPlayers: new Set(),
 	});
 }
+
+/** 張角招式使用的共用能力：預警、傷害與投射物都和其他敵人走同一條路。 */
+const mageApi: MageApi = {
+	telegraph: (e, kind, origin, dir, radius, duration, extra) => startTelegraph(e, kind, origin, dir, radius, duration, extra),
+	cancelTelegraph: (id) => broadcastCancel(id),
+	blast: (e, origin, radius, damage, knock, kind) => resolveCircle(e, origin, radius, damage, knock, kind),
+	talisman: (e, dir, maxDist, volley) => {
+		if (e.dead || e.humanoid.Health <= 0) return;
+		const T = ZHANGJIAO.talisman;
+		const origin = e.root.Position;
+		const id = nextProjectileId++;
+		const viewers = broadcastImpact(e.model, origin, {
+			kind: "projectile", projectileId: id, projectileStyle: "talisman", origin, dir, endPos: origin.add(dir.mul(maxDist)), speed: T.speed,
+		});
+		projectiles.push({
+			id, viewers, ownerModel: e.model, origin, dir, traveled: 0, maxDist, speed: T.speed, damage: T.damage, knock: T.knock,
+			hitRadius: T.hitRadius, hit: false, volleyHit: volley.hit, dodgedPlayers: volley.dodged,
+		});
+	},
+	impact: (e, origin, kind, extra) => {
+		broadcastImpact(e.model, origin, { kind, origin, endPos: extra?.endPos, duration: extra?.duration });
+	},
+	targets: (e) => {
+		const roots: BasePart[] = [];
+		forEligiblePlayers(e.model, (p, _hum, root) => {
+			if (p.GetAttribute("Capturing") !== true && root.Position.sub(e.home ?? e.root.Position).Magnitude <= 45) roots.push(root);
+		});
+		return roots;
+	},
+	stop: stopMotion,
+	face: (e, dir) => faceFlat(e.root, dir),
+	turn: (e, point, dt) => smoothFace(e.root, point, dt),
+	rayParams: buildWorldRayParams,
+};
 
 /** 推進所有飛行中的遠程投射物（每幀由 enemies.ts 呼叫一次）。 */
 export function stepProjectiles(dt: number): void {
@@ -906,16 +960,17 @@ export function stepProjectiles(dt: number): void {
 		pr.traveled = nextDist;
 
 		forEligiblePlayers(pr.ownerModel, (p, hum, root) => {
-			if (pr.hit) return;
+			if (pr.hit || pr.volleyHit?.has(p)) return;
 			const rel = root.Position.sub(p0);
 			if (math.abs(rel.Y) > 4.5) return;
 			const proj = math.clamp(rel.Dot(pr.dir), 0, segLen);
 			const closest = p0.add(pr.dir.mul(proj));
 			const dx = root.Position.X - closest.X;
 			const dz = root.Position.Z - closest.Z;
-			if (dx * dx + dz * dz <= CFG.rangedBoltRadius * CFG.rangedBoltRadius) {
+			if (dx * dx + dz * dz <= pr.hitRadius * pr.hitRadius) {
 				if (applySkillHit(pr.ownerModel, p, hum, root, pr.damage, pr.dir, pr.knock, pr.dodgedPlayers)) {
 					pr.hit = true;
+					pr.volleyHit?.add(p);
 					for (const viewer of pr.viewers) {
 						if (!viewer.Parent) continue;
 						remotes.Impact.FireClient(viewer, { kind: "projectileHit", origin: root.Position, projectileId: pr.id });
@@ -1290,6 +1345,10 @@ export function stepEnemySkill(e: SkillHost, now: number, dt: number): boolean {
 		onEnemyDamaged(e);
 		if (s.transform !== undefined) return true;
 	}
+	if (usesMageKit(e)) {
+		initMage(e, s.nextSkillAt);
+		return stepMage(e, mageApi, s.phase2, now, dt);
+	}
 	if (s.extraRings.size() > 0) stepExtraRings(e, s, now);
 	if (s.active) {
 		stepActive(e, s, now, dt);
@@ -1307,5 +1366,5 @@ export function stepEnemySkill(e: SkillHost, now: number, dt: number): boolean {
 export function hasSuperArmor(e: SkillHost): boolean {
 	if (e.kind === "normal") return false;
 	const s = states.get(e.model);
-	return s?.active !== undefined || s?.transform !== undefined;
+	return s?.active !== undefined || s?.transform !== undefined || mageBusy(e.model);
 }
