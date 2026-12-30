@@ -10,11 +10,13 @@ import {
 	type EnemyTelegraphPayload,
 	type EnemyTelegraphStyle,
 } from "shared/enemySkillNet";
-import { BOSS_KIT_ATTR, ZHANGJIAO, ZHANGJIAO_KIT } from "shared/zhangjiaoConfig";
+import { BOSS_KIT_ATTR, inStormSector, ZHANGJIAO, ZHANGJIAO_KIT } from "shared/zhangjiaoConfig";
 import { applyBlow } from "./contribution";
 import { lordCombatStats, lordLevelOf } from "shared/rank";
 import { updateEnemyPlateScale } from "./enemyPlate";
 import { attachEnemyWeapon, npcHit, npcSweep } from "./enemyWeapon";
+import { ZHOUYU_KIT } from "shared/zhouyuConfig";
+import { cancelFleet, fleetBusy, fleetReady, startFleet, stepFleet, type FleetApi } from "./zhouyuUltimate";
 import { cancelMage, initMage, mageBusy, stepMage, type MageApi } from "./zhangjiaoSkills";
 
 const Players = game.GetService("Players");
@@ -616,7 +618,7 @@ export function initEnemySkills(e: SkillHost): void {
 	});
 }
 
-/** 改用專屬招式組（副本生成關主後呼叫）。目前只有張角的法術組，其他值維持關主三招。 */
+/** 改用專屬招式組（副本生成關主後呼叫）。張角整套換成法術，周瑜是關主三招加大招；其他值維持關主三招。 */
 export function setBossSkillKit(model: Model, kit: string): void {
 	model.SetAttribute(BOSS_KIT_ATTR, kit);
 }
@@ -644,6 +646,7 @@ export function cancelEnemySkill(e: SkillHost, fullCleanup = true): void {
 		s.extraRings = [];
 	}
 	cancelMage(e, mageApi, fullCleanup);
+	cancelFleet(e, fleetApi, fullCleanup);
 	if (fullCleanup) {
 		if (s?.transform) {
 			s.transform = undefined;
@@ -821,7 +824,7 @@ function startTelegraph(
 	dir: Vector3,
 	radius: number,
 	duration: number,
-	extra?: { width?: number; angleDeg?: number; lockAt?: number; style?: EnemyTelegraphStyle },
+	extra?: { width?: number; angleDeg?: number; lockAt?: number; style?: EnemyTelegraphStyle; lanes?: number[] },
 ): number {
 	const id = nextTelegraphId++;
 	broadcastTelegraph(e.model, origin, {
@@ -837,6 +840,7 @@ function startTelegraph(
 		duration,
 		lockAt: extra?.lockAt,
 		style: extra?.style,
+		lanes: extra?.lanes,
 		serverTime: Workspace.GetServerTimeNow(),
 	});
 	return id;
@@ -929,6 +933,17 @@ const mageApi: MageApi = {
 			hitRadius: T.hitRadius, hit: false, volleyHit: volley.hit, dodgedPlayers: volley.dodged,
 		});
 	},
+	storm: (e, origin, base) => {
+		if (e.dead || e.humanoid.Health <= 0) return;
+		const S = ZHANGJIAO.storm;
+		broadcastImpact(e.model, origin, { kind: "stormWave", origin, dir: new Vector3(math.sin(base), 0, math.cos(base)), radius: S.radius });
+		const dodged = new Set<Player>();
+		forEligiblePlayers(e.model, (p, hum, root) => {
+			const delta = root.Position.sub(origin);
+			if (math.abs(delta.Y) > 8 || !inStormSector(delta.X, delta.Z, base)) return;
+			applySkillHit(e.model, p, hum, root, S.damage, flatUnit(delta), S.knock, dodged);
+		});
+	},
 	impact: (e, origin, kind, extra) => {
 		broadcastImpact(e.model, origin, { kind, origin, endPos: extra?.endPos, duration: extra?.duration });
 	},
@@ -942,6 +957,30 @@ const mageApi: MageApi = {
 	stop: stopMotion,
 	face: (e, dir) => faceFlat(e.root, dir),
 	turn: (e, point, dt) => smoothFace(e.root, point, dt),
+	rayParams: buildWorldRayParams,
+};
+
+/** 周瑜大招使用的共用能力。 */
+const fleetApi: FleetApi = {
+	telegraph: (e, kind, origin, dir, radius, duration, lanes) => startTelegraph(e, kind, origin, dir, radius, duration, { style: "fleet", lanes }),
+	cancelTelegraph: broadcastCancel,
+	impact: (e, payload) => {
+		broadcastImpact(e.model, payload.origin, payload);
+	},
+	hurt: (e, origin, damage, knock, done, test) => {
+		if (e.dead || e.humanoid.Health <= 0) return;
+		forEligiblePlayers(e.model, (p, hum, root) => {
+			if (done.has(p)) return;
+			const delta = root.Position.sub(origin);
+			if (math.abs(delta.Y) > 8) return;
+			const dir = test(delta);
+			if (dir === undefined) return;
+			done.add(p);
+			applySkillHit(e.model, p, hum, root, damage, dir, knock);
+		});
+	},
+	stop: stopMotion,
+	face: (e, dir) => faceFlat(e.root, dir),
 	rayParams: buildWorldRayParams,
 };
 
@@ -1349,6 +1388,15 @@ export function stepEnemySkill(e: SkillHost, now: number, dt: number): boolean {
 		initMage(e, s.nextSkillAt);
 		return stepMage(e, mageApi, s.phase2, now, dt);
 	}
+	if (e.model.GetAttribute(BOSS_KIT_ATTR) === ZHOUYU_KIT) {
+		if (fleetBusy(e.model)) {
+			if (stepFleet(e, fleetApi, now)) return true;
+			s.nextSkillAt = now + CFG.bossCooldown * 0.4;
+		} else if (s.phase2 && !s.active && s.extraRings.size() === 0 && e.target?.Parent && now >= s.nextSkillAt && fleetReady(e.model, now)) {
+			startFleet(e, fleetApi, now);
+			return true;
+		}
+	}
 	if (s.extraRings.size() > 0) stepExtraRings(e, s, now);
 	if (s.active) {
 		stepActive(e, s, now, dt);
@@ -1366,5 +1414,5 @@ export function stepEnemySkill(e: SkillHost, now: number, dt: number): boolean {
 export function hasSuperArmor(e: SkillHost): boolean {
 	if (e.kind === "normal") return false;
 	const s = states.get(e.model);
-	return s?.active !== undefined || s?.transform !== undefined || mageBusy(e.model);
+	return s?.active !== undefined || s?.transform !== undefined || mageBusy(e.model) || fleetBusy(e.model);
 }

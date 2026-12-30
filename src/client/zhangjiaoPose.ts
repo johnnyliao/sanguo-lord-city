@@ -21,8 +21,10 @@ const GIGGLE_AT = 5.2;
 const STRIKE_TIME = 0.6;
 const THROW_TIME = 0.34;
 const RUN_REF_SPEED = 14;
+/** 太平天雷時離地飄起的高度（studs，體型 1 倍）。 */
+const FLOAT_HEIGHT = 1.7;
 
-type CastKind = "thunder" | "seal" | "heal" | "stagger" | "snicker" | "transform";
+type CastKind = "thunder" | "seal" | "heal" | "stagger" | "snicker" | "transform" | "storm" | "stormEnd";
 
 interface MageAnim {
 	joints: Map<MageJointName, { joint: EnemyJoint; frame: CFrame }>;
@@ -90,7 +92,7 @@ function beginCast(a: MageAnim, cast: CastKind, seconds: number, now: number): v
 
 /** 收到張角的預警：天雷舉杖、飛符捏符。爆符是妖風遁留下的，不算出手。 */
 export function onMageTelegraph(model: Model, style: EnemyTelegraphStyle, duration: number): void {
-	if (!isMageModel(model) || style === "seal") return;
+	if (!isMageModel(model) || style === "seal" || style === "storm") return;
 	const a = animOf(model);
 	if (a.cast === "transform") return;
 	const now = os.clock();
@@ -112,6 +114,12 @@ export function onMageImpact(model: Model, kind: EnemyImpactKind, duration?: num
 	} else if (kind === "thunder") a.pulseAt = now;
 	else if (kind === "projectile") a.strikeUntil = now + THROW_TIME;
 	else if (kind === "smoke") beginCast(a, "snicker", 1.1, now);
+	else if (kind === "stormStart") beginCast(a, "storm", duration ?? 8, now);
+	else if (kind === "stormWave") a.pulseAt = now;
+	else if (kind === "stormEnd") {
+		beginCast(a, "stormEnd", ZHANGJIAO.storm.staggerSeconds, now);
+		a.strikeUntil = now + STRIKE_TIME;
+	} else if (kind === "stormBreak") a.cast = undefined;
 	else if (kind === "healStart") beginCast(a, "heal", duration ?? ZHANGJIAO.heal.duration, now);
 	else if (kind === "healDone") beginCast(a, "snicker", 0.9, now);
 	else if (kind === "healBreak") beginCast(a, "stagger", ZHANGJIAO.heal.staggerSeconds, now);
@@ -165,6 +173,7 @@ export function stepMageAnim(
 	let shake = 0;
 	let rub = 0;
 	let casting = true;
+	let float = 0;
 	const cast = a.cast;
 	const striking = now < a.strikeUntil;
 	if (cast === "transform" && (now < a.castUntil || striking)) {
@@ -177,6 +186,19 @@ export function stepMageAnim(
 		to = "thunderHit";
 		k = now >= a.castUntil ? 1 : math.max(0, 1 - (now - a.pulseAt) / 0.2) * 0.45;
 		rate = 16;
+	} else if (cast === "storm" && now < a.castUntil + 0.4) {
+		// 每一波落雷杖往下一頓；飄起時上下輕晃。
+		from = "ascend";
+		to = "thunderHit";
+		k = math.max(0, 1 - (now - a.pulseAt) / 0.28) * 0.35;
+		float = FLOAT_HEIGHT + math.sin(now * 3) * 0.12;
+		shake = 0.3;
+		rate = 9;
+	} else if (cast === "stormEnd" && now < a.castUntil) {
+		// 大雷砸下後虛脫，站都站不穩。
+		to = from = striking ? "thunderHit" : "stagger";
+		shake = striking ? 0 : 0.8;
+		rate = striking ? 22 : 10;
 	} else if (cast === "seal" && (now < a.castUntil || striking)) {
 		to = from = striking ? "sealThrow" : "sealWind";
 		rate = striking ? 24 : 12;
@@ -230,7 +252,7 @@ export function stepMageAnim(
 	}
 	if (a.root && onLegs) {
 		const drop = poseA.drop + (poseB.drop - poseA.drop) * k;
-		set(a.root.joint, new CFrame(a.root.frame.Inverse().mul(new Vector3(0, -drop * scale, 0))));
+		set(a.root.joint, new CFrame(a.root.frame.Inverse().mul(new Vector3(0, (float - drop) * scale, 0))));
 	}
 	return rate;
 }

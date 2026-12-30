@@ -14,7 +14,7 @@ const SMOKE_TEXTURE = "rbxasset://textures/particles/smoke_main.dds";
 const BOLT_HEIGHT = 46;
 const BOLT_SEGMENTS = 7;
 
-function fxPart(parent: Instance, name: string, size: Vector3, color: Color3, material: Enum.Material, transparency: number): Part {
+export function fxPart(parent: Instance, name: string, size: Vector3, color: Color3, material: Enum.Material, transparency: number): Part {
 	const p = new Instance("Part");
 	p.Name = name;
 	p.Anchored = true;
@@ -30,21 +30,16 @@ function fxPart(parent: Instance, name: string, size: Vector3, color: Color3, ma
 	return p;
 }
 
-/** 從天上劈到 ground 的折線閃電：亮芯加紫色外光，約 0.3 秒淡出。 */
-export function playThunderStrike(parent: Instance, ground: Vector3): void {
-	const holder = new Instance("Folder");
-	holder.Name = "ZhangjiaoBolt";
-	holder.Parent = parent;
-	const fade = new TweenInfo(0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.In);
-	let from = ground.add(new Vector3((math.random() - 0.5) * 10, BOLT_HEIGHT, (math.random() - 0.5) * 10));
-	const top = from;
-	for (let i = 1; i <= BOLT_SEGMENTS; i++) {
-		const t = i / BOLT_SEGMENTS;
-		const jag = i === BOLT_SEGMENTS ? Vector3.zero : new Vector3((math.random() - 0.5) * 5, 0, (math.random() - 0.5) * 5);
-		const to = top.Lerp(ground, t).add(jag);
+/** 一道從 top 到 bottom 的折線閃電，零件放進 holder 並在 fade 時間內淡出；holder 由呼叫端銷毀。 */
+export function drawBolt(holder: Instance, top: Vector3, bottom: Vector3, segments: number, jagged: number, thick: number, fade: TweenInfo): void {
+	let from = top;
+	for (let i = 1; i <= segments; i++) {
+		const t = i / segments;
+		const jag = i === segments ? Vector3.zero : new Vector3((math.random() - 0.5) * jagged, 0, (math.random() - 0.5) * jagged);
+		const to = top.Lerp(bottom, t).add(jag);
 		const mid = from.Lerp(to, 0.5);
 		const len = to.sub(from).Magnitude + 0.2;
-		for (const [width, color, trans] of [[0.42, BOLT_CORE, 0], [1.25, BOLT_GLOW, 0.62]] as [number, Color3, number][]) {
+		for (const [width, color, trans] of [[0.42 * thick, BOLT_CORE, 0], [1.25 * thick, BOLT_GLOW, 0.62]] as [number, Color3, number][]) {
 			const seg = fxPart(holder, "Seg", new Vector3(width, width, len), color, Enum.Material.Neon, trans);
 			// 閃電接近垂直，上方向改用 X 軸避免 lookAt 退化。
 			seg.CFrame = CFrame.lookAt(mid, to, Vector3.xAxis);
@@ -52,6 +47,15 @@ export function playThunderStrike(parent: Instance, ground: Vector3): void {
 		}
 		from = to;
 	}
+}
+
+/** 從天上劈到 ground 的折線閃電：亮芯加紫色外光，約 0.3 秒淡出。 */
+export function playThunderStrike(parent: Instance, ground: Vector3): void {
+	const holder = new Instance("Folder");
+	holder.Name = "ZhangjiaoBolt";
+	holder.Parent = parent;
+	const fade = new TweenInfo(0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.In);
+	drawBolt(holder, ground.add(new Vector3((math.random() - 0.5) * 10, BOLT_HEIGHT, (math.random() - 0.5) * 10)), ground, BOLT_SEGMENTS, 5, 1, fade);
 	const flash = fxPart(holder, "Flash", new Vector3(1, 1, 1), BOLT_CORE, Enum.Material.Neon, 1);
 	flash.CFrame = new CFrame(ground.add(new Vector3(0, 2, 0)));
 	const light = new Instance("PointLight");
@@ -105,7 +109,7 @@ const VIOLET = Color3.fromRGB(140, 50, 240);
 const LINGER = 0.55;
 
 /** 低畫質（1～3 級，多半是手機）粒子減半、不打燈。 */
-function lowFx(): boolean {
+export function lowFx(): boolean {
 	if (game.Workspace.GetAttribute("MutationFxLow") === true) return true;
 	const [ok, level] = pcall(() => (UserSettings().GetService("UserGameSettings") as UserGameSettings).SavedQualityLevel.Value);
 	return ok && typeIs(level, "number") && level >= 1 && level <= 3;
@@ -116,7 +120,7 @@ function curve(...points: [number, number][]): NumberSequence {
 }
 
 /** 閃爍的金紫星火：大小忽大忽小，看起來一閃一閃。 */
-function starEmitter(parent: Instance, size: number): ParticleEmitter {
+export function starEmitter(parent: Instance, size: number): ParticleEmitter {
 	const e = new Instance("ParticleEmitter");
 	e.Name = "Sparks";
 	e.Texture = STAR_TEXTURE;
@@ -139,7 +143,7 @@ function starEmitter(parent: Instance, size: number): ParticleEmitter {
 }
 
 /** 跟著符走的柔光暈，快速換新所以會跳動。 */
-function haloEmitter(parent: Instance, size: number): ParticleEmitter {
+export function haloEmitter(parent: Instance, size: number): ParticleEmitter {
 	const e = new Instance("ParticleEmitter");
 	e.Name = "Halo";
 	e.Texture = MOTE_TEXTURE;

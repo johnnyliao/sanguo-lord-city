@@ -1,7 +1,7 @@
 // 張角關鍵姿勢：各關節在父部件座標的角度（度，X 前後、Y 左右轉、Z 側傾）與身體下沉量。
 // 由解算器產生（docs/ref/zhangjiao-boss/poses.lua），要改姿勢請改那邊的手部目標再重新產生。
 
-export type MagePoseName = "drink" | "idle" | "rub" | "sealThrow" | "sealWind" | "stagger" | "thunder" | "thunderHit" | "transform" | "walk";
+export type MagePoseName = "ascend" | "drink" | "idle" | "rub" | "sealThrow" | "sealWind" | "stagger" | "thunder" | "thunderHit" | "transform" | "walk";
 export type MageJointName =
 	| "Waist"
 	| "Neck"
@@ -24,6 +24,26 @@ export interface MagePose {
 }
 
 export const MAGE_POSES: Record<MagePoseName, MagePose> = {
+	// 太平天雷：飄在半空、仰頭、舉杖托掌，雙腿自然垂下。上半身取自 transform 與 thunder，腿為手調。
+	ascend: {
+		drop: 0,
+		joints: {
+			Waist: [12, 0, 0],
+			Neck: [20, 0, 0],
+			LeftShoulder: [122.5, 0, 0],
+			LeftElbow: [7.5, 0, 0],
+			LeftWrist: [-30, 0, 0],
+			RightShoulder: [45, 56.3, 40],
+			RightElbow: [22.5, 0, 0],
+			RightWrist: [18.3, 11.6, -31.1],
+			LeftHip: [16, 0, 0],
+			LeftKnee: [-42, 0, 0],
+			LeftAnkle: [-28, 0, 0],
+			RightHip: [-6, 0, 0],
+			RightKnee: [-22, 0, 0],
+			RightAnkle: [-32, 0, 0],
+		},
+	},
 	drink: {
 		drop: 0.035,
 		joints: {

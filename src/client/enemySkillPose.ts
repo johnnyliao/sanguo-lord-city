@@ -1,6 +1,7 @@
 // 客戶端：敵人技能前搖、衝鋒、拉弓與關主魔化變身姿勢狀態機與緩動求值。
 // 由 enemyAnimController.client.ts 的單一 PreAnimation 歸還＋PreSimulation 套用管線驅動，
 // 不另開 RunService 連線，避免多個系統互搶 Motor6D.Transform。
+import { FLEET } from "shared/zhouyuConfig";
 import { getModelAnimProfile, type EnemyAnimProfile, type EnemyAnimSlotName } from "shared/enemyAnimProfiles";
 
 const GuiService = game.GetService("GuiService");
@@ -46,8 +47,11 @@ export interface BowVisualState {
 	readonly windGather?: number;
 }
 
+/** 赤壁東風：舉劍喚風、每波揮劍下令、收尾後拄劍喘氣。 */
+const COMMAND_TIME = 0.75;
+
 type PosePhase = "windup" | "charging" | "strike" | "recover";
-type PoseKind = EnemyTelegraphKind | "transform";
+type PoseKind = EnemyTelegraphKind | "transform" | "eastwind";
 
 interface PoseEntry {
 	id: number;
@@ -752,6 +756,46 @@ function evalBossTransform(
 	return true;
 }
 
+/** 赤壁東風。windup：舉劍喚風；strike：揮劍指向火船去的方向，做完自動回到舉劍；recover：放完彎腰喘氣。 */
+function evalEastWind(entry: PoseEntry, j: EnemyJointMap, now: number, basis: CFrame, inv: CFrame, apply: ApplyJointFn): boolean {
+	const since = now - entry.phaseStartedAt;
+	// 結束訊息沒收到就照原定時間收掉。
+	if (entry.phase === "recover" ? since > entry.phaseDur : now - entry.startedAt > entry.windupDur + 1) return false;
+	const sway = math.sin(now * 2.6);
+	let waist: [number, number] = [0.16 + sway * 0.03, 0]; // 正值是往後仰
+	let neck = 0.18;
+	let right: [number, number, number] = [2.05 + sway * 0.05, -0.1, 0.22];
+	let rightElbow = 0.16;
+	let left: [number, number, number] = [1.15 - sway * 0.08, -0.2, -0.85];
+	let leftElbow = 0.35;
+	if (entry.phase === "strike" && since < COMMAND_TIME) {
+		// 0.14 秒揮下，停住，再慢慢舉回去。
+		const k = since < 0.14 ? smootherstep(since / 0.14) : 1 - smootherstep((since - 0.4) / (COMMAND_TIME - 0.4));
+		waist = [lerpNum(waist[0], -0.28, k), lerpNum(0, 0.4, k)];
+		neck = lerpNum(neck, 0.12, k);
+		right = [lerpNum(right[0], 0.55, k), lerpNum(right[1], 0.05, k), lerpNum(right[2], 0, k)];
+		rightElbow = lerpNum(rightElbow, 0.05, k);
+		left = [lerpNum(left[0], -0.5, k), left[1], lerpNum(left[2], -0.6, k)];
+	} else if (entry.phase === "recover") {
+		const breath = math.sin(now * 7) * 0.05;
+		waist = [-0.6 + breath, 0.1];
+		neck = -0.15 - breath;
+		right = [-0.2 + breath, 0.1, 0.2];
+		rightElbow = 0.2;
+		left = [0.55 + breath, 0.2, -0.1];
+		leftElbow = 0.6;
+	}
+	const waistWorld = worldRot(basis, inv, waist[0], waist[1], 0);
+	const waistInv = waistWorld.Inverse();
+	apply(j.waist, waistWorld, 1);
+	apply(j.neck, worldRot(basis, inv, neck, 0, 0).mul(waistInv), 1);
+	apply(j.rightShoulder, worldRot(basis, inv, right[0], right[1], right[2]).mul(waistInv), 1);
+	apply(j.rightElbow, worldRot(basis, inv, rightElbow, 0, 0), 1);
+	apply(j.leftShoulder, worldRot(basis, inv, left[0], left[1], left[2]).mul(waistInv), 1);
+	apply(j.leftElbow, worldRot(basis, inv, leftElbow, 0, 0), 1);
+	return true;
+}
+
 export function readSkillPhase(model: Model): Readonly<PoseEntry> | undefined {
 	return posesByModel.get(model);
 }
@@ -769,6 +813,7 @@ export function hasActiveSkillPose(model: Model): boolean {
 export function activeSkillPoseSlot(model: Model): EnemyAnimSlotName | undefined {
 	const entry = posesByModel.get(model);
 	if (!entry) return undefined;
+	if (entry.kind === "eastwind") return undefined;
 	if (entry.kind === "transform") return "transform";
 	if (entry.kind === "aimLine") return "aimLine";
 	if (entry.kind === "lane") return entry.phase === "charging" ? "charge" : "skillWindup";
@@ -799,6 +844,8 @@ export function stepEnemySkillPose(
 	let alive: boolean;
 	if (entry.kind === "transform") {
 		alive = evalBossTransform(entry, joints, profile, now, basis, inv, apply, skipProcedural);
+	} else if (entry.kind === "eastwind") {
+		alive = evalEastWind(entry, joints, now, basis, inv, apply);
 	} else if (entry.kind === "aimLine") {
 		alive = evalAimLine(entry, joints, profile, now, basis, inv, apply, skipProcedural);
 	} else if (entry.kind === "lane") {
@@ -829,6 +876,16 @@ export function startBossTransformPose(model: Model, duration: number): void {
 		phaseStartedAt: now,
 		phaseDur: dur,
 	});
+	hooks.onPoseStarted?.(model);
+}
+
+/** 赤壁東風起手。duration：到外圈火環燒完為止。 */
+export function startEastWindPose(model: Model, duration: number): void {
+	const hum = model.FindFirstChildOfClass("Humanoid");
+	if (!model.Parent || !hum || hum.Health <= 0) return;
+	dropEnemySkillPose(model);
+	const now = os.clock();
+	posesByModel.set(model, { id: -1, model, kind: "eastwind", phase: "windup", startedAt: now, windupDur: duration, phaseStartedAt: now, phaseDur: duration });
 	hooks.onPoseStarted?.(model);
 }
 
@@ -871,6 +928,14 @@ export function onEnemySkillImpactPose(kind: EnemyImpactKind, model: Model | und
 	const entry = posesByModel.get(model);
 	if (!entry) return;
 	const now = os.clock();
+	if (entry.kind === "eastwind") {
+		if (kind === "fleetWave" || kind === "fleetEnd") {
+			entry.phase = kind === "fleetWave" ? "strike" : "recover";
+			entry.phaseStartedAt = now;
+			entry.phaseDur = kind === "fleetWave" ? COMMAND_TIME : FLEET.staggerSeconds;
+		} else if (kind === "fleetBreak") dropEnemySkillPose(model);
+		return;
+	}
 	const profile = getModelAnimProfile(model);
 	if (kind === "projectile" && entry.kind === "aimLine") {
 		entry.phase = "recover";

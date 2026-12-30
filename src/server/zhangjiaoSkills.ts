@@ -1,4 +1,4 @@
-// 伺服器：張角的法術招式（五雷咒、飛符、妖風遁、符水）。數值全部在 shared/zhangjiaoConfig.ts。
+// 伺服器：張角的法術招式（五雷咒、飛符、妖風遁、符水、大招太平天雷）。數值全部在 shared/zhangjiaoConfig.ts。
 // 傷害、預警與投射物都走 enemySkills.ts 傳進來的 MageApi，閃避無敵幀與格擋規則和其他關主完全相同；這裡只決定何時、往哪裡放。
 import type { EnemyImpactKind, EnemyTelegraphKind, EnemyTelegraphStyle } from "shared/enemySkillNet";
 import { fanAngles, healBroken, ZHANGJIAO } from "shared/zhangjiaoConfig";
@@ -16,6 +16,8 @@ export interface MageApi {
 	cancelTelegraph: (id: number) => void;
 	blast: (e: SkillHost, origin: Vector3, radius: number, damage: number, knock: number, kind: EnemyImpactKind) => void;
 	talisman: (e: SkillHost, dir: Vector3, maxDist: number, volley: TalismanVolley) => void;
+	/** 太平天雷的一波：以 origin 為中心，從 base 弧度起每隔一個卦位落雷。 */
+	storm: (e: SkillHost, origin: Vector3, base: number) => void;
 	impact: (e: SkillHost, origin: Vector3, kind: EnemyImpactKind, extra?: { endPos?: Vector3; duration?: number }) => void;
 	/** 這個敵人打得到的活著玩家（根部件）。 */
 	targets: (e: SkillHost) => BasePart[];
@@ -41,6 +43,7 @@ type Cast =
 	| { kind: "talisman"; volleysLeft: number; fireAt: number; shifted: boolean; dir: Vector3; lanes: { id: number; dir: Vector3; dist: number }[] }
 	| { kind: "blink"; at: number; to: Vector3 }
 	| { kind: "heal"; endAt: number; startHp: number }
+	| { kind: "storm"; centre: Vector3; base: number; wavesLeft: number; aimAt: number; hitAt?: number; telegraphId: number }
 	| { kind: "stagger"; endAt: number };
 
 interface MageState {
@@ -51,6 +54,9 @@ interface MageState {
 	nextHealAt: number;
 	healsUsed: number;
 	rotation: number;
+	nextStormAt: number;
+	/** 大招演出結束的時間；在這之前被中止要通知客戶端收掉天色與陣圖。 */
+	stormUntil: number;
 }
 
 const mages = new Map<Model, MageState>();
@@ -58,7 +64,7 @@ const mages = new Map<Model, MageState>();
 /** 第一次輪到這個關主行動時建立狀態；已經有就不動。 */
 export function initMage(e: SkillHost, firstCastAt: number): void {
 	if (mages.has(e.model)) return;
-	mages.set(e.model, { strikes: [], nextCastAt: firstCastAt, nextBlinkAt: 0, nextHealAt: 0, healsUsed: 0, rotation: 0 });
+	mages.set(e.model, { strikes: [], nextCastAt: firstCastAt, nextBlinkAt: 0, nextHealAt: 0, healsUsed: 0, rotation: 0, nextStormAt: 0, stormUntil: 0 });
 }
 
 function flat(v: Vector3): Vector3 {
@@ -72,6 +78,9 @@ export function cancelMage(e: SkillHost, api: MageApi, remove: boolean): void {
 	const cast = m.cast;
 	if (cast?.kind === "talisman") for (const lane of cast.lanes) api.cancelTelegraph(lane.id);
 	if (cast?.kind === "heal") api.impact(e, e.root.Position, "healBreak");
+	if (cast?.kind === "storm" && cast.hitAt !== undefined) api.cancelTelegraph(cast.telegraphId);
+	if (os.clock() < m.stormUntil) api.impact(e, e.root.Position, "stormBreak");
+	m.stormUntil = 0;
 	for (const s of m.strikes) api.cancelTelegraph(s.telegraphId);
 	m.cast = undefined;
 	m.strikes = [];
@@ -153,6 +162,52 @@ function blinkSpot(e: SkillHost, api: MageApi): Vector3 | undefined {
 	return best;
 }
 
+/** 太平天雷起手：化煙遁到場地中央，陣圖展開。中央站不了人就原地施放。 */
+function startStorm(e: SkillHost, m: MageState, api: MageApi, dir: Vector3, now: number): void {
+	const S = ZHANGJIAO.storm;
+	const here = e.root.Position;
+	const lift = e.humanoid.HipHeight + e.root.Size.Y * 0.5;
+	let centre = here;
+	if (e.home) {
+		const ground = Workspace.Raycast(new Vector3(e.home.X, here.Y + 4, e.home.Z), new Vector3(0, -(lift + 10), 0), api.rayParams());
+		if (ground && math.abs(ground.Position.Y + lift - here.Y) <= 3) centre = new Vector3(e.home.X, ground.Position.Y + lift, e.home.Z);
+	}
+	if (flat(centre.sub(here)).Magnitude > 3) {
+		api.impact(e, here, "smoke", { endPos: centre });
+		e.root.AssemblyLinearVelocity = Vector3.zero;
+		e.root.CFrame = e.root.CFrame.Rotation.add(centre);
+	} else centre = here;
+	// 方向要從陣中央算：剛才的位置和玩家的連線在遁走後就不準了。
+	const aim = e.target?.Parent ? flat(e.target.Position.sub(centre)) : dir;
+	const total = S.channel + S.waves * (S.windup + S.gap) + S.finalWindup;
+	m.nextStormAt = now + S.cooldown;
+	m.stormUntil = now + total;
+	// 第一波對準目標：站著不動一定會被打到，走到旁邊的卦位就安全。
+	m.cast = { kind: "storm", centre, base: math.atan2(aim.X, aim.Z), wavesLeft: S.waves, aimAt: now + S.channel, telegraphId: 0 };
+	api.impact(e, centre, "stormStart", { duration: total });
+}
+
+function stepStorm(e: SkillHost, m: MageState, cast: Extract<Cast, { kind: "storm" }>, api: MageApi, now: number): void {
+	const S = ZHANGJIAO.storm;
+	if (cast.hitAt !== undefined) {
+		if (now < cast.hitAt) return;
+		api.storm(e, cast.centre, cast.base);
+		cast.hitAt = undefined;
+		cast.aimAt = now + S.gap;
+		cast.wavesLeft--;
+		cast.base += math.rad(S.sectorDeg);
+		return;
+	}
+	if (now < cast.aimAt) return;
+	if (cast.wavesLeft > 0) {
+		cast.telegraphId = api.telegraph(e, "sector", cast.centre, new Vector3(math.sin(cast.base), 0, math.cos(cast.base)), S.radius, S.windup, { style: "storm" });
+		cast.hitAt = now + S.windup;
+		return;
+	}
+	addStrike(e, m, api, cast.centre, now, S.finalWindup, "storm", S.finalRadius, S.finalDamage, S.finalKnock, "stormEnd");
+	m.cast = { kind: "stagger", endAt: now + S.finalWindup + S.staggerSeconds };
+}
+
 function stepCast(e: SkillHost, m: MageState, cast: Cast, api: MageApi, phase2: boolean, now: number, dt: number): void {
 	if (cast.kind === "thunder") {
 		if (e.target?.Parent) api.turn(e, e.target.Position, dt);
@@ -211,6 +266,7 @@ function stepCast(e: SkillHost, m: MageState, cast: Cast, api: MageApi, phase2: 
 		finishCast(e, m, now, phase2);
 		return;
 	}
+	if (cast.kind === "storm") return stepStorm(e, m, cast, api, now);
 	if (now >= cast.endAt) finishCast(e, m, now, phase2);
 }
 
@@ -218,6 +274,7 @@ function startCast(e: SkillHost, m: MageState, api: MageApi, dir: Vector3, phase
 	const H = ZHANGJIAO.heal;
 	api.stop(e);
 	api.face(e, dir);
+	if (phase2 && now >= m.nextStormAt) return startStorm(e, m, api, dir, now);
 	if (m.healsUsed < H.maxUses && now >= m.nextHealAt && e.humanoid.Health <= e.humanoid.MaxHealth * H.hpBelow) {
 		m.healsUsed++;
 		m.nextHealAt = now + H.cooldown;

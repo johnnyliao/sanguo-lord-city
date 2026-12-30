@@ -19,9 +19,16 @@ import {
 	playBossTransformCharge,
 	playGulps,
 	playHealCue,
+	playEastWindStart,
+	playFleetFinale,
+	playFleetLaunch,
+	playShipCrash,
 	playHeavyImpactSound,
 	playSlamImpact,
 	playSmokeEscape,
+	playStormFinale,
+	playStormStart,
+	playStormStrike,
 	playTalismanCharge,
 	playTalismanHit,
 	playTalismanRelease,
@@ -33,12 +40,15 @@ import {
 	clearAllEnemySkillPoses,
 	onEnemySkillImpactPose,
 	startBossTransformPose,
+	startEastWindPose,
 	startEnemySkillPose,
 } from "./enemySkillPose";
 import { cleanupPerfectDodgeFx, playPerfectDodgeFx } from "./perfectDodgeFx";
 import {
 	buildSealPaper, burstTalisman, clearZhangjiaoFx, endHealBar, isDrinking, playTalisman, playThunderStrike, playYellowSmoke, startHealBar,
 } from "./zhangjiaoFx";
+import { breakFleet, buildFleetLanes, buildFleetRing, playFleetEnd, playFleetWave, startFleetFx } from "./zhouyuFleetFx";
+import { breakStorm, buildStormTelegraph, playStormEnd, playStormWave, startStorm } from "./zhangjiaoStormFx";
 import { isMageModel, onMageImpact, onMageTelegraph } from "./zhangjiaoPose";
 
 const Debris = game.GetService("Debris");
@@ -178,6 +188,8 @@ function clearAllTelegraphs(): void {
 	clearBossTransformFx();
 	cleanupPerfectDodgeFx();
 	clearZhangjiaoFx();
+	breakStorm();
+	breakFleet();
 	player.FindFirstChildOfClass("PlayerGui")?.FindFirstChild("BossEnrageBanner")?.Destroy();
 }
 
@@ -360,7 +372,18 @@ remotes.Telegraph.OnClientEvent.Connect((payload: EnemyTelegraphPayload) => {
 	holder.Parent = fxFolder;
 
 	let updater: (alpha: number, elapsed: number) => void;
-	if (payload.kind === "circle") updater = buildCircleTelegraph(payload, holder);
+	if (payload.style === "fleet") {
+		const o = payload.origin;
+		const ground = new Vector3(o.X, floorYAt(o, payload.enemyModel), o.Z);
+		if (payload.kind === "lane") updater = buildFleetLanes(holder, ground, payload.dir, payload.lanes ?? []);
+		else {
+			updater = buildFleetRing(holder, ground);
+			if (distToLocal(o) <= 150) showEnrageBanner("大火燒過來了！快靠近周瑜");
+		}
+	} else if (payload.style === "storm" && payload.kind === "sector") {
+		const o = payload.origin;
+		updater = buildStormTelegraph(holder, new Vector3(o.X, floorYAt(o, payload.enemyModel), o.Z), payload.dir);
+	} else if (payload.kind === "circle") updater = buildCircleTelegraph(payload, holder);
 	else if (payload.kind === "lane") updater = buildLaneTelegraph(payload, holder);
 	else if (payload.kind === "sector") updater = buildSectorTelegraph(payload, holder);
 	else updater = buildAimLineTelegraph(payload, holder);
@@ -397,7 +420,7 @@ remotes.Cancel.OnClientEvent.Connect((telegraphId: number) => {
 
 // ---------- 命中與狂暴演出 ----------
 
-function showEnrageBanner(label: string): void {
+function showEnrageBanner(label: string, color = Color3.fromRGB(120, 22, 18)): void {
 	const pg = player.FindFirstChildOfClass("PlayerGui");
 	if (!pg) return;
 	pg.FindFirstChild("BossEnrageBanner")?.Destroy();
@@ -410,8 +433,8 @@ function showEnrageBanner(label: string): void {
 	const frame = new Instance("Frame");
 	frame.AnchorPoint = new Vector2(0.5, 0);
 	frame.Position = new UDim2(0.5, 0, 0.14, 0);
-	frame.Size = new UDim2(0, 320, 0, 44);
-	frame.BackgroundColor3 = Color3.fromRGB(120, 22, 18);
+	frame.Size = new UDim2(0, math.max(320, (utf8.len(label)[0] || 0) * 21 + 40), 0, 44);
+	frame.BackgroundColor3 = color;
 	frame.BackgroundTransparency = 0.15;
 	frame.BorderSizePixel = 0;
 	new Instance("UICorner", frame).CornerRadius = new UDim(0, 12);
@@ -629,6 +652,52 @@ remotes.Impact.OnClientEvent.Connect((p: EnemyImpactPayload) => {
 		// 落雷很密，厚塵牆只留給爆符，手機才撐得住。
 		if (!thunder) playDustShockwave(ground, r, 0.7);
 		bossImpactShake(dist, thunder ? 0.22 : 0.35, 0.2, 60);
+		return;
+	}
+	if (p.kind === "stormStart" || p.kind === "stormWave" || p.kind === "stormEnd" || p.kind === "stormBreak") {
+		if (p.kind === "stormBreak") return breakStorm(p.enemyModel);
+		const ground = new Vector3(p.origin.X, floorYAt(p.origin, p.enemyModel), p.origin.Z);
+		if (p.kind === "stormStart") {
+			if (!p.enemyModel) return;
+			startStorm(fxFolder, p.enemyModel, ground, p.duration ?? 8);
+			playStormStart(dist);
+			if (dist <= 150) showEnrageBanner("太平天雷！快躲到沒有紅光的地方", Color3.fromRGB(74, 28, 128));
+		} else if (p.kind === "stormWave") {
+			playStormWave(fxFolder, ground, p.dir ?? Vector3.zAxis);
+			playStormStrike(dist);
+			bossImpactShake(dist, 0.32, 0.25, 90);
+		} else {
+			const r = p.radius ?? 17;
+			playStormEnd(fxFolder, ground);
+			playStormFinale(dist);
+			playSlamBurst(p.origin, r, Color3.fromRGB(206, 160, 255), p.enemyModel);
+			playDustShockwave(ground, r, 0.55);
+			bossImpactShake(dist, 0.6, 0.45, 95);
+		}
+		return;
+	}
+	if (p.kind === "fleetStart" || p.kind === "fleetWave" || p.kind === "fleetEnd" || p.kind === "fleetBreak") {
+		if (p.kind === "fleetBreak") return breakFleet(p.enemyModel);
+		const ground = new Vector3(p.origin.X, floorYAt(p.origin, p.enemyModel), p.origin.Z);
+		const dir = p.dir ?? Vector3.zAxis;
+		if (p.kind === "fleetStart") {
+			if (!p.enemyModel) return;
+			startFleetFx(fxFolder, p.enemyModel, ground, p.endPos ?? p.origin, dir, p.duration ?? 14);
+			startEastWindPose(p.enemyModel, p.duration ?? 14);
+			playEastWindStart(dist);
+			if (dist <= 150) showEnrageBanner("赤壁東風！火船來了，躲進沒有紅光的水道");
+		} else if (p.kind === "fleetWave") {
+			playFleetLaunch(dist);
+			playFleetWave(fxFolder, ground, dir, p.lanes ?? [], (at) => {
+				const d = distToLocal(at);
+				playShipCrash(d);
+				bossImpactShake(d, 0.3, 0.22, 60);
+			});
+		} else {
+			playFleetEnd(fxFolder, ground);
+			playFleetFinale(dist);
+			bossImpactShake(dist, 0.6, 0.45, 95);
+		}
 		return;
 	}
 	if (p.kind === "smoke") {

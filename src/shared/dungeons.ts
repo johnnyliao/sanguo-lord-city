@@ -3,6 +3,7 @@
 // server/dungeonArenaArt.ts 註冊新的 arenaTheme 工廠即可，無需複製配對／波次／復活／結算狀態機。
 
 import { ZHANGJIAO_KIT } from "./zhangjiaoConfig";
+import { ZHOUYU_KIT } from "./zhouyuConfig";
 
 export type DungeonGrade = "S" | "A" | "B" | "C";
 export type DungeonId = string;
@@ -62,7 +63,7 @@ export interface DungeonBossDef {
 	phase2MutationId?: string;
 	/** 二階段橫幅文字；沒填就用「○○ 魔化狂暴！」。 */
 	phase2Label?: string;
-	/** 專屬招式組（shared/zhangjiaoConfig.ts）；沒填就用關主三招。 */
+	/** 專屬招式組：張角整套換成法術（zhangjiaoConfig.ts），周瑜是關主三招加大招（zhouyuConfig.ts）；沒填就用關主三招。 */
 	skillKit?: string;
 }
 
@@ -285,6 +286,7 @@ const CHIBI_FIRE: DungeonDef = {
 		phase2Scale: 1.7,
 		phase2MutationId: "demon",
 		phase2Reinforcements: ["ranged", "ranged", "melee"],
+		skillKit: ZHOUYU_KIT,
 	},
 	timeLimit: 360,
 	wavePause: 3,

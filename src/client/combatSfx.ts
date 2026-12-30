@@ -151,6 +151,64 @@ export function playTalismanHit(dist: number): void {
 	playLayer("hit_fan", { volume: 0.5, speed: 1.3 * pitch, dist, maxDist: 120 });
 }
 
+/** 太平天雷起手：遠處悶雷加聚氣。 */
+export function playStormStart(dist: number): void {
+	if (!allowGap("zj_storm", 1)) return;
+	playLayer("pow_rumble", { volume: 0.5, speed: 0.78, maxLen: 2.2, dist, maxDist: 170 });
+	playLayer("pow_suck", { volume: 0.4, speed: 0.72, maxLen: 1.6, dist, maxDist: 170 });
+	playLayer("zhugeliang_charge", { volume: 0.4, speed: 0.85, timePos: 0.12, maxLen: 1.7, dist, maxDist: 170 });
+}
+
+/** 太平天雷：一波卦位落雷。 */
+export function playStormStrike(dist: number): void {
+	if (!allowGap("zj_storm_hit", 0.3)) return;
+	const pitch = 1 + (math.random() - 0.5) * 0.1;
+	playLayer("pow_thunder", { volume: 0.6, speed: 0.92 * pitch, maxLen: 1.2, dist, maxDist: 170 });
+	playLayer("pow_boom", { volume: 0.4, speed: 0.95 * pitch, maxLen: 0.7, dist, maxDist: 170 });
+	playLayer("pow_crackle", { volume: 0.4, speed: 1.1 * pitch, timePos: 0.22, maxLen: 0.6, dist, maxDist: 170 });
+}
+
+/** 太平天雷：中央大雷收尾。 */
+export function playStormFinale(dist: number): void {
+	if (!allowGap("zj_storm_end", 0.5)) return;
+	playLayer("pow_thunder", { volume: 0.78, speed: 0.74, maxLen: 1.9, dist, maxDist: 180 });
+	playLayer("pow_deep", { volume: 0.6, speed: 0.82, maxLen: 1.3, dist, maxDist: 180 });
+	playLayer("pow_boom", { volume: 0.55, speed: 0.78, maxLen: 1.1, dist, maxDist: 180 });
+}
+
+/** 赤壁東風起手：風聲由遠而近。 */
+export function playEastWindStart(dist: number): void {
+	if (!allowGap("zy_wind", 1)) return;
+	playLayer("zhouyu_wind", { volume: 0.75, speed: 0.7, dist, maxDist: 170 });
+	playLayer("pow_rumble", { volume: 0.32, speed: 0.6, maxLen: 2, dist, maxDist: 170 });
+	playLayer("zhugeliang_charge", { volume: 0.3, speed: 0.75, timePos: 0.12, maxLen: 1.6, dist, maxDist: 170 });
+}
+
+/** 一波火船出發：破風加火焰呼嘯。 */
+export function playFleetLaunch(dist: number): void {
+	if (!allowGap("zy_launch", 0.4)) return;
+	playLayer("zhouyu_wind", { volume: 0.7, speed: 1.05, dist, maxDist: 170 });
+	playLayer("pow_rush", { volume: 0.5, speed: 0.7, maxLen: 1.1, dist, maxDist: 170 });
+	playLayer("pow_crackle", { volume: 0.4, speed: 0.75, timePos: 0.22, maxLen: 1, dist, maxDist: 170 });
+}
+
+/** 火船撞牆（五艘幾乎同時，節流後聽起來是一串）。 */
+export function playShipCrash(dist: number): void {
+	if (!allowGap("zy_crash", 0.09)) return;
+	const pitch = 0.92 + math.random() * 0.16;
+	playLayer("pow_rock", { volume: 0.36, speed: 1.1 * pitch, maxLen: 0.6, dist, maxDist: 150 });
+	playLayer("pow_boom", { volume: 0.26, speed: 1.05 * pitch, maxLen: 0.55, dist, maxDist: 150 });
+}
+
+/** 收尾：外圈火牆竄起。 */
+export function playFleetFinale(dist: number): void {
+	if (!allowGap("zy_end", 0.5)) return;
+	playLayer("pow_boom", { volume: 0.62, speed: 0.76, maxLen: 1.2, dist, maxDist: 180 });
+	playLayer("pow_deep", { volume: 0.5, speed: 0.85, maxLen: 1.2, dist, maxDist: 180 });
+	playLayer("zhouyu_wind", { volume: 0.7, speed: 0.85, dist, maxDist: 180 });
+	playLayer("pow_crackle", { volume: 0.5, speed: 0.8, timePos: 0.22, maxLen: 1.2, dist, maxDist: 180 });
+}
+
 /** 妖風遁。 */
 export function playSmokeEscape(dist: number): void {
 	if (!allowGap("zj_smoke", 0.3)) return;
