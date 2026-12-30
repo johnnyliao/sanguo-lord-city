@@ -1,5 +1,6 @@
 import { ATTACKS, BODY_RADIUS, FAN_OFFSET, MELEE_HEIGHT, fanAim, fanRelease, flatDir, spearFacing } from "shared/fieldCombat";
-import { SPEAR_MOVES } from "shared/spearCombo";
+import { SWORD_WAVE } from "shared/swordFan";
+import { CHARGE_THREE, CHARGE_SEVEN, SPEAR_MOVES } from "shared/spearCombo";
 import { BEAM_LENGTH, BEAM_LOCK, BEAM_START } from "shared/chargedBeam";
 import { clearSight, ownerAllows } from "shared/fieldSight";
 import type { LordWeapon } from "shared/net";
@@ -780,7 +781,8 @@ export function assistAttack(weapon: LordWeapon, root: BasePart, facing: Vector3
 		return { dir: facing };
 	}
 	const now = os.clock();
-	const range = weapon === "sword" ? SWORD_LOCK_RANGE : weapon === "spear" ? SPEAR_LOCK_RANGE : ATTACKS.fan.range + BODY_RADIUS + FAN_OFFSET;
+	const swordRange = stroke === CHARGE_THREE || stroke === CHARGE_SEVEN ? SWORD_WAVE.range : SWORD_LOCK_RANGE;
+	const range = weapon === "sword" ? swordRange : weapon === "spear" ? SPEAR_LOCK_RANGE : ATTACKS.fan.range + BODY_RADIUS + FAN_OFFSET;
 	let target: Focus | undefined;
 	if (hard && focus && focus.lord === lord) {
 		// 硬鎖：攻擊不換目標；原本那隻失效時改鎖範圍內下一隻，沒有就解除。

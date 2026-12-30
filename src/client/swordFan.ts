@@ -3,7 +3,7 @@ import { groundWake } from "./swordFanGround";
 import { fanMaterial, setFanTexture } from "./swordFanTexture";
 // 00GameDevs Energy Sword Wave 扇形參考，授權見 docs/THIRD-PARTY.md。
 import { BUDDY_SWING } from "shared/companionCombat";
-import { SWORD_FAN, fanDistance } from "shared/swordFan";
+import { SWORD_FAN, SWORD_WAVE, fanDistance } from "shared/swordFan";
 import { playBossTransformCharge, playHeavyImpactSound } from "./combatSfx";
 
 const world = game.GetService("Workspace");
@@ -81,7 +81,7 @@ export function showSwordFan(model: Model, origin: CFrame, contact = BUDDY_SWING
 		playHeavyImpactSound(dist, 1.2);
 		const waves = SWORD_FAN.lanes.map((deg) => wave(visualOrigin.mul(CFrame.Angles(0, math.rad(deg), 0)), style));
 		const wake = groundWake(visualOrigin, waves.map((w) => w.base), style);
-		fly(waves, wake);
+		fly(waves, SWORD_FAN, wake);
 	});
 }
 
@@ -96,19 +96,19 @@ export function showSwordWave(base: CFrame, full: boolean) {
 		outer: full ? rgb(255, 76, 15) : rgb(37, 73, 255),
 		shadow: full ? rgb(96, 16, 54) : rgb(20, 17, 113),
 	};
-	fly([wave(base, { metal, light, scale, demon: false, thunder: false })]);
+	fly([wave(base, { metal, light, scale, demon: false, thunder: false })], SWORD_WAVE);
 }
 
-function fly(waves: ReturnType<typeof wave>[], wake?: ReturnType<typeof groundWake>) {
+function fly(waves: ReturnType<typeof wave>[], profile: { range: number; flight: number }, wake?: ReturnType<typeof groundWake>) {
 	let age = 0;
 	let bladesGone = false;
 	let lastFrame = -1;
 	const conn = run.RenderStepped.Connect((dt) => {
 		age += dt;
-		const distance = fanDistance(age);
+		const distance = fanDistance(age, profile);
 		if (wake?.(age, distance)) conn.Disconnect();
 		if (bladesGone) return;
-		const fade = math.clamp((age - SWORD_FAN.flight) / 0.16, 0, 1);
+		const fade = math.clamp((age - profile.flight) / 0.16, 0, 1);
 		const frame = math.floor(age * 24) % 4;
 		for (const w of waves) {
 			if (frame !== lastFrame) setFanTexture(w.blade, w.blades[frame]);
