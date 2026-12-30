@@ -1,4 +1,4 @@
-import { chargedCuts, fanDistance, SWORD_FAN, swordDirection, swordLock } from "shared/swordFan";
+import { chargedCuts, fanDistance, SWORD_WAVE, swordDirection, swordLock } from "shared/swordFan";
 import { SWORD_COOLDOWN } from "shared/swordCombo";
 // Server side of the field combat: validates Attack / Ultimate requests, computes hits from server positions, applies damage and knockback.
 // The client only sends an aim direction; it never claims a hit. Plain server validation (no Server Authority).
@@ -519,7 +519,7 @@ RunService.Heartbeat.Connect((dt) => {
 		const weapon = sword ? "sword" : "fan";
 		const def = ATTACKS[weapon];
 		if (sword) sword.age += dt;
-		const step = sword ? fanDistance(sword.age) - s.travelled : math.min(def.speed * dt, def.range - s.travelled);
+		const step = sword ? fanDistance(sword.age, SWORD_WAVE) - s.travelled : math.min(def.speed * dt, def.range - s.travelled);
 		// Only the fan starts ahead of the hand. fanDistance already includes the sword offset.
 		const to = s.pos.add(s.dir.mul(step + (!sword && s.travelled === 0 ? FAN_OFFSET : 0)));
 		const t = targets(s.owner);
@@ -536,7 +536,7 @@ RunService.Heartbeat.Connect((dt) => {
 		}
 		s.pos = to;
 		s.travelled += step;
-		if (sword ? sword.age >= SWORD_FAN.flight : s.travelled >= def.range) shots.remove(i);
+		if (sword ? sword.age >= SWORD_WAVE.flight : s.travelled >= def.range) shots.remove(i);
 	}
 });
 

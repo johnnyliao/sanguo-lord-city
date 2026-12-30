@@ -3,7 +3,9 @@ import { chargeGlow } from "./swordChargeGlow";
 import { chargeHeld } from "./spearCharge";
 // Plays the five-cut sword combo: slices of one keyframed loop (swordClip.ts) on the lord's own joints, the sword rigid in the right
 // fist. Same write and restore scheme as spearClipPose.ts; the blade weld is turned to the clip's grip and put back when let go.
-import { SWORD_STROKES, type SwordStroke } from "shared/swordCombo";
+import { WAVE_FIRST } from "shared/swordFan";
+import { WAVE_FRAMES } from "./swordWaveClip";
+import { SWORD_CONTACT_TIME, SWORD_COOLDOWN, SWORD_STROKES, type SwordStroke } from "shared/swordCombo";
 import { CLIP_BLADE, CLIP_EDGE, CLIP_FRAMES, CLIP_JOINTS } from "./swordClip";
 import type { BladeTrace } from "./bladePose";
 import { getTimeScale } from "./fx";
@@ -47,6 +49,16 @@ const HIP_YAW = 3 + CLIP_JOINTS.size() * 4;
 const GRIP = HIP_YAW + 2;
 const rows = new Map<number, CFrame[]>();
 
+// V7 is continuous across the three releases. Keep its final pose instead of looping.
+const waveStart = CLIP_FRAMES.size();
+const waveCut = (start: number, contact: number, ready: number): SwordStroke => ({
+	start: waveStart + start, contact: waveStart + contact, ready: waveStart + ready,
+	contactTime: SWORD_CONTACT_TIME, cooldown: SWORD_COOLDOWN,
+});
+const waveCuts = [waveCut(23, 31, 57), waveCut(57, 71, 103), waveCut(103, 119, 147)];
+const strokeFor = (n: number) => n >= WAVE_FIRST ? waveCuts[n - WAVE_FIRST] : SWORD_STROKES[n - 1];
+const frameAt = (i: number) => i >= waveStart ? WAVE_FRAMES[i - waveStart] : CLIP_FRAMES[i];
+
 function quat(row: number[], at: number): CFrame {
 	return new CFrame(0, 0, 0, row[at], row[at + 1], row[at + 2], row[at + 3]);
 }
@@ -54,8 +66,9 @@ function quat(row: number[], at: number): CFrame {
 function rowAt(i: number): CFrame[] {
 	let made = rows.get(i);
 	if (made === undefined) {
-		const row = CLIP_FRAMES[i];
+		const row = frameAt(i);
 		made = CLIP_JOINTS.map((_, j) => quat(row, 3 + j * 4));
+		if (i >= waveStart) made.push(quat(row, GRIP + 9));
 		rows.set(i, made);
 	}
 	return made;
@@ -63,6 +76,11 @@ function rowAt(i: number): CFrame[] {
 
 /** The two rows around a row of the loop, and how far between them. */
 function around(row: number): [number, number, number] {
+	if (row >= waveStart) {
+		const lastRow = waveStart + WAVE_FRAMES.size() - 1;
+		const i = math.min(math.floor(row), lastRow);
+		return [i, math.min(i + 1, lastRow), row - i];
+	}
 	const n = CLIP_FRAMES.size();
 	const f = ((row % n) + n) % n;
 	const i = math.min(math.floor(f), n - 1);
@@ -71,14 +89,14 @@ function around(row: number): [number, number, number] {
 
 function vectorAt(row: number, at: number): Vector3 {
 	const [i, j, t] = around(row);
-	const [p, q] = [CLIP_FRAMES[i], CLIP_FRAMES[j]];
+	const [p, q] = [frameAt(i), frameAt(j)];
 	return new Vector3(p[at], p[at + 1], p[at + 2]).Lerp(new Vector3(q[at], q[at + 1], q[at + 2]), t);
 }
 
 /** Radians to add to the pelvis so that a running lord's waist never takes more than WAIST_YAW of the clip's hip turn. */
 function excessYaw(row: number, gate: number): number {
 	const [i, j, t] = around(row);
-	const [a, b] = [CLIP_FRAMES[i][HIP_YAW], CLIP_FRAMES[j][HIP_YAW]];
+	const [a, b] = [frameAt(i)[HIP_YAW], frameAt(j)[HIP_YAW]];
 	// The column is not wrapped and may turn over at the loop's end: the short way between the two rows.
 	const wrap = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
 	const yaw = wrap(a + wrap(b - a) * t);
@@ -89,9 +107,10 @@ function excessYaw(row: number, gate: number): number {
 
 /** Clip row of a stroke `time` seconds after it started; past the cooldown the clip runs on at the same pace. */
 function rowOf(s: SwordStroke, time: number): number {
-	return time <= s.contactTime
+	const row = time <= s.contactTime
 		? s.start + ((s.contact - s.start) * time) / s.contactTime
 		: s.contact + ((s.ready - s.contact) * (time - s.contactTime)) / (s.cooldown - s.contactTime);
+	return s.start >= waveStart ? row : row % waveStart;
 }
 
 function timeOf(s: SwordStroke, row: number): number {
@@ -128,7 +147,7 @@ interface Playing {
 }
 
 export interface SwordClipPose {
-	/** Cut `n` (1..5). */
+	/** Basic cut, charge stance, or V7 wave cut. */
 	play(n: number): void;
 	/** The blade's path through the cut `play` just started. */
 	trace(): BladeTrace | undefined;
@@ -152,7 +171,7 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 	 * The C0 that lays the sword's own BladeDir / EdgeDir along the clip's in the right hand (Part0, C0 on the hand, C1 on the
 	 * blade: blade in hand = C0 * C1^-1). The grip point stays where it was.
 	 */
-	const gripFor = (home: CFrame): CFrame => {
+	const gripFor = (home: CFrame, pivot?: CFrame): CFrame => {
 		if (weld.Part0?.Name !== "RightHand") return home;
 		const named = (name: string, other: Vector3) => {
 			const value = blade.GetAttribute(name);
@@ -163,7 +182,7 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 			return CFrame.fromMatrix(Vector3.zero, a, edge.sub(a.mul(edge.Dot(a))).Unit);
 		};
 		const own = frame(named("BladeDir", Vector3.yAxis), named("EdgeDir", Vector3.xAxis));
-		const want = frame(new Vector3(...CLIP_BLADE), new Vector3(...CLIP_EDGE));
+		const want = pivot ? frame(pivot.UpVector, pivot.RightVector) : frame(new Vector3(...CLIP_BLADE), new Vector3(...CLIP_EDGE));
 		return new CFrame(home.Position).mul(want.mul(own.Inverse())).mul(weld.C1.Rotation);
 	};
 
@@ -220,7 +239,7 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 			p.last = clock.time;
 		} else p.time += dt * getTimeScale();
 
-		const stroke = SWORD_STROKES[p.n - 1];
+		const stroke = strokeFor(p.n);
 		if (p.charging && !chargeHeld(model, p.time)) {
 			letGo();
 			return;
@@ -245,7 +264,12 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 		const hips = new CFrame().Lerp(pelvis, gate);
 		const excess = CFrame.Angles(0, excessYaw(row, gate), 0);
 		const keep = 0.35 + 0.65 * gate;
+		// Release from the held pose. Lead with the torso, then unfold the sword arm.
+		// Keep the wide stance through contact and settle into the clip before cut two.
+		const release = p.n === WAVE_FIRST && p.from !== undefined;
 		const b = p.blend > 0 ? smooth(p.time / p.blend) : 1;
+		const armBlend = release ? smooth((p.time - 0.01) / 0.09) : b;
+		const stepBlend = release ? smooth(p.time / 0.19) : b;
 		for (let j = 0; j < CLIP_JOINTS.size(); j++) {
 			const name = CLIP_JOINTS[j];
 			const joint = joints.get(name);
@@ -262,7 +286,8 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 			} else if (j >= FIRST_LEG) {
 				share *= gate;
 			}
-			if (b < 1) goal = (p.from?.joints[j] ?? live).Lerp(goal, b);
+			const blend = j >= FIRST_LEG ? stepBlend : j >= 3 ? armBlend : b;
+			if (blend < 1) goal = (p.from?.joints[j] ?? live).Lerp(goal, blend);
 			const value = live.Lerp(goal, share);
 			shown.joints[j] = value;
 			saved.push([joint, live]);
@@ -271,8 +296,8 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 
 		const home = homeC0;
 		if (home !== undefined) {
-			let goal = gripFor(home);
-			if (b < 1) goal = (p.from?.weld ?? home).Lerp(goal, b);
+			let goal = gripFor(home, turns[CLIP_JOINTS.size()]);
+			if (armBlend < 1) goal = (p.from?.weld ?? home).Lerp(goal, armBlend);
 			weld.C0 = home.Lerp(goal, weight);
 			shown.weld = weld.C0;
 		}
@@ -283,20 +308,20 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 		play(n) {
 			const charging = n === CHARGE_POSE;
 			if (charging) n = 2;
-			const stroke = SWORD_STROKES[n - 1];
+			const stroke = strokeFor(n);
 			const root = model.FindFirstChild("HumanoidRootPart");
 			if (stroke === undefined || !root?.IsA("BasePart") || (humanoid !== undefined && humanoid.Health <= 0)) return;
 			const p = playing;
 			let blend = BLEND_IN;
 			let from: Shown | undefined;
 			if (p !== undefined && p.drawn) {
-				const last = SWORD_STROKES[p.n - 1];
+				const last = strokeFor(p.n);
 				const easing = !p.charging && p.time > timeOf(last, last.ready + TAIL);
 				const size = CLIP_FRAMES.size();
 				const row = p.charging ? DRAW_ROW : rowOf(last, math.min(p.time, timeOf(last, last.ready + TAIL)));
 				const ahead = (((stroke.start - row) % size) + size) % size;
 				// The clip simply goes on when the new cut starts where the old one is.
-				if (charging || p.charging || easing || math.min(ahead, size - ahead) > 0.5) {
+				if (charging || p.charging || easing || (p.n >= WAVE_FIRST) !== (n >= WAVE_FIRST) || math.min(ahead, size - ahead) > 0.5) {
 					blend = easing ? BLEND_IN : BLEND_CHAIN;
 					from = { joints: [...shown.joints], weld: shown.weld };
 				} else blend = 0;
@@ -308,7 +333,7 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 			glow?.stop();
 			glow = charging ? chargeGlow(blade, weld.C1.Position) : undefined;
 			if (charging) blend = 0.16;
-			else if (p?.charging) blend = 0.075;
+			else if (p?.charging) blend = n === WAVE_FIRST ? 0.09 : 0.075;
 			playing = { charging, n, id: ++count, time: 0, last: clock?.time ?? 0, blend, from, drawn: false };
 			fish?.SetAttribute("Swinging", true);
 		},
@@ -316,7 +341,7 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 			const p = playing;
 			const root = model.FindFirstChild("HumanoidRootPart");
 			if (p === undefined || p.charging || !root?.IsA("BasePart")) return undefined;
-			const stroke = SWORD_STROKES[p.n - 1];
+			const stroke = strokeFor(p.n);
 			const id = p.id;
 			const scale = scaleNow();
 			const line = (time: number): [Vector3, Vector3, Vector3] => {
@@ -329,7 +354,7 @@ export function createSwordClipPose(model: Model, weld: Weld, blade: BasePart, c
 				];
 			};
 			return {
-				from: timeOf(stroke, stroke.contact - SMEAR_ROWS),
+				from: timeOf(stroke, stroke.contact - (p.n === WAVE_FIRST ? 2 : SMEAR_ROWS)),
 				to: timeOf(stroke, stroke.contact + SMEAR_ROWS),
 				line,
 				// Read after the frame's joints have moved the parts: where the fist really is.
