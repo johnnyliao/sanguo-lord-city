@@ -1,3 +1,4 @@
+import { createFanClipPose } from "./fanClipPose";
 import { WATER, FOAM } from "./fishWater";
 import { startFanIdle, fanIdleFor } from "./fanIdle";
 import { BEAM_CHARGE, BEAM_HITS, BEAM_LOCK, beamTickAt } from "shared/chargedBeam";
@@ -13,7 +14,7 @@ import { FAN_BEAM, FAN_COMBO } from "./comboStrokes";
 import { STORM_STROKES } from "./stormStrokes";
 import { createSpearClipPose } from "./spearClipPose";
 import { getTimeScale } from "./fx";
-import { arcTint, swingArc } from "./hitMarks";
+import { arcTint } from "./hitMarks";
 import { createSwordSmear } from "./swordSmear";
 import { createSwordClipPose } from "./swordClipPose";
 import type { AvatarView } from "./avatars";
@@ -72,8 +73,8 @@ for (const kind of ["fan", "sword", "spear"] as const) {
 }
 
 export interface WeaponSwing {
-	/** Plays cut `n` (1..5) of the combo. `ultimate` (spear): the lance thrust. */
-	play: (n: number, ultimate?: boolean) => void;
+	/** Plays cut `n` (fan 1..4, sword and spear 1..5) of the combo. `ultimate` (spear): the lance thrust. */
+	play: (n: number, ultimate?: boolean, direction?: Vector3) => void;
 	/** Sword only: plays entry `index` of STORM_STROKES (the ultimate). */
 	barrage?: (index: number) => void;
 	/** Fan only: thrusts the fan forward and holds it for the beam. Returns the early release. */
@@ -164,35 +165,46 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 	fan.SetAttribute("BladeDir", Vector3.yAxis);
 	fan.SetAttribute("EdgeDir", Vector3.zAxis);
 	fan.SetAttribute("BladeEnd", new Vector3(0, 1.4, 0));
-	// Keep the tip close to the hand path. The wider arc carries the cast forward.
+	// Only basic attacks use the wide sheet. Keep StrikeTrail intact for the charged beam.
 	const eastWind = held.FindFirstChild("EastWindBody") !== undefined;
-	const jade = { edge: Color3.fromHex("D5FFDB"), body: Color3.fromHex("35FF78"), deep: Color3.fromHex("008745") };
-	if (eastWind && tip?.IsA("Trail")) tip.Color = new ColorSequence(jade.edge, jade.body);
-	const beamLife = tip?.IsA("Trail") ? tip.Lifetime : 0.15;
-	let swingNo = 0;
+	const tint = eastWind ? { edge: Color3.fromHex("D5FFDB"), body: Color3.fromHex("35FF78") }
+		: arcTint("fan", armById(model.GetAttribute("FieldWeapon"))?.tier ?? 1);
+	if (eastWind && tip?.IsA("Trail")) tip.Color = new ColorSequence(tint.edge, tint.body);
+	const plume = tip?.IsA("Trail") ? tip.Attachment1 : undefined;
+	const trails = new Array<Trail>();
+	const sockets = new Array<Attachment>();
+	if (plume && plume.Parent?.IsA("BasePart")) {
+		const part = plume.Parent;
+		const layer = (start: number, color: Color3, opacity: number) => {
+			const inner = new Instance("Attachment");
+			inner.Position = plume.Position.mul(start);
+			inner.Parent = part;
+			sockets.push(inner);
+			const trail = new Instance("Trail");
+			trail.Name = "FanSweep";
+			trail.Enabled = false;
+			trail.Attachment0 = inner;
+			trail.Attachment1 = plume;
+			trail.Color = new ColorSequence(color);
+			trail.LightEmission = 0.55;
+			trail.MinLength = 0.025;
+			trail.Transparency = new NumberSequence(1 - opacity, 1);
+			// Keep both layers at full width so their shared outer edge never splits as they fade.
+			trail.Texture = "rbxassetid://98759211672023"; // Sword smear soft line
+			trail.Parent = part;
+			trails.push(trail);
+		};
+		layer(0.22, tint.body, 0.78);
+		layer(0.88, tint.edge, 1);
+	}
 	let swingAge = 0;
 	let releaseAt = 0;
 	const pose = createBladePose(model, fan, weld, fan, { onSlash: ribbon });
 	const carry = fanIdleFor(held);
-	if (carry) carry.attacking = () => pose.isPlaying();
-	const sweepFan = (n: number) => {
-		const arc = FAN_ARCS[n - 1];
-		const [, mid, contact] = FAN_COMBO[n - 1].time;
-		const [from, to] = [mid * 0.9, contact + 0.08];
-		const mine = ++swingNo;
-		swingAge = 0;
-		releaseAt = fanRelease(n);
-		ribbon(false);
-		task.delay(from, () => {
-			if (swingNo !== mine || !root.Parent) return;
-			const tier = armById(model.GetAttribute("FieldWeapon"))?.tier ?? 1;
-			swingArc(
-				root, arc, eastWind ? jade : arcTint("fan", tier), model === game.GetService("Players").LocalPlayer.Character,
-				() => swingNo === mine ? 1 - (1 - math.clamp((swingAge - from) / (to - from), 0, 1)) ** 1.7 : undefined,
-				() => clock?.time ?? os.clock(),
-			);
-		});
-	};
+	const clip = createFanClipPose(model, root, weld, (active) => {
+		for (const trail of trails) trail.Enabled = active;
+	});
+	if (carry) carry.attacking = () => clip.active() || pose.isPlaying();
 	let last = clock?.time ?? 0;
 	/** The beam's held thrust: when it began and how far into the stroke the pose has played. */
 	let held3: { began: number; played: number } | undefined;
@@ -214,31 +226,38 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 		// wind-up past the server launch. The follow-through still uses the combat clock.
 		if (swingAge < releaseAt) elapsed = dt;
 		swingAge += elapsed;
+		clip.update(elapsed);
 		pose.update(elapsed);
 	});
 	// The attack solver caches its keys against the unmodified grip.
-	prepareAll(held, FAN_COMBO.size() + 1, (i) => {
+	prepareAll(held, 1, () => {
 		const current = weld.C0;
 		if (carry) weld.C0 = carry.originalGrip;
-		pose.prepare(i === FAN_COMBO.size() ? FAN_BEAM : FAN_COMBO[i]);
+		pose.prepare(FAN_BEAM);
 		if (carry) weld.C0 = current;
-	});
+	}, clip.active);
 	return {
-		play: (n) => {
+		play: (n, _, direction) => {
 			if (clock !== undefined) last = clock.time;
 			held3 = undefined;
 			pose.setStrain(undefined);
-			if (tip?.IsA("Trail")) tip.Lifetime = n === FAN_COMBO.size() ? 0.11 : 0.075;
+			for (const trail of trails) {
+				trail.Clear();
+				trail.Enabled = false;
+				trail.Lifetime = n === FAN_COMBO.size() ? 0.18 : 0.14;
+			}
 			carry?.release();
-			pose.playStroke(FAN_COMBO[n - 1]);
-			sweepFan(n);
+			pose.cancel();
+			clip.play(n, direction);
+			swingAge = 0;
+			releaseAt = fanRelease(n);
 		},
 		channel: () => {
 			if (clock !== undefined) last = clock.time;
-			if (tip?.IsA("Trail")) tip.Lifetime = beamLife;
-			swingNo++;
+			for (const trail of trails) trail.Clear();
 			carry?.release();
 			releaseAt = 0;
+			clip.cancel();
 			pose.playStroke(FAN_BEAM);
 			const mine = { began: os.clock(), played: 0 };
 			held3 = mine;
@@ -263,21 +282,15 @@ export function createWeaponSwing(model: Model, weapon: LordWeapon, clock?: { ti
 			};
 		},
 		destroy: () => {
-			swingNo++;
 			step.Disconnect();
+			clip.destroy();
+			for (const trail of trails) trail.Destroy();
+			for (const socket of sockets) socket.Destroy();
 			pose.destroy();
 		},
 	};
 }
 
-/** The sweeps of the fan's five cuts (SwingShape); the last is one large crescent. */
-const FAN_ARCS = [
-	{ from: -55, to: 82, radius: 5, lift: 0.6, front: 0.6, roll: -1.7, width: 0.65 },
-	{ from: -58, to: 52, radius: 5, lift: 0.6, front: 0.3, roll: 0.25, width: 0.65 },
-	{ from: 70, to: -75, radius: 5, lift: 0.7, front: 0.2, roll: -0.5, width: 0.65 },
-	{ from: -78, to: 89, radius: 5, lift: 0.6, front: 0.35, roll: -0.55, width: 0.65 },
-	{ from: 88, to: -82, radius: 6, lift: 0.65, front: 0.25, roll: 0.55, width: 0.95 },
-];
 /** Seconds the arc of a cut takes to vanish once the cut is over. */
 const ARC_FADE = 0.1;
 /** An arc still showing when the following arc starts to draw is gone this fast: nothing is left at the old place. */

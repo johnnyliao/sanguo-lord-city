@@ -86,7 +86,14 @@ export function spearStep(previous: number, gap: number): number {
 	return last === undefined || gap > last.cooldown + SPEAR_CHAIN_GRACE ? 1 : (previous % SPEAR_FINISHER) + 1;
 }
 
-export const FAN_FINISHER = 5;
+// Impact clip, zero-based frames. The dip at 126 winds up the last sweep.
+export const FAN_STROKES = [
+	{ start: 0, strike: 21, release: 0.29 },
+	{ start: 42, strike: 58, release: 0.225 },
+	{ start: 75, strike: 90, release: 0.36 },
+	{ start: 109, strike: 142, release: 0.405 },
+];
+export const FAN_FINISHER = FAN_STROKES.size();
 
 export function comboLength(weapon: string): number {
 	return weapon === "spear" ? SPEAR_FINISHER : weapon === "sword" ? SWORD_FINISHER : FAN_FINISHER;

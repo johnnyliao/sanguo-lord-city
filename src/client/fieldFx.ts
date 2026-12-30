@@ -146,7 +146,7 @@ export function createFieldFx(): FieldFx {
 	};
 
 	// Basic attack effects, one per character model and weapon.
-	const attackFx = new Map<Model, { serial: number; kind: LordWeapon; held: Instance | undefined; play: (cut: number, lance?: boolean) => void; barrage?: (index: number) => void; channel?: () => () => void }>();
+	const attackFx = new Map<Model, { serial: number; kind: LordWeapon; held: Instance | undefined; play: (cut: number, lance?: boolean, direction?: Vector3) => void; barrage?: (index: number) => void; channel?: () => () => void }>();
 	let preloaded = false;
 	const attackOf = (model: Model, weapon: LordWeapon) => {
 		const old = attackFx.get(model);
@@ -165,7 +165,7 @@ export function createFieldFx(): FieldFx {
 		}
 		const entry = {
 			serial: 0, kind: weapon, held, barrage: swing.barrage, channel: swing.channel,
-			play: (cut: number, lance?: boolean) => {
+			play: (cut: number, lance?: boolean, direction?: Vector3) => {
 				// The sword draws the smear of its blade and nothing else (swordSmear.ts).
 				if (weapon === "sword") strokes.cancel();
 				else if (weapon === "spear") {
@@ -173,7 +173,7 @@ export function createFieldFx(): FieldFx {
 					if (lance) strokes.play(0, 0.15 - SPEAR_CONTACT);
 					else strokes.cancel();
 				} else strokes.play(0, fanRelease(cut) - FAN_CONTACT);
-				swing.play(cut, lance);
+				swing.play(cut, lance, direction);
 			},
 		};
 		attackFx.set(model, entry);
@@ -355,7 +355,7 @@ export function createFieldFx(): FieldFx {
 				return;
 			}
 			if (kind === "attack") {
-				attack.play(cut);
+				attack.play(cut, false, aim);
 				if (weapon === "fan") {
 					const def = ATTACKS.fan;
 					const arm = armById(model.GetAttribute("FieldWeapon"));
