@@ -131,6 +131,10 @@ export interface SpearGripTarget {
 	readonly responseRate?: number;
 	/** 雙手連線貼合權重（預設 0.30；攔拿與滑把扎槍時調低至 0.10 確保槍尖軌跡精準）。 */
 	readonly handLineWeight?: number;
+	/** 槍桿直接穿過左右手的握點，雙手一定都握在槍上（手的位置由 spearGuardPose.ts 算好）。 */
+	readonly twoHanded?: boolean;
+	/** 本幀預定的右手旋轉與槍桿方向（都相對 HumanoidRootPart）。快動作用它，槍才不會比手慢一格。 */
+	readonly plan?: { readonly hand: CFrame; readonly line: Vector3 };
 }
 
 /** 依目前長槍兵狀態平滑更新 WeaponGrip.C0。 */
@@ -163,7 +167,11 @@ export function updateSpearGripVisual(model: Model, target: SpearGripTarget | un
 
 	// 1) 待機垂直撐地：槍身近乎垂直（微朝右前方傾斜 4° 避開右肩），槍尾貼地不浮空不插地。
 	const idleDir = unitOr(U.mul(0.992).add(F.mul(0.06)).add(S.mul(0.06)), U);
-	const handGripWorldPos = rig.hand.CFrame.PointToWorldSpace(rig.origC0.Position);
+	const plan = target.plan;
+	const handCf = plan
+		? new CFrame(rig.hand.Position).mul(rootCf.Rotation).mul(plan.hand.Rotation)
+		: rig.hand.CFrame;
+	const handGripWorldPos = handCf.PointToWorldSpace(rig.origC0.Position);
 	const floorY = rig.root.Position.Y - (rig.humanoid.HipHeight + rig.root.Size.Y * 0.5);
 	const desiredButtY = floorY + 0.06 * scale;
 	const currentButtY = handGripWorldPos.Y - rig.buttDist * idleDir.Y;
@@ -177,7 +185,7 @@ export function updateSpearGripVisual(model: Model, target: SpearGripTarget | un
 	const lanNaPitch = (target.lanNaPitch ?? 0) * (reduced ? 0.45 : 1);
 	let combatDir = unitOr(F.add(U.mul(aimLift + pitchBias + lanNaPitch)).add(S.mul(-0.04 + lanNaYaw)), F);
 
-	const handLineWeight = target.handLineWeight ?? 0.3;
+	const handLineWeight = target.twoHanded ? 0 : (target.handLineWeight ?? 0.3);
 	if (handLineWeight > 0.01 && rig.leftHand && rig.leftHand.Parent) {
 		const toLeft = rig.leftHand.Position.sub(handGripWorldPos);
 		if (toLeft.Magnitude > 0.35 * scale) {
@@ -189,6 +197,14 @@ export function updateSpearGripVisual(model: Model, target: SpearGripTarget | un
 	}
 
 	const cb = rig.combatBlend;
+	const twoHanded = target.twoHanded === true;
+	if (plan) combatDir = rootCf.VectorToWorldSpace(plan.line);
+	else if (twoHanded && rig.leftHand && rig.leftHand.Parent) {
+		const leftGrip = rig.leftHand.FindFirstChild("LeftGripAttachment");
+		const leftAt = leftGrip?.IsA("Attachment") ? leftGrip.WorldPosition : rig.leftHand.Position;
+		const line = leftAt.sub(handGripWorldPos);
+		if (line.Magnitude > 0.2 * scale && line.Unit.Dot(F) > 0.4) combatDir = line.Unit;
+	}
 	const desiredShaft = unitOr(idleDir.Lerp(combatDir, cb), combatDir);
 	// 限制滑把上限不超出槍尾端點（保留至少 0.10*scale 握距），避免槍尾脫手浮空。
 	const maxCombatSlide = math.max(rig.buttDist - 0.1 * scale, 1.45 * scale);
@@ -196,7 +212,7 @@ export function updateSpearGripVisual(model: Model, target: SpearGripTarget | un
 	const clampedCombatSlide = math.clamp(target.thrustSlide * scale, minCombatSlide, maxCombatSlide);
 	const desiredSlide = idleSlide * (1 - cb) + clampedCombatSlide * cb;
 
-	rig.currentShaft = unitOr(rig.currentShaft.Lerp(desiredShaft, math.max(respAlpha, 0.28)), desiredShaft);
+	rig.currentShaft = unitOr(rig.currentShaft.Lerp(desiredShaft, math.max(respAlpha, twoHanded ? cb : 0.28)), desiredShaft);
 	rig.currentSlide = rig.currentSlide + (desiredSlide - rig.currentSlide) * math.max(respAlpha, 0.32);
 
 	// 滿刺「抖槍彈震」直接疊加在最終槍軸上（不經低通平滑衰減），確保 28–30 Hz 白蠟桿急停彈抖俐落分明。
@@ -214,12 +230,12 @@ export function updateSpearGripVisual(model: Model, target: SpearGripTarget | un
 	const wb = CFrame.fromMatrix(Vector3.zero, finalShaft, normal);
 	const desiredPartRot = wb.mul(rig.inverseBasis);
 	// 雙手持槍時微微往身體中線收攏，讓後手與前手穩穩夾住槍桿不穿右臂。
-	const inwardShift = S.mul(-0.12 * scale * cb).add(U.mul(0.06 * scale * cb));
+	const inwardShift = twoHanded ? Vector3.zero : S.mul(-0.12 * scale * cb).add(U.mul(0.06 * scale * cb));
 	const gripPos = handGripWorldPos.add(inwardShift).add(finalShaft.mul(rig.currentSlide));
 	const desiredPartPos = gripPos.sub(desiredPartRot.VectorToWorldSpace(rig.gripLocal));
 	const desiredPartCf = new CFrame(desiredPartPos).mul(desiredPartRot);
 
-	rig.weld.C0 = rig.hand.CFrame.Inverse().mul(desiredPartCf).mul(rig.origC1);
+	rig.weld.C0 = handCf.Inverse().mul(desiredPartCf).mul(rig.origC1);
 }
 
 /** 還原指定長槍兵的原始 WeaponGrip.C0 並移除快取。 */

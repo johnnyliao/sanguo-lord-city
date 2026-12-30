@@ -11,6 +11,9 @@ const CHARGE_MAX_SAFETY = 3.0;
 export type EnemyJoint = Motor6D | AnimationConstraint;
 export type ApplyJointFn = (joint: EnemyJoint | undefined, ownWorldRot: CFrame, weight: number) => void;
 
+/** 關節到齊時的數量（下面 all 的長度）。 */
+export const ENEMY_JOINT_COUNT = 15;
+
 export interface EnemyJointMap {
 	root?: EnemyJoint;
 	waist?: EnemyJoint;
@@ -23,6 +26,10 @@ export interface EnemyJointMap {
 	leftKnee?: EnemyJoint;
 	rightHip?: EnemyJoint;
 	rightKnee?: EnemyJoint;
+	leftAnkle?: EnemyJoint;
+	rightAnkle?: EnemyJoint;
+	leftWrist?: EnemyJoint;
+	rightWrist?: EnemyJoint;
 	all: EnemyJoint[];
 }
 
@@ -86,6 +93,10 @@ export function collectEnemyJoints(model: Model): EnemyJointMap {
 	const leftKnee = findJoint(model, "LeftKnee");
 	const rightHip = findJoint(model, "RightHip");
 	const rightKnee = findJoint(model, "RightKnee");
+	const leftAnkle = findJoint(model, "LeftAnkle");
+	const rightAnkle = findJoint(model, "RightAnkle");
+	const leftWrist = findJoint(model, "LeftWrist");
+	const rightWrist = findJoint(model, "RightWrist");
 	const all: EnemyJoint[] = [];
 	for (const j of [
 		root,
@@ -99,6 +110,10 @@ export function collectEnemyJoints(model: Model): EnemyJointMap {
 		leftKnee,
 		rightHip,
 		rightKnee,
+		leftAnkle,
+		rightAnkle,
+		leftWrist,
+		rightWrist,
 	]) {
 		if (j) all.push(j);
 	}
@@ -114,6 +129,10 @@ export function collectEnemyJoints(model: Model): EnemyJointMap {
 		leftKnee,
 		rightHip,
 		rightKnee,
+		leftAnkle,
+		rightAnkle,
+		leftWrist,
+		rightWrist,
 		all,
 	};
 }
@@ -386,17 +405,15 @@ export function getAimLineBowState(model: Model, now: number): BowVisualState | 
 			if (alpha < 0.42) {
 				const flipT = smootherstep((alpha - 0.22) / 0.2);
 				const bowRoll = 1.05 * (1 - flipT);
-				const nocked = alpha >= 0.26;
-				const preDraw = nocked ? smootherstep((alpha - 0.26) / 0.16) * 0.1 : 0;
-				return { phase: "windup", nocked, draw: preDraw, recoverSec: 0, bowRoll, bowNodPitch: 0, windGather: 0 };
+				return { phase: "windup", nocked: alpha >= 0.36, draw: 0, recoverSec: 0, bowRoll, bowNodPitch: 0, windGather: 0 };
 			}
 			// 42~82% 水平拉滿，82~100% 穩固瞄準定格＋滿弓聚氣微風環
-			const pullT = smootherstep(math.clamp((alpha - 0.42) / 0.4, 0, 1));
+			const pullT = smootherstep(math.clamp((alpha - 0.44) / 0.38, 0, 1));
 			const windGather = alpha >= 0.82 ? math.clamp((alpha - 0.82) / 0.18, 0, 1) : 0;
 			return {
 				phase: "windup",
 				nocked: true,
-				draw: 0.1 + 0.9 * pullT,
+				draw: pullT,
 				recoverSec: 0,
 				bowRoll: 0,
 				bowNodPitch: 0,

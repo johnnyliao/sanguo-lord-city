@@ -203,8 +203,13 @@ export function attachBanditSpear(model: Model): void {
 	attachSpear(model);
 }
 
-function attachSpear(model: Model): void {
-	const tpl = ServerStorage.FindFirstChild("Weapons")?.FindFirstChild("zhaoyun");
+/** 黃巾菁英的帶刺鐵錘（ServerStorage.Weapons.huangjin_elite）；場景裡沒有時退回長槍。 */
+export function attachEliteHammer(model: Model): void {
+	attachSpear(model, ServerStorage.FindFirstChild("Weapons")?.FindFirstChild("huangjin_elite") ? "huangjin_elite" : "zhaoyun");
+}
+
+function attachSpear(model: Model, weaponName = "zhaoyun"): void {
+	const tpl = ServerStorage.FindFirstChild("Weapons")?.FindFirstChild(weaponName);
 	if (tpl === undefined || !tpl.IsA("Model")) return;
 	const weapon = tpl.Clone();
 	weapon.Name = "Weapon";
@@ -256,7 +261,8 @@ function buildBanditModel(templateName: string, sizeMult: number, withSpear = tr
 	prepareNpc(model);
 	// Scaled before the spear is welded, so the grip follows the new size.
 	if (sizeMult !== 1) model.ScaleTo(model.GetScale() * sizeMult);
-	if (withSpear) attachSpear(model);
+	if (withSpear && templateName === "xiaobing_huangjin_boss") attachEliteHammer(model);
+	else if (withSpear) attachSpear(model);
 	return model;
 }
 

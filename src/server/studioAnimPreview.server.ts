@@ -1,6 +1,6 @@
 // 伺服器：Studio 專用四兵種（弓兵／槍兵／重甲菁英／張遼）一鍵預覽生成工具（嚴格限定 RunService.IsStudio()，正式服與測試場完全不啟用）。
 import { ANIM_PREVIEW_TAG, ANIM_PROFILE_ATTR, type EnemyAnimProfileId } from "shared/enemyAnimProfiles";
-import { attachBanditSpear } from "./enemies";
+import { attachBanditSpear, attachEliteHammer } from "./enemies";
 import { attachRangedVisual } from "./enemySkills";
 import { generalModel } from "./generalModel";
 import { attachZhangliaoHalberd } from "./zhangliaoHalberd";
@@ -55,7 +55,7 @@ if (RunService.IsStudio()) {
 			enemyKind: "elite",
 			role: "melee",
 			scale: 1.3,
-			attachVisual: attachBanditSpear,
+			attachVisual: attachEliteHammer,
 		},
 		polearm_boss: {
 			id: "polearm_boss",

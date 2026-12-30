@@ -4,6 +4,7 @@
 // 皆 100% 還原原始 origC0。
 
 import { weaponTypeOf } from "shared/loadout";
+import type { GripPlan } from "./spearGuardPose";
 
 export type PolearmGripMode =
 	| "orig"
@@ -201,8 +202,19 @@ function computeTargetC0(rig: PolearmGripRig, mode: PolearmGripMode, scale: numb
 	return rig.hand.CFrame.Inverse().mul(desiredPartCf).mul(rig.origC1);
 }
 
+/** 依反算好的雙手位置擺槍，槍一定穿過兩手。 */
+function plannedC0(rig: PolearmGripRig, plan: GripPlan, slide: number): CFrame {
+	const turn = rig.root.CFrame.Rotation;
+	const handCf = new CFrame(rig.hand.Position).mul(turn).mul(plan.hand.Rotation);
+	const shaft = turn.VectorToWorldSpace(plan.line);
+	const side = turn.RightVector;
+	const partRot = CFrame.fromMatrix(Vector3.zero, shaft, unitOr(side.sub(shaft.mul(side.Dot(shaft))), turn.UpVector)).mul(rig.inverseBasis);
+	const at = handCf.PointToWorldSpace(rig.origC0.Position).add(shaft.mul(slide)).sub(partRot.VectorToWorldSpace(rig.gripLocal));
+	return handCf.Inverse().mul(new CFrame(at).mul(partRot)).mul(rig.origC1);
+}
+
 /** 平滑更新重甲菁英／張遼的 WeaponGrip.C0。傳入 undefined 時立即還原 origC0。 */
-export function updatePolearmGripVisual(model: Model, mode: PolearmGripMode | undefined, dt: number): void {
+export function updatePolearmGripVisual(model: Model, mode: PolearmGripMode | undefined, dt: number, hold?: { plan: GripPlan; slide: number; rate: number }): void {
 	const charId = model.GetAttribute("CharId");
 	if (!mode || (typeIs(charId, "string") && weaponTypeOf(charId) !== "polearm")) {
 		if (rigs.has(model)) cleanupPolearmGripVisual(model);
@@ -229,8 +241,8 @@ export function updatePolearmGripVisual(model: Model, mode: PolearmGripMode | un
 		rig.buttDist = rig.buttDist * ratio;
 		rig.cachedScale = scale;
 	}
-	const targetC0 = computeTargetC0(rig, mode, scale);
-	const rate = mode === "orig" ? 16 : 13;
+	const targetC0 = hold ? plannedC0(rig, hold.plan, hold.slide * scale) : computeTargetC0(rig, mode, scale);
+	const rate = hold ? hold.rate : mode === "orig" ? 16 : 13;
 	const alpha = rig.initialized ? 1 - math.exp(-math.clamp(dt, 0, 0.1) * rate) : 1;
 	rig.currentC0 = rig.currentC0.Lerp(targetC0, alpha);
 	rig.initialized = true;

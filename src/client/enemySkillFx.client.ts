@@ -1,5 +1,7 @@
 // 客戶端：敵人技能地上紅區預警（圓圈／扇形／直線衝鋒／遠程紅線）、命中特效與關主狂暴演出。
 // 地面預警統一放在 floorY + 0.08（高於副本符陣 0.03~0.06，低於必殺技預覽 0.12），不遮擋玩家操作也不會閃爍。
+import { HEAVY_SLAM_REACH } from "./heavyElitePose";
+import { getModelAnimProfile } from "shared/enemyAnimProfiles";
 import { IN_DUNGEON } from "shared/dungeonNet";
 import {
 	getEnemySkillRemotes,
@@ -665,6 +667,16 @@ remotes.Impact.OnClientEvent.Connect((p: EnemyImpactPayload) => {
 	}
 	if (p.kind === "shockwave") {
 		playSlamImpact("shockwave", dist);
+		if (p.enemyModel && p.dir && getModelAnimProfile(p.enemyModel).id === "heavy_elite") {
+			// 菁英是用鐵錘砸地，特效放在錘頭落點；傷害扇形仍由伺服器從腳下算。
+			const at = p.origin.add(p.dir.mul(HEAVY_SLAM_REACH));
+			const reach = math.max((p.radius ?? 13) - HEAVY_SLAM_REACH, 4);
+			playHeavyImpactSound(dist, 1);
+			playSlamBurst(at, reach, Color3.fromRGB(255, 132, 68), p.enemyModel);
+			playDustShockwave(new Vector3(at.X, floorYAt(at, p.enemyModel), at.Z), reach, 0.8);
+			bossImpactShake(dist, 0.3, 0.22, 60);
+			return;
+		}
 		playSlamBurst(p.origin, (p.radius ?? 14) * 0.85, Color3.fromRGB(255, 132, 68), p.enemyModel);
 		return;
 	}

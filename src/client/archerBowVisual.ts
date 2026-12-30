@@ -1,5 +1,6 @@
 // 客戶端：黃巾弓兵弓身正對攻擊方向（WeaponGrip.C0 對齊）＋真實拉弦（動態 V 字雙段弦）＋搭弦箭矢＋滿弓蓄力亮光＋放箭弦震。
 // 由 enemyAnimController.client.ts 的單一 PreSimulation 管線呼叫，不另開 RunService 連線。
+import type { BowPlan } from "./archerPose";
 import type { BowVisualState } from "./enemySkillPose";
 
 const Workspace = game.GetService("Workspace");
@@ -274,6 +275,7 @@ function applyBowAlignment(
 	s: number,
 	bowRoll = 0,
 	bowNodPitch = 0,
+	plan?: BowPlan,
 ): CFrame {
 	const smoothAlpha = 1 - math.exp(-math.clamp(dt, 0, 0.1) * 16);
 	rig.alignBlend = rig.alignBlend + (math.clamp(targetWeight, 0, 1) - rig.alignBlend) * smoothAlpha;
@@ -286,6 +288,16 @@ function applyBowAlignment(
 	if (rig.alignBlend <= 0) {
 		rig.gripWeld.C0 = rig.origC0;
 		return rig.bowGrip.CFrame;
+	}
+
+	if (plan) {
+		// 弓握在掌心、方向照算好的走；不讀手的現在位置，因為那是上一格的。
+		const palm = rig.gripHand.FindFirstChild("LeftGripAttachment");
+		const nod = CFrame.Angles(-bowNodPitch, 0, 0);
+		const turn = CFrame.fromMatrix(Vector3.zero, plan.face.Cross(plan.up), plan.up, plan.face.mul(-1)).mul(nod);
+		const planned = new CFrame(palm?.IsA("Attachment") ? palm.Position : Vector3.zero).mul(plan.hand.Rotation.Inverse()).mul(turn).mul(rig.origC1);
+		rig.gripWeld.C0 = rig.origC0.Lerp(planned, rig.alignBlend);
+		return rig.root.CFrame.mul(new CFrame(plan.grip)).mul(turn);
 	}
 
 	const gripPos = rig.gripHand.Position.add(aimDir.mul(0.22 * s));
@@ -307,6 +319,7 @@ export function updateArcherBowVisual(
 	now: number,
 	dt = 0.016,
 	alignWeight = 0,
+	plan?: BowPlan,
 ): void {
 	const effectiveAlign = state ? 1 : alignWeight;
 	if (!state && effectiveAlign <= 0.003) {
@@ -331,7 +344,8 @@ export function updateArcherBowVisual(
 		dt,
 		s,
 		state?.bowRoll ?? 0,
-		(state?.bowNodPitch ?? 0) + bowVib,
+		(plan ? 0 : state?.bowNodPitch ?? 0) + bowVib,
+		plan,
 	);
 
 	if (!state) {
@@ -372,7 +386,8 @@ export function updateArcherBowVisual(
 	const draw = math.clamp(state.draw, 0, 1);
 	const shouldSplit = draw > 0.02;
 	const idealPull = 1.62 * s * draw;
-	const nockPos = midTip.add(bowBackDir.mul(idealPull));
+	// 弦拉到右手實際捏住的地方。
+	const nockPos = plan ? rig.root.CFrame.PointToWorldSpace(plan.nock) : midTip.add(bowBackDir.mul(idealPull));
 
 	if (shouldSplit) {
 		setStringSplit(rig, true);
